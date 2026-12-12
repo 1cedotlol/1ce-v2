@@ -281,6 +281,39 @@ describe('Library Home: play',()=>{
   expect(api.calls('GET','/api/public/play/'+OWNER+'/beat/'+BEAT_ID)).toHaveLength(1);
   expect(audio()?.getAttribute('src')).toBe(audioSource(101));
  });
+
+ it('downloads the next pack track near the end of the current one and plays it from memory',async()=>{
+  const api=serveApi({['GET /api/public/audio/'+OWNER+'/202']:{body:{}}});
+  const served=globalThis.fetch;
+  vi.stubGlobal('fetch',(input:RequestInfo,init?:RequestInit)=>String(input)===audioSource(202)
+   ?served(input,init).then(()=>new Response(new Uint8Array(64),{status:200,headers:{'Content-Type':'audio/mpeg','Content-Length':'64'}}))
+   :served(input,init));
+  const copy='blob:https://app.test/track-two';
+  vi.spyOn(URL,'createObjectURL').mockReturnValue(copy);
+  const revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
+  const downloads=()=>api.calls('GET','/api/public/audio/'+OWNER+'/202');
+  renderLibrary();
+  fireEvent.click(await findButton('Play Summer Pack'));
+  await findButton('Pause Summer Pack');
+  const player=audio()!;
+  Object.defineProperty(player,'duration',{configurable:true,value:180});
+  player.currentTime=100;
+  fireEvent.timeUpdate(player);
+  expect(downloads()).toHaveLength(0);
+  player.currentTime=160;
+  fireEvent.timeUpdate(player);
+  fireEvent.timeUpdate(player);
+  await waitFor(()=>expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
+  expect(downloads()).toHaveLength(1);
+  expect(downloads()[0].init.credentials).toBe('include');
+  expect(audio()?.getAttribute('src')).toBe(audioSource(201));
+  fireEvent.click(within(screen.getByLabelText('Audio player')).getByRole('button',{name:'Next'}));
+  await waitFor(()=>expect(audio()?.getAttribute('src')).toBe(copy));
+  expect(revoke).not.toHaveBeenCalled();
+  fireEvent.click(within(screen.getByLabelText('Audio player')).getByRole('button',{name:'Previous'}));
+  await waitFor(()=>expect(audio()?.getAttribute('src')).toBe(audioSource(201)));
+  await waitFor(()=>expect(revoke).toHaveBeenCalledWith(copy));
+ });
 });
 
 describe('Library Home: select',()=>{

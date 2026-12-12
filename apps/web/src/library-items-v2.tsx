@@ -27,7 +27,7 @@ import BeatVersionsV2,{isVersionAudioFileV2,type VersionBeatV2} from './beat-ver
 import BeatWaveToolsV2 from './beat-wave-tools-v2';
 import {findOwnProjectV2,OwnedPackCacheV2} from './owned-pack-cache-v2';
 import {notifyV2DataChanged} from './data-refresh-v2';
-import {apiBase,apiFetch,apiUrl} from './api-client-v2';
+import {apiBase,apiFetch} from './api-client-v2';
 import type {LibraryBeatV2,LibraryPackV2} from './project-read-v2';
 import {useLibraryHomeDataV2} from './use-library-home-data-v2';
 import {useLibraryPlayerV2,formatTime} from './use-library-player-v2';
@@ -71,7 +71,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
  const {published,saved,status:flagsStatus,error:flagsError,refresh:retryFlags,toggleSaved,togglePublished}=useProjectFlagsV2();
  const {multi}=useLibraryMultiV2({userId,active,openedPack:pack.openedPack,openedBeat,loadedViewerId:home.loadedViewerId,shownPacks:home.shownPacks,shownBeats:home.shownBeats,allPacks:home.visibleData.packs,flagsReady:flagsStatus==='ready',player,setOpenedTracks:pack.setOpenedTracks,setOpenedBeat,setOpenedPack:pack.setOpenedPack,setData:home.setData});
  const {data,setData,loadedViewerId,loading,error,reload,visibleData,standaloneBeats,folders,shownPacks,shownBeats,activeFolder,setActiveFolder,folderSize,empty,folderBusy,deleteFolder,removeFromFolder}=home;
- const {current,setCurrent,currentRef,queue,setQueue,playing,setPlaying,activePackId,setActivePackId,elapsed,setElapsed,duration,setDuration,playerError,setPlayerError,popup,setPopup,playerDock,audioRef,audioLoop,setAudioLoop,playerSurfaces,volume,setVolume,muted,setMuted,shuffle,setShuffle,repeat,setRepeat,preview,previewClock,waveBars,coverUrl,dockDiscColor,currentTrackKey,openedIsCurrent,openedCoverUrl,toggle,choose,addToQueue,next,previous,playPack,togglePreview,countPreview,canCountPreview,advanceAutomatically,replaceTrackAudio,reset:resetPlayer}=player;
+ const {current,setCurrent,currentRef,queue,setQueue,playing,setPlaying,activePackId,setActivePackId,elapsed,setElapsed,duration,setDuration,playerError,setPlayerError,popup,setPopup,playerDock,audioRef,audioSrc,audioLoop,setAudioLoop,playerSurfaces,volume,setVolume,muted,setMuted,shuffle,setShuffle,repeat,setRepeat,preview,previewClock,waveBars,coverUrl,dockDiscColor,currentTrackKey,openedIsCurrent,openedCoverUrl,toggle,choose,addToQueue,next,previous,playPack,togglePreview,countPreview,canCountPreview,advanceAutomatically,replaceTrackAudio,reset:resetPlayer}=player;
  const {openedPack,setOpenedPack,openedTracks,setOpenedTracks,packLoading,packError,packMetadata,packCopyStatus,packUploading,packUploadProgress,packUploadError,packFileInput,packOrderPending,packOrderError,packRemoveError,packBusy,canEditOpenedPack,visibleImport,openPack,closePack,copyOpenedPackLink,removeBeatFromOpenedPack,reorderOpenedPack,addPackFiles,resetPanels}=pack;
  const savedPackIds=new Set([...saved].filter(key=>key.startsWith(userId+':pack:')).map(key=>key.slice((userId+':pack:').length)));
  const [downloadBusy,setDownloadBusy]=useState(false);
@@ -365,7 +365,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
  </div>}
  </div>,document.body)}
  {playerError&&!current&&createPortal(<p className="v2-player-error v2-player-notice" role="alert">{playerError}</p>,document.body)}
- {current&&createPortal(<audio ref={audioRef} crossOrigin="use-credentials" preload="metadata" src={apiUrl('/api/public/audio/'+(current.owner_id??userId)+'/'+current.audio_file_id)}
+ {current&&createPortal(<audio ref={audioRef} crossOrigin="use-credentials" preload="metadata" src={audioSrc??undefined}
   onTimeUpdate={event=>countPreview(event.currentTarget)}
   onLoadedMetadata={event=>setDuration(Number.isFinite(event.currentTarget.duration)?event.currentTarget.duration:0)}
   onEnded={event=>{if(event.currentTarget.ended)advanceAutomatically()}}

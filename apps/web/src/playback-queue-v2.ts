@@ -46,6 +46,16 @@ export function nextPreviewQueueTrackV2<T extends QueueIdentity>(
  return nextQueueTrackV2(queue,current,repeat==='one'?'off':repeat,shuffle);
 }
 
+// T162: the track worth downloading ahead. Shuffle picks at random and a preview
+// moves on after a few seconds, so neither downloads ahead.
+export function upcomingTrackToPreloadV2<T extends QueueIdentity>(
+ queue:readonly T[],current:T,repeat:QueueRepeatV2,shuffle:boolean,preview:boolean
+):T|null{
+ if(shuffle||preview||repeat==='one')return null;
+ const next=nextQueueTrackV2(queue,current,repeat,false);
+ return next&&queueTrackKeyV2(next)!==queueTrackKeyV2(current)?next:null;
+}
+
 export function tracksFromPlayableProjectV2(project:PlayableProjectV2):PlaybackQueueTrackV2[]{
  const beats=normalizeLibraryProjectsV2({beats:project.tracks},project.owner_id).beats;
  if(!beats.length||beats.length!==project.tracks.length)throw Error('Invalid playable project tracks');
