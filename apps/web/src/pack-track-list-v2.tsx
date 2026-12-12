@@ -17,13 +17,30 @@ type Props={
 type Drag={
  pointerId:number;startY:number;from:number;to:number;row:HTMLLIElement;
  tracks:LibraryBeatV2[];boxes:PackTrackBoxV2[]|null;
+ /** Touch drags start lifted; one released without moving opens the track menu. */
+ touch:boolean;moved:boolean;
+};
+/** A touch or pen press that becomes a drag only after holdMs without moving. */
+type Hold={
+ pointerId:number;x:number;y:number;pageY:number;from:number;row:HTMLLIElement;
+ button:HTMLButtonElement;tracks:LibraryBeatV2[];timer:number;menu:boolean;
 };
 type Preview={tracks:LibraryBeatV2[];boxes:PackTrackBoxV2[];from:number;to:number;settling:boolean};
 const dragThreshold=6;
+// T161: on touch screens a track lifts only after the finger rests on it for a
+// second, so scrolling through a pack never reorders it by accident.
+const holdMs=1000;
+const holdSlop=10;
+const measureRows=(list:HTMLOListElement)=>Array.from(list.children,row=>{
+ const rect=row.getBoundingClientRect();
+ return {top:rect.top,height:rect.height};
+});
 
 export default function PackTrackListV2({tracks,current,playing,reorderDisabled,onPlay,onOpen,onMenu,onReorder,renderAction}:Props){
  const list=useRef<HTMLOListElement|null>(null);
  const drag=useRef<Drag|null>(null);
+ const hold=useRef<Hold|null>(null);
+ const longPress=useRef(false);
  const suppressClick=useRef(false);
  const [preview,setPreview]=useState<Preview|null>(null);
  const visiblePreview=preview?.tracks===tracks?preview:null;
@@ -31,6 +48,21 @@ export default function PackTrackListV2({tracks,current,playing,reorderDisabled,
  useEffect(()=>{
   if(!reorderDisabled&&!drag.current)setPreview(null);
  },[tracks,reorderDisabled]);
+ const cancelHold=()=>{
+  const pending=hold.current;
+  if(pending){hold.current=null;window.clearTimeout(pending.timer);}
+  return pending;
+ };
+ // A pending hold belongs to the tracks it started on.
+ useEffect(()=>()=>{cancelHold();},[tracks,reorderable]);
+ // Once a track is lifted, the finger moves the track instead of the page.
+ useEffect(()=>{
+  const element=list.current;
+  if(!element)return;
+  const keepTouchDrag=(event:TouchEvent)=>{if(drag.current?.touch&&event.cancelable)event.preventDefault();};
+  element.addEventListener('touchmove',keepTouchDrag,{passive:false});
+  return()=>element.removeEventListener('touchmove',keepTouchDrag);
+ },[]);
 
  const finishPointer=(pointerId:number,drop:boolean)=>{
   const active=drag.current;
@@ -44,16 +76,26 @@ export default function PackTrackListV2({tracks,current,playing,reorderDisabled,
   setPreview({tracks,boxes,from,to,settling:true});
   onReorder?.(tracks[from].id,tracks[to].id);
  };
+ const lift=(pointerId:number)=>{
+  const pending=hold.current;
+  if(pending?.pointerId!==pointerId||!list.current)return;
+  hold.current=null;
+  try{pending.button.setPointerCapture(pointerId);}catch{return;}
+  const boxes=measureRows(list.current);
+  drag.current={pointerId,startY:pending.pageY,from:pending.from,to:pending.from,row:pending.row,tracks:pending.tracks,boxes,touch:true,moved:false};
+  suppressClick.current=true;
+  longPress.current=true;
+  setPreview({tracks:pending.tracks,boxes,from:pending.from,to:pending.from,settling:false});
+  try{navigator.vibrate?.(12);}catch{/* haptics are optional */}
+ };
  const movePointer=(event:React.PointerEvent<HTMLButtonElement>)=>{
   const active=drag.current;
   if(active?.pointerId!==event.pointerId||!list.current||!reorderable||active.tracks!==tracks)return;
   const delta=event.pageY-active.startY;
+  if(Math.abs(delta)>=dragThreshold)active.moved=true;
   const starting=!active.boxes;
-  if(starting&&Math.abs(delta)<dragThreshold)return;
-  const boxes=active.boxes??Array.from(list.current.children,row=>{
-   const rect=row.getBoundingClientRect();
-   return {top:rect.top,height:rect.height};
-  });
+  if(starting&&!active.moved)return;
+  const boxes=active.boxes??measureRows(list.current);
   active.boxes=boxes;
   const {offset,to}=packTrackDragPositionV2(boxes,active.from,delta);
   active.row.style.setProperty('--v2-track-pointer-offset',offset+'px');
@@ -69,7 +111,17 @@ export default function PackTrackListV2({tracks,current,playing,reorderDisabled,
   const followingPointer=lifted&&!visiblePreview.settling;
   const offset=visiblePreview?packTrackRowOffsetV2(visiblePreview.boxes,visiblePreview.from,visiblePreview.to,index):0;
   const rowClass=[active?'beat-track-active':'',lifted?'v2-track-lifted':'',followingPointer?'v2-track-following-pointer':''].filter(Boolean).join(' ');
-  return <li key={beat.id} onContextMenu={event=>onMenu(event,beat)} className={rowClass}
+  return <li key={beat.id} className={rowClass}
+   onContextMenu={event=>{
+    // A long press during a touch hold opens the menu only when the finger lifts in place.
+    if(hold.current||drag.current?.touch){
+     event.preventDefault();
+     if(hold.current)hold.current.menu=true;
+     longPress.current=true;
+     return;
+    }
+    onMenu(event,beat);
+   }}
    style={visiblePreview?{'--v2-track-offset':offset+'px'} as React.CSSProperties:undefined}>
    <button type="button" className={'beat-track-play'+(reorderable?' v2-track-title-draggable':'')}
     aria-label={(active&&playing?'Pause ':'Play ')+beat.title}
@@ -92,15 +144,52 @@ export default function PackTrackListV2({tracks,current,playing,reorderDisabled,
      if(next)onReorder?.(beat.id,next.id);
     }}
     onPointerDown={event=>{
+     // A drag whose pointer ended unseen must not keep blocking the page scroll.
+     if(event.isPrimary&&drag.current)finishPointer(drag.current.pointerId,false);
+     cancelHold();
      suppressClick.current=false;
+     longPress.current=false;
      const row=event.currentTarget.closest('li');
      if(!reorderable||event.button!==0||!event.isPrimary||!row)return;
-     event.currentTarget.setPointerCapture(event.pointerId);
-     drag.current={pointerId:event.pointerId,startY:event.pageY,from:index,to:index,row,tracks,boxes:null};
+     const {pointerId,pageY}=event;
+     if(event.pointerType==='touch'||event.pointerType==='pen'){
+      hold.current={pointerId,x:event.clientX,y:event.clientY,pageY,from:index,row,button:event.currentTarget,tracks,menu:false,
+       timer:window.setTimeout(()=>lift(pointerId),holdMs)};
+      return;
+     }
+     event.currentTarget.setPointerCapture(pointerId);
+     drag.current={pointerId,startY:pageY,from:index,to:index,row,tracks,boxes:null,touch:false,moved:false};
     }}
-    onPointerMove={movePointer}
-    onPointerUp={event=>{movePointer(event);finishPointer(event.pointerId,true);}}
-    onLostPointerCapture={event=>finishPointer(event.pointerId,false)}>
+    onPointerMove={event=>{
+     const pending=hold.current;
+     if(pending?.pointerId!==event.pointerId){movePointer(event);return;}
+     // Moving before the hold completes is a scroll or a swipe, never a drag.
+     if(Math.hypot(event.clientX-pending.x,event.clientY-pending.y)>holdSlop)cancelHold();
+     else pending.pageY=event.pageY;
+    }}
+    onPointerUp={event=>{
+     const pending=cancelHold();
+     if(pending?.pointerId===event.pointerId){
+      // Android reports the long press before the hold ends; show its menu now.
+      if(pending.menu){suppressClick.current=true;onMenu(event,beat);}
+      return;
+     }
+     const active=drag.current;
+     movePointer(event);
+     if(active?.pointerId===event.pointerId&&active.touch&&!active.moved){
+      finishPointer(event.pointerId,false);
+      onMenu(event,beat);
+      return;
+     }
+     finishPointer(event.pointerId,true);
+    }}
+    onPointerCancel={event=>{cancelHold();finishPointer(event.pointerId,false);}}
+    onLostPointerCapture={event=>finishPointer(event.pointerId,false)}
+    onTouchEnd={event=>{
+     // A long press never taps the track or the menu that opens under the finger.
+     if(longPress.current&&event.cancelable)event.preventDefault();
+     longPress.current=false;
+    }}>
     <span className="beat-track-number">{active&&playing
      ?<span className="v2-track-mini-wave" aria-hidden="true"><span/><span/><span/><span/></span>
      :index+1}</span><span><strong>{beat.title}</strong>{Number(beat.version)>1&&<span className="v2-version-badge" title={'Version '+beat.version}>v{beat.version}</span>}</span>

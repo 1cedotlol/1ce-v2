@@ -35,6 +35,7 @@ import {useLibraryPackV2} from './use-library-pack-v2';
 import {useLibraryMultiV2} from './use-library-multi-v2';
 import LibraryPackDetailV2 from './library-pack-detail-v2';
 import LibraryHomeGridV2 from './library-home-grid-v2';
+import {useDetailHistoryV2} from './use-detail-history-v2';
 type BeatItem = LibraryBeatV2;
 type PackItem = LibraryPackV2;
 export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackChange,userId,viewerName,active=true,packImport,playRequest,queueRequest,openRequest,profileRouteKey=null,onProfilePackVisibility,onHomePackVisibility}:{onUpload:()=>void;onPlayerVisibility?:(visible:boolean)=>void;onPlaybackChange?:(state:{ownerId:number;kind:'beat'|'pack';id:string;playing:boolean;trackOwnerId:number;trackId:string}|null)=>void;userId?:number;viewerName?:string;active?:boolean;packImport?:PackImportV2|null;playRequest?:{ownerId:number;kind:'beat'|'pack';id:string;nonce:number}|null;queueRequest?:{ownerId:number;kind:'beat'|'pack';id:string;nonce:number}|null;openRequest?:{ownerId:number;kind:'beat'|'pack';id:string;nonce:number}|null;profileRouteKey?:string|null;onProfilePackVisibility?:(visible:boolean)=>void;onHomePackVisibility?:(visible:boolean)=>void}){
@@ -306,6 +307,16 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
  useEffect(()=>{onProfilePackVisibility?.(profilePackPage);return()=>onProfilePackVisibility?.(false)},[profilePackPage,onProfilePackVisibility]);
  const homePackPage=Boolean(active&&detailOrigin==='home'&&openedPack);
  useEffect(()=>{onHomePackVisibility?.(homePackPage);return()=>onHomePackVisibility?.(false)},[homePackPage,onHomePackVisibility]);
+ const profileBeatPending=Boolean(detailOrigin==='profile'&&openRequest?.kind==='beat'&&(detailPending||detailError)&&!openedBeat);
+ // T161: Back closes the open beat first, then the pack, then leaves the page.
+ const packLayer=homePackPage||profilePackPage;
+ const beatLayer=Boolean(openedBeat)||profileBeatPending;
+ useDetailHistoryV2(active||profileRouteKey!==null,(packLayer?1:0)+(beatLayer?1:0),depth=>{
+  setContextBeat(null);setContextPack(null);
+  if(depth<1&&packLayer)closeProjectDetails();
+  else if(openedBeat)setOpenedBeat(null);
+  else if(profileBeatPending)closeProjectDetails();
+ });
  const homeVisibilityRequest=useRef<AbortController|null>(null);
  useEffect(()=>()=>homeVisibilityRequest.current?.abort(),[userId]);
  const setHomeVisibility=async(beat:BeatItem,visible:boolean)=>{
@@ -339,7 +350,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
     onOpenPortal={folder=>setPortalFolder(folder)}/>}
  </div></div>
  {multi.ui}
- {detailOrigin==='profile'&&openRequest?.kind==='beat'&&(detailPending||detailError)&&!openedBeat&&createPortal(
+ {profileBeatPending&&createPortal(
   <div className="v2-profile-project-detail-overlay" role="dialog" aria-modal="true" aria-label="Open project">
    <div className="v2-profile-project-detail-sheet">
     <button type="button" className="library-pack-back" aria-label="Back to Profile" onClick={closeProjectDetails}><ChevronLeft size={20}/></button>

@@ -3,7 +3,7 @@
 // fetch stub answers the API, so these tests do not depend on how the code is
 // written, only on what the user sees and what the API receives.
 import React from 'react';
-import {afterEach,describe,expect,it,vi} from 'vitest';
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
 import LibraryItemsV2 from '../../src/library-items-v2';
@@ -218,6 +218,45 @@ describe('Library Home: open a pack',()=>{
   fireEvent.drop(tracks,{dataTransfer:{types:['Files'],files:[file]}});
   expect((await screen.findByRole('alert')).textContent).toBe('notes.txt: MP3 or WAV required');
   expect(screen.queryByText('Drop MP3 or WAV files to add tracks')).toBeNull();
+ });
+});
+
+describe('Library Home: Back',()=>{
+ // The phone or browser Back closes one open layer at a time (T161).
+ const depth=()=>(window.history.state as {oneceDetailDepth?:number}|null)?.oneceDetailDepth??0;
+ const back=()=>act(()=>{window.history.back();});
+ beforeEach(()=>window.history.replaceState(null,''));
+
+ it('closes the open track first, then the pack',async()=>{
+  serveApi();
+  renderLibrary();
+  fireEvent.click(await findButton('Open pack Summer Pack'));
+  fireEvent.click(await findButton('Open Track Two'));
+  expect(await screen.findByRole('dialog',{name:'Track Two'})).toBeTruthy();
+  expect(depth()).toBe(2);
+  back();
+  await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Track Two'})).toBeNull());
+  expect(button('Back to Home')).toBeTruthy();
+  expect(trackOrder()).toEqual(['Play Track One','Play Track Two']);
+  expect(depth()).toBe(1);
+  back();
+  await findButton('Open pack Summer Pack');
+  expect(screen.queryByRole('button',{name:'Back to Home'})).toBeNull();
+  expect(depth()).toBe(0);
+ });
+
+ it('drops the history entries of a track and a pack closed in the app',async()=>{
+  serveApi();
+  renderLibrary();
+  fireEvent.click(await findButton('Open pack Summer Pack'));
+  fireEvent.click(await findButton('Open Track Two'));
+  await screen.findByRole('dialog',{name:'Track Two'});
+  fireEvent.keyDown(document.body,{key:'Escape'});
+  await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Track Two'})).toBeNull());
+  expect(depth()).toBe(1);
+  fireEvent.click(button('Back to Home'));
+  await findButton('Open pack Summer Pack');
+  expect(depth()).toBe(0);
  });
 });
 
