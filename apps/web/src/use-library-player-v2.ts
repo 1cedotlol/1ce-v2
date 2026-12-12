@@ -1,14 +1,15 @@
 // Playback state for the Library: the audio element, queue, A-B loop, preview
 // clock and the requests that arrive from Profile/Catalog. The page renders it.
 import {useEffect,useLayoutEffect,useRef,useState,type Dispatch,type MutableRefObject,type SetStateAction} from 'react';
-import {apiBase} from './api-client-v2';
+import {apiBase,apiUrl} from './api-client-v2';
 import {useAudioLoopV2,type AudioLoopV2} from './beat-wave-tools-v2';
+import {preloadNearEndV2,useNextTrackPreloadV2} from './next-track-preload-v2';
 import {fetchPlayableProjectV2} from './public-project-actions-v2';
 import {useProjectCoverUrlV2,useRecordDiscColorV2} from './project-cover-v2';
 import type {LibraryBeatV2,LibraryPackV2} from './project-read-v2';
 import {PlayerPreviewV2} from './player-preview-v2';
 import {useWaveform} from './player-waveform-v2';
-import {appendDistinctQueueV2,queueTrackKeyV2,nextQueueTrackV2,nextPreviewQueueTrackV2,tracksFromPlayableProjectV2,type PlaybackQueueTrackV2} from './playback-queue-v2';
+import {appendDistinctQueueV2,queueTrackKeyV2,nextQueueTrackV2,nextPreviewQueueTrackV2,tracksFromPlayableProjectV2,upcomingTrackToPreloadV2,type PlaybackQueueTrackV2} from './playback-queue-v2';
 
 type BeatItem=LibraryBeatV2;
 type PackItem=LibraryPackV2;
@@ -60,6 +61,8 @@ export function useLibraryPlayerV2({userId,openedBeat,setOpenedBeat,detailOrigin
  const dockDiscColor=useRecordDiscColorV2(activePackId?dockPackCoverUrl:coverUrl);
  const currentTrackKey=current?queueTrackKeyV2(current):null;
  const lastTrackKey=useRef(currentTrackKey);
+ const audioUrlFor=(track:PlaybackQueueTrackV2)=>apiUrl('/api/public/audio/'+(track.owner_id??userId)+'/'+track.audio_file_id);
+ const {src:audioSrc,preloader}=useNextTrackPreloadV2(current?audioUrlFor(current):null);
  useEffect(()=>{
   if(popup!=='volume')return;
   const closeOutside=(event:PointerEvent)=>{
@@ -161,7 +164,9 @@ export function useLibraryPlayerV2({userId,openedBeat,setOpenedBeat,detailOrigin
  };
  const countPreview=(audio:HTMLAudioElement)=>{
   setElapsed(audio.currentTime);
-  if(canCountPreview(audio)&&previewClock.sample(audio.currentTime))advanceAutomatically();
+  if(canCountPreview(audio)&&previewClock.sample(audio.currentTime)){advanceAutomatically();return;}
+  const upcoming=current&&upcomingTrackToPreloadV2(queue,current,repeat,shuffle,preview);
+  preloadNearEndV2(preloader,audio,upcoming?audioUrlFor(upcoming):null);
  };
  const playPack=async(p:PackItem)=>{if(activePackId===p.id&&current?.owner_id===p.owner_id){toggle();return;}try{setPlayerError('');const project=await fetchPlayableProjectV2(p.owner_id,'pack',p.id);const beats=tracksFromPlayableProjectV2(project);if(!beats.length)throw Error('Pack has no playable beats');choose(beats[0],beats,p.id,project.cover_file_id)}catch(e){setPlayerError(e instanceof Error?e.message:'Unable to load pack')}};
  // A Profile/Catalog/Saves play request resolves the original owner's project.
@@ -227,7 +232,7 @@ export function useLibraryPlayerV2({userId,openedBeat,setOpenedBeat,detailOrigin
  return {
   current,setCurrent,currentRef,queue,setQueue,playing,setPlaying,activePackId,setActivePackId,
   elapsed,setElapsed,duration,setDuration,playerError,setPlayerError,popup,setPopup,
-  playerDock,audioRef,audioLoop,setAudioLoop,playerSurfaces,
+  playerDock,audioRef,audioSrc,audioLoop,setAudioLoop,playerSurfaces,
   volume,setVolume,muted,setMuted,shuffle,setShuffle,repeat,setRepeat,preview,
   previewClock,waveBars,coverUrl,dockPackCoverUrl,dockDiscColor,currentTrackKey,
   openedIsCurrent,openedCoverUrl,toggle,choose,addToQueue,next,previous,playPack,

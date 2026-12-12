@@ -14,7 +14,8 @@ import CopyLinkIconV2 from './copy-link-icon-v2';
 import {useWaveformUrlV2} from './player-waveform-v2';
 import {PlayerPreviewV2} from './player-preview-v2';
 import {formatPackDurationV2,readMediaDurationV2} from './pack-detail-metadata-v2';
-import {appendDistinctQueueV2,nextPreviewQueueTrackV2,nextQueueTrackV2,queueTrackKeyV2,tracksFromPlayableProjectV2,type PlaybackQueueTrackV2} from './playback-queue-v2';
+import {appendDistinctQueueV2,nextPreviewQueueTrackV2,nextQueueTrackV2,queueTrackKeyV2,tracksFromPlayableProjectV2,upcomingTrackToPreloadV2,type PlaybackQueueTrackV2} from './playback-queue-v2';
+import {preloadNearEndV2,useNextTrackPreloadV2} from './next-track-preload-v2';
 
 type Props={token:string;manifest:PlayableProjectV2;link?:SharedLinkInfoV2;downloadable?:ReadonlySet<string>};
 const allLink:SharedLinkInfoV2={downloads:'all',comments:true,protected:false};
@@ -68,6 +69,8 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
  const waveBars=useWaveformUrlV2(current?sharedWaveformUrlV2(token,current.audio_file_id):null);
  const comments=useSharedTrackCommentsV2(token,link.comments&&current?current.id:null);
  const isBeat=manifest.kind==='beat';
+ const audioUrlFor=(track:PlaybackQueueTrackV2)=>sharedMediaUrlV2(token,'audio',track.audio_file_id);
+ const {src:audioSrc,preloader}=useNextTrackPreloadV2(current?audioUrlFor(current):null);
 
  useEffect(()=>{document.title=manifest.title+' — 1CE'},[manifest.title]);
  useEffect(()=>()=>{abortRef.current?.abort()},[]);
@@ -240,8 +243,13 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
    <PlayerDockV2 current={current} coverUrl={coverUrl} discColor={discColor} waveBars={waveBars} elapsed={elapsed} duration={duration} playing={playing} queue={queue} setQueue={setQueue} repeat={repeat} shuffle={shuffle} preview={preview} togglePreview={togglePreview} popup={popup} muted={muted} volume={volume} playerError={playerError} audioRef={audioRef} previous={previous} toggle={toggle} next={next} setShuffle={setShuffle} setRepeat={setRepeat} setPopup={setPopup} setMuted={setMuted} setVolume={setVolume} setCurrent={setCurrent} setActivePackId={setActivePackId} setElapsed={setElapsed} formatTime={formatTime} SkipBackIcon={SkipBackIcon} SkipForwardIcon={SkipForwardIcon} comments={dockComments}/>
   </div>}
   {playerError&&!current&&<p className="v2-player-error v2-player-notice" role="alert">{playerError}</p>}
-  <audio ref={audioRef} preload="metadata" src={current?sharedMediaUrlV2(token,'audio',current.audio_file_id):undefined} aria-label={isBeat?'Beat player':'Pack player'}
-   onTimeUpdate={event=>{const audio=event.currentTarget;setElapsed(audio.currentTime);report();if(canCountPreview(audio)&&previewClock.sample(audio.currentTime))advanceAutomatically();}}
+  <audio ref={audioRef} preload="metadata" src={audioSrc??undefined} aria-label={isBeat?'Beat player':'Pack player'}
+   onTimeUpdate={event=>{
+    const audio=event.currentTarget;setElapsed(audio.currentTime);report();
+    if(canCountPreview(audio)&&previewClock.sample(audio.currentTime)){advanceAutomatically();return;}
+    const upcoming=current&&upcomingTrackToPreloadV2(queue,current,repeat,shuffle,preview);
+    preloadNearEndV2(preloader,audio,upcoming?audioUrlFor(upcoming):null);
+   }}
    onLoadedMetadata={event=>setDuration(Number.isFinite(event.currentTarget.duration)?event.currentTarget.duration:0)}
    onEnded={event=>{report(true);if(event.currentTarget.ended)advanceAutomatically()}}
    onPlaying={event=>previewClock.resume(event.currentTarget.currentTime)}
