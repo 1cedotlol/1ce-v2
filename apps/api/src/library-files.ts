@@ -13,6 +13,7 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {QueryableV2,DbQueryResultV2,MediaKindV2} from '../../../packages/shared/contracts.js';
 import {sendJson as send,readJsonObject} from './http.js';
 import {r2Storage} from './storage.js';
+import {apiKeyOfRequestV2} from './api-keys.js';
 
 type AccountV2={id:number};
 type CurrentUserV2=(req:IncomingMessage)=>Promise<AccountV2|null>;
@@ -72,7 +73,8 @@ export async function handleLibraryFiles(
 ):Promise<boolean>{
  if(!pathname.startsWith('/api/library/files'))return false;
  if(!['GET','POST'].includes(req.method||'')){send(res,405,{error:'Method not allowed'});return true;}
- const desktop=Boolean(req.headers.authorization);
+ // A personal API key (T163) acts like the signed-in app; any other token is the desktop app.
+ const desktop=Boolean(req.headers.authorization)&&!apiKeyOfRequestV2(req);
  const desktopRoute=req.method==='POST'&&/^\/api\/library\/files\/(init|beats|[1-9][0-9]*\/complete)$/.test(pathname);
  const user=desktop?(desktopRoute&&desktopUser?await desktopUser(req):null):await currentUser(req);
  if(!user){send(res,401,{error:'Not authenticated'});return true;}
