@@ -28,6 +28,7 @@ import {handleThemePreferences} from './theme-preferences.js';
 import { handleProfileFollows } from './profile-follows.js';
 import { handleProfileIdentity } from './profile-identity.js';
 import {parseGoogleAccessToken,parseVerifiedGoogleUser,type VerifiedGoogleV2} from './google-identity.js';
+import {API_KEY_REQUESTS_PER_MINUTE_V2,apiKeyOfRequestV2,apiKeyRefusalV2,handleApiKeysV2,resolveApiKeyV2} from './api-keys.js';
 type AccountV2={id:number;email:string;name:string|null;picture:string|null;username?:string|null;has_avatar?:boolean;avatar_updated_at?:string|null;web_beta:boolean};
 type GoogleConfigV2={clientId:string|undefined;clientSecret:string|undefined;redirectUri:string|undefined};
 const scrypt=promisify(scryptCallback) as (password:string,salt:Buffer,size:number,options:{N:number;r:number;p:number})=>Promise<Buffer>;
@@ -51,7 +52,8 @@ async function verify(password:string,stored:string|undefined|null):Promise<bool
  }finally{activePasswordChecks--;}
 }
 function cookie(token:string,maxAge:number){return cookieName+'='+token+'; HttpOnly; Secure; SameSite=None; Path=/; Max-Age='+maxAge;}
-async function currentUser(req:IncomingMessage):Promise<AccountV2|null>{const token=parseCookies(req.headers.cookie)[cookieName];if(!token||!/^[a-f0-9]{64}$/.test(token))return null;const q=await pool.query('SELECT u.id,u.email,u.name,u.picture,u.username,(u.avatar_key IS NOT NULL) AS has_avatar,u.avatar_updated_at,u.web_beta FROM account_sessions s JOIN account_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()',[hash(token)]);return q.rows[0]||null;}
+const accountColumns='u.id,u.email,u.name,u.picture,u.username,(u.avatar_key IS NOT NULL) AS has_avatar,u.avatar_updated_at,u.web_beta';
+async function sessionUser(req:IncomingMessage):Promise<AccountV2|null>{const token=parseCookies(req.headers.cookie)[cookieName];if(!token||!/^[a-f0-9]{64}$/.test(token))return null;const q=await pool.query('SELECT '+accountColumns+' FROM account_sessions s JOIN account_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()',[hash(token)]);return q.rows[0]||null;}
 
 const googleStateCookie='onece_v2_google_state';
 const shaBase64=(s:string)=>createHash('sha256').update(s).digest('base64url');
@@ -89,6 +91,7 @@ async function linkGoogleUser(client:PoolClient,profile:VerifiedGoogleV2):Promis
   if(await betaRevokedV2(client,existing.id))throw new GoogleBetaAccessRequired();
   if(!existing.email_verified){
    await client.query('DELETE FROM account_sessions WHERE user_id=$1',[existing.id]);
+   await client.query('DELETE FROM account_api_keys WHERE user_id=$1',[existing.id]);
    // Additional verification/reset token tables must be cleared if introduced later.
   }
   await client.query('UPDATE account_users SET google_id=$1,password_hash=CASE WHEN email_verified THEN password_hash ELSE NULL END,email_verified=true,name=COALESCE($2,name),picture=COALESCE($3,picture),updated_at=now() WHERE id=$4',[profile.sub,profile.name||null,profile.picture||null,existing.id]);
@@ -121,11 +124,28 @@ const server=createServer(async(req,res)=>{
  if(!allowed&&!['GET','HEAD','OPTIONS'].includes(req.method||'GET')&&parseCookies(req.headers.cookie)[cookieName])
   return json(res,403,{error:'Origin not allowed'});
  try{
+  // T163: a personal API key acts as its account, only on the routes and with
+  // the access it was given (api-keys.ts). currentUser is then the key's
+  // account and the session cookie is not read.
+  let currentUser=sessionUser;
+  const apiKey=apiKeyOfRequestV2(req);
+  if(apiKey){
+   const access=apiKey==='invalid'?null:await resolveApiKeyV2(pool,apiKey);
+   if(!access)return json(res,401,{error:'Invalid API key'});
+   const refusal=apiKeyRefusalV2(req.method||'GET',pathname,access.scope);
+   if(refusal)return json(res,403,{error:refusal});
+   if(await rateLimitExceeded(pool,'api-key',access.keyId,API_KEY_REQUESTS_PER_MINUTE_V2,1))
+    return json(res,429,{error:'Too many requests with this API key. Wait a minute.'},{'Retry-After':'60'});
+   const account=(await pool.query('SELECT '+accountColumns+' FROM account_users u WHERE u.id=$1',[access.userId])).rows[0] as AccountV2|undefined;
+   if(!account)return json(res,401,{error:'Invalid API key'});
+   currentUser=async()=>account;
+  }
 
   const desktopSession=parseCookies(req.headers.cookie)[cookieName];
   const desktopSessionHash=desktopSession&&/^[a-f0-9]{64}$/.test(desktopSession)?hash(desktopSession):undefined;
   if(await handleDesktopUploadAuth(req,res,pathname,pool,origin,desktopSessionHash))return;
 
+  if(await handleApiKeysV2(req,res,pathname,pool,sessionUser))return;
   if(await handleBetaInvites(req,res,pathname,pool,currentUser,{webOrigin:origin}))return;
   if(await handleInviteCodes(req,res,pathname,pool,currentUser))return;
   if(await handleThemePreferences(req,res,pathname,pool,currentUser))return;
