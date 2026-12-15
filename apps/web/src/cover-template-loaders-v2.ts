@@ -3,18 +3,12 @@
 import type {CoverTemplateAssetV2} from './cover-templates-catalog-v2.ts';
 export const COVER_TEMPLATE_LOADERS_V2:Readonly<Record<string,()=>Promise<{default:CoverTemplateAssetV2}>>>={
  "boss-cd-anel-luz":()=>import('./cover-templates-v2/boss-cd-anel-luz.ts'),
- "boss-cd-cristal":()=>import('./cover-templates-v2/boss-cd-cristal.ts'),
  "boss-cd-cristal-giro":()=>import('./cover-templates-v2/boss-cd-cristal-giro.ts'),
  "boss-cd-fosco":()=>import('./cover-templates-v2/boss-cd-fosco.ts'),
- "boss-cd-impresso":()=>import('./cover-templates-v2/boss-cd-impresso.ts'),
  "boss-cd-impresso-giro":()=>import('./cover-templates-v2/boss-cd-impresso-giro.ts'),
  "boss-cd-vinil-giro":()=>import('./cover-templates-v2/boss-cd-vinil-giro.ts'),
- "boss-cd-vinil-gravado":()=>import('./cover-templates-v2/boss-cd-vinil-gravado.ts'),
- "boss-pack-acrilico":()=>import('./cover-templates-v2/boss-pack-acrilico.ts'),
  "boss-pack-acrilico-brilho":()=>import('./cover-templates-v2/boss-pack-acrilico-brilho.ts'),
  "boss-pack-etiqueta":()=>import('./cover-templates-v2/boss-pack-etiqueta.ts'),
- "boss-pack-fosco":()=>import('./cover-templates-v2/boss-pack-fosco.ts'),
- "boss-pack-mecanico":()=>import('./cover-templates-v2/boss-pack-mecanico.ts'),
  "boss-pack-mecanico-giro":()=>import('./cover-templates-v2/boss-pack-mecanico-giro.ts'),
  "boss-pack-sai-gira":()=>import('./cover-templates-v2/boss-pack-sai-gira.ts'),
  "edu-cd-codigo-barras":()=>import('./cover-templates-v2/edu-cd-codigo-barras.ts'),

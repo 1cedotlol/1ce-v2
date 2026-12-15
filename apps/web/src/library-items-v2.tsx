@@ -147,8 +147,8 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
    setOpenedTracks(previous=>previous.map(item=>item.id===source.id?{...item,title,cover_file_id:coverFileId,cover_style:coverStyle}:item));
   }else{
    setOpenedPack(previous=>previous?.id===source.id?{...previous,title,cover_file_id:coverFileId,cover_style:coverStyle}:previous);
-   setCurrent(previous=>previous?.queue_pack_id===source.id&&previous.owner_id===userId?{...previous,queue_pack_cover_file_id:coverFileId}:previous);
-   setQueue(previous=>previous.map(item=>item.queue_pack_id===source.id&&item.owner_id===userId?{...item,queue_pack_cover_file_id:coverFileId}:item));
+   setCurrent(previous=>previous?.queue_pack_id===source.id&&previous.owner_id===userId?{...previous,queue_pack_cover_file_id:coverFileId,queue_pack_cover_style:coverStyle}:previous);
+   setQueue(previous=>previous.map(item=>item.queue_pack_id===source.id&&item.owner_id===userId?{...item,queue_pack_cover_file_id:coverFileId,queue_pack_cover_style:coverStyle}:item));
   }
   setEditProject(null);
  };

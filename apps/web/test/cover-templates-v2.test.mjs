@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {
  COVER_PALETTE_V2,COVER_TEMPLATES_V2,COVER_TEMPLATE_BASE_CSS_V2,COVER_TEMPLATE_SHARED_CSS_V2,DEFAULT_CD_TEMPLATE_V2,DEFAULT_PACK_TEMPLATE_V2,
  autoCoverColorV2,coverCssStringV2,coverTemplateClassNameV2,coverTemplateFieldTextV2,coverTemplateFitTransformV2,coverTemplateKindForProjectV2,
- coverTemplateStyleV2,coverTemplatesForKindV2,isCoverTemplateIdV2,normalizeCoverStyleV2,resolveCoverColorV2,resolveCoverTemplateFitV2,resolveCoverTemplateIdV2
+ coverTemplateStyleV2,coverTemplatesForKindV2,COVER_TEMPLATE_ALIASES_V2,COVER_TEMPLATE_DISC_INSIDE_IDS_V2,COVER_TEMPLATE_RECORD_BOXES_V2,coverTemplateRecordBoxV2,getCoverTemplateV2,isCoverTemplateIdV2,normalizeCoverStyleV2,resolveCoverColorV2,resolveCoverTemplateFitV2,resolveCoverTemplateIdV2
 } from '../src/cover-templates-v2.ts';
 
 const src=join(dirname(fileURLToPath(import.meta.url)),'../src');
@@ -16,11 +16,12 @@ for(const entry of COVER_TEMPLATES_V2)
  assets.set(entry.id,(await import('../src/cover-templates-v2/'+entry.id+'.ts')).default);
 const color=COVER_PALETTE_V2[0];
 
-test('catalog has the 40 approved templates, 15 animated, with unique ids',()=>{
- assert.equal(COVER_TEMPLATES_V2.length,40);
+test('catalog offers 34 templates (40 approved, 6 still duplicates merged), 15 animated, with unique ids',()=>{
+ assert.equal(COVER_TEMPLATES_V2.length,34);
  assert.equal(COVER_TEMPLATES_V2.filter(x=>x.animated).length,15);
- assert.equal(new Set(COVER_TEMPLATES_V2.map(x=>x.id)).size,40);
- assert.equal(coverTemplatesForKindV2('cd').length+coverTemplatesForKindV2('pack-frame').length,40);
+ assert.equal(new Set(COVER_TEMPLATES_V2.map(x=>x.id)).size,34);
+ assert.equal(coverTemplatesForKindV2('cd').length,17);
+ assert.equal(coverTemplatesForKindV2('pack-frame').length,17);
  for(const entry of COVER_TEMPLATES_V2){
   assert.match(entry.id,/^(boss|edu)-(cd|pack)-[a-z0-9-]+$/);
   assert.equal(entry.kind,entry.id.includes('-cd-')?'cd':'pack-frame');
@@ -123,7 +124,9 @@ test('spin can be locked for discs only while other effects keep playing',()=>{
 test('every catalog entry has lazy markup without scripts or remote resources',()=>{
  const loaders=read('cover-template-loaders-v2.ts');
  const files=readdirSync(join(src,'cover-templates-v2')).sort();
+ // T164: merged still templates are not generated at all.
  assert.deepEqual(files,COVER_TEMPLATES_V2.map(x=>x.id+'.ts').sort());
+ for(const old of COVER_TEMPLATE_ALIASES_V2.keys())assert.ok(!loaders.includes('/'+old+'.ts'),old+' has no loader');
  for(const entry of COVER_TEMPLATES_V2){
   assert.ok(loaders.includes(`import('./cover-templates-v2/${entry.id}.ts')`),entry.id);
   const markup=assets.get(entry.id).markup;
@@ -134,4 +137,59 @@ test('every catalog entry has lazy markup without scripts or remote resources',(
   for(const field of entry.fields)assert.ok(markup.includes(`data-field="${field}"`));
   for(const urlId of entry.urlIds)assert.ok(markup.includes(`id="${urlId}-__UID__"`));
  }
+});
+
+test('T164: still duplicates resolve to the kept animated template, old saved ids keep working',()=>{
+ assert.equal(COVER_TEMPLATE_ALIASES_V2.size,6);
+ for(const [old,kept] of COVER_TEMPLATE_ALIASES_V2){
+  assert.ok(!COVER_TEMPLATES_V2.some(x=>x.id===old),old+' is not offered');
+  const entry=COVER_TEMPLATES_V2.find(x=>x.id===kept);
+  assert.ok(entry?.animated,kept+' is kept and animated');
+  assert.equal(getCoverTemplateV2(old),entry);
+  const kind=entry.kind;
+  assert.equal(resolveCoverTemplateIdV2(kind,old),kept);
+  assert.ok(isCoverTemplateIdV2(old,kind));
+  assert.equal(normalizeCoverStyleV2({template:old},kind).template,kept);
+ }
+ assert.equal(resolveCoverTemplateIdV2('cd','boss-pack-fosco'),DEFAULT_CD_TEMPLATE_V2,'an alias keeps its kind');
+ assert.deepEqual(COVER_TEMPLATES_V2.filter(x=>[...COVER_TEMPLATE_ALIASES_V2.values()].includes(x.id)).map(x=>x.name).sort(),
+  ['Acrylic case','Crystal','Engraved vinyl','Matte','Mechanical','Printed']);
+ // The generator is the single source: it skips the still twins and names the kept ones.
+ const generator=readFileSync(join(src,'../../../scripts/build-cover-templates-v2.mjs'),'utf8');
+ for(const [old,kept] of COVER_TEMPLATE_ALIASES_V2)assert.ok(generator.includes('\''+old+'\':\''+kept+'\''),old);
+ for(const kind of ['cd','pack-frame']){
+  const names=coverTemplatesForKindV2(kind).map(x=>x.name);
+  assert.equal(new Set(names).size,names.length,kind+' names are unique');
+ }
+});
+
+test('T164: the sleeve disc is the pack template disc, and Acrylic case is still with a turning disc',()=>{
+ assert.equal(resolveCoverTemplateFitV2('pack-frame','record'),'record');
+ assert.equal(resolveCoverTemplateFitV2('cd','record'),'full');
+ for(const entry of coverTemplatesForKindV2('pack-frame')){
+  const box=coverTemplateRecordBoxV2(entry.id);
+  if(entry.id==='boss-pack-etiqueta'||COVER_TEMPLATE_DISC_INSIDE_IDS_V2.includes(entry.id)){assert.equal(box,null,entry.id);continue;}
+  assert.ok(box,entry.id+' has a disc box');
+  const [x,y,w,h]=box;
+  assert.ok(x>=0&&y>=0&&w===h&&x+w<=100&&y+h<=100,entry.id);
+ }
+ assert.equal(coverTemplateRecordBoxV2('boss-pack-fosco'),COVER_TEMPLATE_RECORD_BOXES_V2.get('boss-pack-sai-gira'));
+ assert.equal(coverTemplateRecordBoxV2('boss-cd-fosco'),null);
+ const style=coverTemplateStyleV2({kind:'pack-frame',templateId:'edu-pack-jewel',color,fit:'record'},'u1');
+ assert.equal(style.transform,'translate(-7.8947%,-15.7895%) scale(1.3158,1.3158)');
+ assert.match(COVER_TEMPLATE_BASE_CSS_V2,/\.v2-tpl\.fit-record \*\{visibility:hidden\}/);
+ assert.match(COVER_TEMPLATE_BASE_CSS_V2,/\.v2-tpl\.fit-record :is\(\.cd,\.cd \*,\.hole\)\{visibility:visible\}/);
+ assert.match(COVER_TEMPLATE_BASE_CSS_V2,/\.v2-tpl\[data-tpl="boss-pack-acrilico-brilho"\] \.sweep\{display:none\}/);
+ assert.match(assets.get('boss-pack-acrilico-brilho').css,/\.inner \.cd\{animation:v2tpl-spin/);
+ const grid=read('project-grid-tokens-v2.css');
+ assert.match(grid,/\.v2-pack-sleeve-vinyl:has\(>\.v2-tpl\)\{background:none/);
+ for(const id of COVER_TEMPLATE_DISC_INSIDE_IDS_V2)assert.ok(grid.includes('[data-tpl="'+id+'"]'),id+' hides the second disc');
+ const cover=read('project-cover-v2.tsx');
+ assert.match(cover,/createPortal\(<CoverTemplateV2[^>]*fit="record"/);
+ assert.match(cover,/spin=\{false\} fit="record"/);
+});
+
+test('T164: templated packs have no coloured square behind the case',()=>{
+ assert.match(read('library-items-v2.css'),/\.onece-v2-library :is\(\.beat-pack-art,\.library-pack-cover\):has\(>\.v2-cover-template\)\{background:transparent\}/);
+ assert.match(read('project-edit-dialog-v2.css'),/\.v2-edit-art:has\(>\.v2-cover-template\)\{box-shadow:none\}/);
 });

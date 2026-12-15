@@ -5,7 +5,7 @@ import React from 'react';
 import {Play,Pause,Shuffle,Repeat,Repeat1,ListMusic,MessageSquare,Volume2,VolumeX,X} from 'lucide-react';
 import RecordCoverV2 from './record-cover-v2';
 import CoverTemplateV2 from './cover-template-v2';
-import {normalizeCoverStyleV2,resolveCoverColorV2} from './cover-templates-v2';
+import {dockDiscV2} from './dock-disc-v2';
 import DockWaveformV2 from './dock-waveform-v2';
 import {upcomingQueueV2,queueTrackKeyV2,removeQueueTrackV2,moveQueueTrackV2,type PlaybackQueueTrackV2} from './playback-queue-v2';
 import PlayerQueueListV2 from './player-queue-list-v2';
@@ -58,11 +58,12 @@ type Props={
 
 export default function PlayerDockV2({current,coverUrl,discColor,waveBars,viewerId,elapsed,duration,playing,queue,setQueue,repeat,shuffle,preview,togglePreview,popup,muted,volume,playerError,audioRef,previous,toggle,next,setShuffle,setRepeat,setPopup,setMuted,setVolume,setCurrent,setActivePackId,setElapsed,formatTime,SkipBackIcon,SkipForwardIcon,comments}:Props){
  const progress=duration?elapsed/duration*100:0;
- const dockStyle=normalizeCoverStyleV2(current.cover_style,'cd');
- const dockColor=resolveCoverColorV2(dockStyle.color,current.id+':'+current.owner_id,'cd');
+ const disc=dockDiscV2(current,coverUrl,discColor);
  return <>
   <div className="onece-global-player">
-   <div className="onece-player-cover" aria-hidden="true">{(discColor===undefined&&!coverUrl&&dockStyle.template)?<CoverTemplateV2 kind="cd" templateId={dockStyle.template} color={dockColor} title={current.title} showTitle={dockStyle.showTitle} playing={playing} fit="disc" label={current.title+' cover'}/>:<RecordCoverV2 src={coverUrl} active discColor={discColor}/>}</div>
+   <div className="onece-player-cover" aria-hidden="true">{disc.mode==='cd'?<CoverTemplateV2 kind="cd" templateId={disc.templateId} color={disc.color} title={current.title} showTitle={disc.showTitle} playing={playing} fit="disc" label={current.title+' cover'}/>:
+    disc.mode==='record'?<RecordCoverV2 src="" active discColor={disc.discColor}><CoverTemplateV2 kind="pack-frame" templateId={disc.templateId} color={disc.color} title={current.title} showTitle={disc.showTitle} spin={false} fit="record"/></RecordCoverV2>:
+    <RecordCoverV2 src={coverUrl} active discColor={disc.discColor}/>}</div>
    <div className="onece-player-meta"><span className="onece-player-title" title={current.title}>{current.title}</span><span className="onece-player-author">1CE</span></div>
    <div className="onece-player-wave" style={{'--played':progress+'%'} as React.CSSProperties}>
     <DockWaveformV2 key={viewerId??'anonymous'} trackKey={queueTrackKeyV2(current)+':'+current.audio_file_id} bars={waveBars} progress={progress}/>

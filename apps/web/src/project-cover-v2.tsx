@@ -2,7 +2,8 @@ import React,{createContext,useContext,useEffect,useLayoutEffect,useMemo,useRef,
 import {ProjectCoverCacheV2,type CoverLoaderV2} from './project-cover-cache-v2';
 import {subscribeV2DataChanges} from './data-refresh-v2';
 import CoverTemplateV2 from './cover-template-v2';
-import {coverTemplateKindForProjectV2,normalizeCoverStyleV2,resolveCoverColorV2,type CoverColorV2} from './cover-templates-v2';
+import {createPortal} from 'react-dom';
+import {coverColorCssV2,coverTemplateKindForProjectV2,coverTemplateRecordBoxV2,normalizeCoverStyleV2,resolveCoverColorV2,resolveCoverTemplateIdV2,type CoverColorV2} from './cover-templates-v2';
 import {apiBase,apiRequest} from './api-client-v2';
 import './project-grid-tokens-v2.css';
 
@@ -137,12 +138,22 @@ export default function ProjectCoverV2({ownerId,fileId,title,className,alt,fallb
  // T152: a CD without a cover image uses the default CD template (and its
  // colour) instead of a plain palette circle; a chosen template still wins.
  const hasTemplate=!src&&(style.template!==null||(resolvedKind==='beat'&&!fileId));
+ // T164: a pack template with its own disc lends that disc to the sleeve.
+ const recordBox=hasTemplate&&resolvedKind==='pack'?coverTemplateRecordBoxV2(resolveCoverTemplateIdV2(templateKind,style.template)):null;
+ const [vinyl,setVinyl]=useState<HTMLElement|null>(null);
+ useLayoutEffect(()=>{
+  const sleeve=root.current?.closest<HTMLElement>('.v2-pack-sleeve');
+  setVinyl(sleeve?.querySelector<HTMLElement>(':scope>.v2-pack-sleeve-record>.v2-pack-sleeve-vinyl')??null);
+ },[]);
  // Never carry the previous cover's palette across account, pack, or asset changes.
+ // Without a cover image the plain disc wears the item's colour (not grey).
+ const discColor=coverColorCssV2(color);
  useLayoutEffect(()=>{
   const sleeve=root.current?.closest<HTMLElement>('.v2-pack-sleeve');
   sleeve?.style.removeProperty('--v2-pack-disc-color');
+  if(!src)sleeve?.style.setProperty('--v2-pack-disc-color',discColor);
   return()=>{sleeve?.style.removeProperty('--v2-pack-disc-color');};
- },[src,ownerId,fileId]);
+ },[src,ownerId,fileId,discColor]);
  const onCoverLoad=(event:React.SyntheticEvent<HTMLImageElement>)=>{
   const sleeve=root.current?.closest<HTMLElement>('.v2-pack-sleeve');
   if(!sleeve)return;
@@ -160,5 +171,7 @@ export default function ProjectCoverV2({ownerId,fileId,title,className,alt,fallb
    fallbackLogo?<img className="v2-brand-fallback-logo" src="/1ce-logo.png" alt="1CE"/>:
    fallbackPackLogo?<img className="v2-brand-pack-fallback-logo" src="/1ce-logo.png" alt="1CE"/>:
    <span>{title.trim().charAt(0).toUpperCase()||'♪'}</span>}
+  {recordBox&&vinyl&&createPortal(<CoverTemplateV2 kind={templateKind} templateId={style.template} color={color} title={title}
+   author={author??null} showTitle={style.showTitle} spin={false} fit="record" fields={fields}/>,vinyl)}
  </div>;
 }

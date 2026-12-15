@@ -1,4 +1,4 @@
-import {COVER_TEMPLATE_CATALOG_V2,type CoverTemplateAssetV2,type CoverTemplateCatalogEntryV2,type CoverTemplateFieldV2,type CoverTemplateKindV2} from './cover-templates-catalog-v2.ts';
+import {COVER_TEMPLATE_CATALOG_V2,COVER_TEMPLATE_MERGED_IDS_V2,type CoverTemplateAssetV2,type CoverTemplateCatalogEntryV2,type CoverTemplateFieldV2,type CoverTemplateKindV2} from './cover-templates-catalog-v2.ts';
 
 export {COVER_TEMPLATE_SHARED_CSS_V2} from './cover-templates-catalog-v2.ts';
 export type {CoverTemplateAssetV2,CoverTemplateFieldV2,CoverTemplateKindV2};
@@ -12,8 +12,8 @@ export const COVER_TEMPLATE_LOGO_SRC_V2='/1ce-logo.png';
  * printed smaller, below the hole (T128).
  */
 export const COVER_TEMPLATE_HUB_LOGO_IDS_V2=[
- 'boss-cd-anel-luz','boss-cd-fosco','boss-cd-vinil-giro','boss-cd-vinil-gravado',
- 'boss-pack-acrilico','boss-pack-acrilico-brilho','boss-pack-mecanico','boss-pack-mecanico-giro',
+ 'boss-cd-anel-luz','boss-cd-fosco','boss-cd-vinil-giro',
+ 'boss-pack-acrilico-brilho','boss-pack-mecanico-giro',
  'edu-cd-cromo','edu-cd-cromo-brilho','edu-cd-glitch','edu-cd-texto-orbita'
 ] as const;
 // Component-level rules; injected before the shared and per-template CSS.
@@ -28,6 +28,13 @@ export const COVER_TEMPLATE_BASE_CSS_V2=[
  '.v2-tpl.is-untitled .ttl,.v2-tpl.is-untitled [data-layer="title"],.v2-tpl.is-untitled [data-layer="title-ring"]{display:none!important}',
  // Sleeve: the app keeps its own disc that slides out, so the template's is hidden.
  '.v2-tpl.fit-sleeve .rec,.v2-tpl.fit-sleeve [data-layer="disc"]{display:none!important}',
+ // T164 record: the sleeve's disc shows the template's own disc, at rest (the
+ // app turns it with the player); the case, frame and text are not drawn.
+ '.v2-tpl.fit-record *{visibility:hidden}',
+ '.v2-tpl.fit-record :is(.cd,.cd *,.hole){visibility:visible}',
+ '.v2-tpl.fit-record :is(.rec,.obj){transform:none!important;animation:none!important}',
+ // T164 acrylic: the case stays still; only the disc inside turns while playing.
+ '.v2-tpl[data-tpl="boss-pack-acrilico-brilho"] .sweep{display:none}',
  // While a template loads, show its colour in its own disc/frame box.
  '.v2-tpl.is-loading::before{content:"";position:absolute;left:calc(var(--v2tpl-bx)*1%);top:calc(var(--v2tpl-by)*1%);width:calc(var(--v2tpl-bw)*1%);height:calc(var(--v2tpl-bh)*1%);background:linear-gradient(150deg,hsl(var(--h) var(--s) calc(var(--l) + 12%)),hsl(var(--h) var(--s) var(--l)) 55%,hsl(var(--h) var(--s) calc(var(--l) - 10%)))}',
  '.v2-tpl.is-loading[data-kind="cd"]::before{border-radius:50%}',
@@ -45,8 +52,8 @@ export const COVER_TEMPLATE_BASE_CSS_V2=[
  ...(()=>{
   const sheen='conic-gradient(from 200deg,#ffffff10,#ffffff55 20deg,#ffffff10 40deg,#ffffff08 120deg,#9cc2f555 150deg,#f0b7ff66 165deg,#fff3a855 180deg,#9fd8c955 195deg,#ffffff10 215deg,#ffffff08 300deg,#ffffff40 330deg,#ffffff10 350deg)';
   return [
-   '.v2-tpl:is([data-tpl="boss-cd-cristal"],[data-tpl="boss-cd-cristal-giro"]) .crystal{background:'+sheen+',radial-gradient(circle,#2a2a30cc,#16161acc)!important}',
-   '.v2-tpl:is([data-tpl="boss-pack-acrilico"],[data-tpl="boss-pack-acrilico-brilho"]) .crystal{background:'+sheen+',radial-gradient(circle at 35% 30%,hsl(var(--h) var(--s) calc(var(--l) + 12%)),hsl(var(--h) var(--s) calc(var(--l) - 4%)))!important}'
+   '.v2-tpl[data-tpl="boss-cd-cristal-giro"] .crystal{background:'+sheen+',radial-gradient(circle,#2a2a30cc,#16161acc)!important}',
+   '.v2-tpl[data-tpl="boss-pack-acrilico-brilho"] .crystal{background:'+sheen+',radial-gradient(circle at 35% 30%,hsl(var(--h) var(--s) calc(var(--l) + 12%)),hsl(var(--h) var(--s) calc(var(--l) - 4%)))!important}'
   ];
  })(),
  // Ice keeps its own frosty tint for every item colour; only the disc inside takes the colour.
@@ -77,29 +84,57 @@ export type CoverPaletteIdV2=typeof COVER_PALETTE_V2[number]['id'];
 export type CoverColorV2=typeof COVER_PALETTE_V2[number];
 export type CoverColorChoiceV2='auto'|CoverPaletteIdV2;
 
-export const COVER_TEMPLATES_V2=COVER_TEMPLATE_CATALOG_V2;
+/**
+ * T164: the source ships some looks twice, once still and once animated, with
+ * the same artwork. The generator ports only the animated one (animations run
+ * while the item plays or on hover); the still id stays valid for items saved
+ * with it and resolves to the kept template.
+ */
+export const COVER_TEMPLATE_ALIASES_V2:ReadonlyMap<string,string>=new Map(Object.entries(COVER_TEMPLATE_MERGED_IDS_V2));
+export const COVER_TEMPLATES_V2:readonly CoverTemplateMetaV2[]=COVER_TEMPLATE_CATALOG_V2;
 export const DEFAULT_CD_TEMPLATE_V2='boss-cd-fosco';
 export const DEFAULT_PACK_TEMPLATE_V2='boss-pack-sai-gira';
 
-const templatesById=new Map(COVER_TEMPLATE_CATALOG_V2.map(entry=>[entry.id,entry]));
+/**
+ * T164: where each pack template draws its disc, in % of the template square
+ * [x, y, width, height], measured with the case at rest. The library's sleeve
+ * slides this disc out instead of a plain grey one. Label has no disc; Acrylic
+ * case and Mechanical show their disc inside the case, so the sleeve shows no
+ * second one (COVER_TEMPLATE_DISC_INSIDE_IDS_V2).
+ */
+const PACK_RECORD_BOX_V2:readonly [number,number,number,number]=[6,12,76,76];
+export const COVER_TEMPLATE_DISC_INSIDE_IDS_V2=['boss-pack-acrilico-brilho','boss-pack-mecanico-giro'] as const;
+export const COVER_TEMPLATE_RECORD_BOXES_V2:ReadonlyMap<string,readonly [number,number,number,number]>=new Map([
+ ['boss-pack-sai-gira',PACK_RECORD_BOX_V2],
+ ...COVER_TEMPLATE_CATALOG_V2.filter(entry=>entry.id.startsWith('edu-pack-')).map(entry=>[entry.id,PACK_RECORD_BOX_V2] as const)
+]);
+
+const templatesById=new Map(COVER_TEMPLATES_V2.map(entry=>[entry.id,entry]));
 const paletteById=new Map<string,CoverColorV2>(COVER_PALETTE_V2.map(color=>[color.id,color]));
 
 export function coverTemplateKindForProjectV2(projectKind:'beat'|'pack'):CoverTemplateKindV2{
  return projectKind==='pack'?'pack-frame':'cd';
 }
+// A merged (still) id returns the kept template.
 export function getCoverTemplateV2(id:unknown):CoverTemplateMetaV2|undefined{
- return typeof id==='string'?templatesById.get(id):undefined;
+ return typeof id==='string'?templatesById.get(COVER_TEMPLATE_ALIASES_V2.get(id)??id):undefined;
 }
 export function isCoverTemplateIdV2(id:unknown,kind?:CoverTemplateKindV2):id is string{
  const entry=getCoverTemplateV2(id);
  return Boolean(entry&&(!kind||entry.kind===kind));
 }
 export function coverTemplatesForKindV2(kind:CoverTemplateKindV2):readonly CoverTemplateMetaV2[]{
- return COVER_TEMPLATE_CATALOG_V2.filter(entry=>entry.kind===kind);
+ return COVER_TEMPLATES_V2.filter(entry=>entry.kind===kind);
 }
 // An unknown, removed or wrong-kind template falls back to the default look.
 export function resolveCoverTemplateIdV2(kind:CoverTemplateKindV2,id?:string|null):string{
- return isCoverTemplateIdV2(id,kind)?id:kind==='pack-frame'?DEFAULT_PACK_TEMPLATE_V2:DEFAULT_CD_TEMPLATE_V2;
+ const entry=getCoverTemplateV2(id);
+ return entry&&entry.kind===kind?entry.id:kind==='pack-frame'?DEFAULT_PACK_TEMPLATE_V2:DEFAULT_CD_TEMPLATE_V2;
+}
+/** The disc box of a pack template, or null when it has no disc (or is a CD template). */
+export function coverTemplateRecordBoxV2(id?:string|null):readonly [number,number,number,number]|null{
+ const entry=getCoverTemplateV2(id);
+ return entry&&entry.kind==='pack-frame'?COVER_TEMPLATE_RECORD_BOXES_V2.get(entry.id)??null:null;
 }
 
 export function isCoverPaletteIdV2(value:unknown):value is CoverPaletteIdV2{
@@ -134,7 +169,7 @@ export function normalizeCoverStyleV2(input:unknown,kind?:CoverTemplateKindV2):C
  const value=input&&typeof input==='object'&&!Array.isArray(input)?input as Record<string,unknown>:{};
  return {
   color:isCoverPaletteIdV2(value.color)?value.color:'auto',
-  template:isCoverTemplateIdV2(value.template,kind)?value.template:null,
+  template:isCoverTemplateIdV2(value.template,kind)?getCoverTemplateV2(value.template)!.id:null,
   showTitle:typeof value.showTitle==='boolean'?value.showTitle:true
  };
 }
@@ -149,11 +184,12 @@ export function coverCssStringV2(value:unknown,max=120):string{
 
 // full: the whole template (Edit picker, video editor).
 // disc: a CD's disc fills the parent circle. sleeve: a pack's frame fills the
-// parent square and the template's own disc is hidden.
-export type CoverTemplateFitV2='full'|'disc'|'sleeve';
+// parent square and the template's own disc is hidden. record: only a pack's
+// own disc, filling the parent circle (the disc that slides out of the sleeve).
+export type CoverTemplateFitV2='full'|'disc'|'sleeve'|'record';
 export function resolveCoverTemplateFitV2(kind:CoverTemplateKindV2,fit?:CoverTemplateFitV2|null):CoverTemplateFitV2{
  if(fit==='disc'&&kind==='cd')return 'disc';
- if(fit==='sleeve'&&kind==='pack-frame')return 'sleeve';
+ if((fit==='sleeve'||fit==='record')&&kind==='pack-frame')return fit;
  return 'full';
 }
 const round=(value:number)=>Math.round(value*10000)/10000;
@@ -205,7 +241,8 @@ export function coverTemplateStyleV2(options:CoverTemplateOptionsV2,uid:string):
  const spinSeconds=options.spinSeconds;
  if(typeof spinSeconds==='number'&&Number.isFinite(spinSeconds)&&spinSeconds>0)style['--spin-duration']=spinSeconds+'s';
  for(const urlId of meta.urlIds)style['--v2tpl-u-'+urlId]='url(#'+urlId+'-'+uid+')';
- const transform=coverTemplateFitTransformV2(meta.box,resolveCoverTemplateFitV2(options.kind,options.fit));
+ const fit=resolveCoverTemplateFitV2(options.kind,options.fit);
+ const transform=coverTemplateFitTransformV2(fit==='record'?coverTemplateRecordBoxV2(id)??meta.box:meta.box,fit);
  if(transform)style.transform=transform;
  return style;
 }

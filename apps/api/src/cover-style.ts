@@ -1,5 +1,5 @@
 // Server copy of the coverless artwork vocabulary (apps/web/src/cover-templates-v2.ts).
-// A test keeps both lists equal. Stored as JSONB in library_beats/library_packs.cover_style.
+// A test keeps both lists equal to the web catalog plus its merged legacy ids. Stored as JSONB in library_beats/library_packs.cover_style.
 export const COVER_PALETTE_IDS_V2=['plum','navy','petrol','moss','olive','caramel','brick','wine','slate','graphite'] as const;
 export const COVER_CD_TEMPLATE_IDS_V2=[
  'boss-cd-anel-luz','boss-cd-cristal','boss-cd-cristal-giro','boss-cd-fosco','boss-cd-impresso','boss-cd-impresso-giro',

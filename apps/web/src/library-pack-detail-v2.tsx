@@ -68,7 +68,7 @@ export default function LibraryPackDetailV2({pack,player,detailOrigin,userId,fla
        {pack.packLoading?<p className="v2-library-status">Loading beats…</p>:pack.packError?<p role="alert">{pack.packError}</p>:
         <PackTrackListV2 key={openedPack.id} tracks={pack.openedTracks} current={current} playing={playing}
          reorderDisabled={Boolean(packBusy)} onReorder={canEditOpenedPack?pack.reorderOpenedPack:undefined}
-         onPlay={beat=>player.choose(beat,pack.openedTracks,openedPack.id,openedPack.cover_file_id)} onOpen={onOpenTrack} onMenu={(event,beat)=>onTrackMenu(event,beat,openedPack.id)}/>}
+         onPlay={beat=>player.choose(beat,pack.openedTracks,openedPack.id,openedPack.cover_file_id,openedPack.cover_style)} onOpen={onOpenTrack} onMenu={(event,beat)=>onTrackMenu(event,beat,openedPack.id)}/>}
        </div>
       </div>;
 }

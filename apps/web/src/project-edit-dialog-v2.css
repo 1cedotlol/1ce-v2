@@ -28,6 +28,8 @@
 .v2-edit-art .v2-project-disc-media{border-radius:50%;overflow:hidden}
 .v2-edit-art .v2-item-cover{border-radius:14px}
 .v2-edit-art .v2-cover-template{border-radius:inherit}
+/* T164: a template draws its own case and shadow; no square behind it. */
+.v2-edit-art:has(>.v2-cover-template){box-shadow:none}
 .v2-edit-seg{display:flex;padding:3px;border:1px solid var(--1ce-border);border-radius:999px;background:#10101299}
 .v2-edit-seg button{min-height:28px;padding:0 12px;border:0;border-radius:999px;background:transparent;color:var(--1ce-n-b4b4ba);font:inherit;font-size:12px;cursor:pointer}
 .v2-edit-seg button.is-on{background:#ffffff1f;color:var(--1ce-n-f4f4f5)}
