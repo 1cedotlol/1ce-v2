@@ -73,9 +73,14 @@ const organizationRoute=(db,path,options)=>call(handleLibraryOrganization,db,pat
 test('server cover style vocabulary matches the web catalog and palette',async()=>{
  const catalog=await readFile(new URL('../../web/src/cover-templates-catalog-v2.ts',import.meta.url),'utf8');
  const entries=[...catalog.matchAll(/\{"id":"([^"]+)","name":"[^"]*","kind":"(cd|pack-frame)"/g)];
- assert.equal(entries.length,40);
- assert.deepEqual([...COVER_CD_TEMPLATE_IDS_V2].sort(),entries.filter(e=>e[2]==='cd').map(e=>e[1]).sort());
- assert.deepEqual([...COVER_PACK_TEMPLATE_IDS_V2].sort(),entries.filter(e=>e[2]==='pack-frame').map(e=>e[1]).sort());
+ assert.equal(entries.length,34);
+ // Merged still twins left the picker but stay valid on the server for saved covers.
+ const merged=JSON.parse(catalog.match(/COVER_TEMPLATE_MERGED_IDS_V2:[^=]+=(\{[^}]*\})/)[1]);
+ assert.equal(Object.keys(merged).length,6);
+ const kindOf=new Map(entries.map(e=>[e[1],e[2]]));
+ const all=[...entries.map(e=>[e[1],e[2]]),...Object.entries(merged).map(([still,kept])=>[still,kindOf.get(kept)])];
+ assert.deepEqual([...COVER_CD_TEMPLATE_IDS_V2].sort(),all.filter(e=>e[1]==='cd').map(e=>e[0]).sort());
+ assert.deepEqual([...COVER_PACK_TEMPLATE_IDS_V2].sort(),all.filter(e=>e[1]==='pack-frame').map(e=>e[0]).sort());
  const palette=await readFile(new URL('../../web/src/cover-templates-v2.ts',import.meta.url),'utf8');
  assert.deepEqual([...COVER_PALETTE_IDS_V2],[...palette.matchAll(/\{id:'([a-z]+)',name:/g)].map(m=>m[1]));
  assert.deepEqual(parseCoverStyleV2({color:'auto',template:'boss-cd-fosco',showTitle:false},'beat'),{color:'auto',template:'boss-cd-fosco',showTitle:false});
