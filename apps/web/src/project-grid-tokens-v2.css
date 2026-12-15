@@ -140,6 +140,14 @@
 /* A chosen cover template replaces the fallback logo and the app's spindle
    overlay (the template draws its own). */
 .v2-cover-template>.v2-tpl{position:absolute;inset:0}
+/* T164: a pack template's own disc (silver, crystal, item colour…) replaces
+   the plain vinyl that slides out of the sleeve; it brings its own hole. */
+.v2-pack-sleeve-vinyl>.v2-tpl{position:absolute;inset:0}
+.v2-pack-sleeve-vinyl:has(>.v2-tpl){background:none;box-shadow:none;-webkit-mask-image:none;mask-image:none}
+.v2-pack-sleeve-vinyl:has(>.v2-tpl)::before,.v2-pack-sleeve-vinyl:has(>.v2-tpl)::after{content:none}
+/* Acrylic case and Mechanical show their disc inside the case (it turns there
+   while playing): no second disc slides out (COVER_TEMPLATE_DISC_INSIDE_IDS_V2). */
+.v2-pack-sleeve:has(>.v2-cover-template>.v2-tpl:is([data-tpl="boss-pack-acrilico-brilho"],[data-tpl="boss-pack-mecanico-giro"]))>.v2-pack-sleeve-record{display:none}
 .v2-project-disc .v2-project-disc-media.v2-cover-template::after{display:none}
 
 /* Square pack fallback only; do not resize beat disc artwork or custom images. */

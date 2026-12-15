@@ -9,9 +9,9 @@ import {
 const read=path=>readFileSync(new URL('../src/'+path,import.meta.url),'utf8');
 const text={beatName:'Night Drive',credit:'@tof x @edu',bpm:'140',musicalKey:'F#m'};
 
-test('the video editor offers all 40 templates, CDs first',()=>{
+test('the video editor offers all 34 templates (T164: duplicates merged), CDs first',()=>{
  assert.equal(videoArtTemplatesV2.length,COVER_TEMPLATES_V2.length);
- assert.equal(videoArtTemplatesV2.length,40);
+ assert.equal(videoArtTemplatesV2.length,34);
  const firstPack=videoArtTemplatesV2.findIndex(entry=>entry.kind==='pack-frame');
  assert.ok(videoArtTemplatesV2.slice(0,firstPack).every(entry=>entry.kind==='cd'));
  assert.ok(videoArtTemplatesV2.slice(firstPack).every(entry=>entry.kind==='pack-frame'));
@@ -27,7 +27,8 @@ test('art choice normalizes old or tampered drafts to no template',()=>{
 test('template options come from the editor fields',()=>{
  const options=videoArtOptionsV2({template:'boss-cd-impresso',color:'auto',showTitle:true},text);
  assert.equal(options.kind,'cd');
- assert.equal(options.templateId,'boss-cd-impresso');
+ // T164: the merged still id resolves to the kept (animated) template.
+ assert.equal(options.templateId,'boss-cd-impresso-giro');
  assert.equal(options.title,'Night Drive');
  assert.equal(options.author,'tof x edu');
  assert.deepEqual(options.fields,{bpm:'140',key:'F#m'});
