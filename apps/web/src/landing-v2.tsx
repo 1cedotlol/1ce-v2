@@ -31,11 +31,23 @@ const sideB=[['Upload portal per folder','Portal'],['40 cover templates','Edit']
 
 // Covers and discs whose template moves in the app (spin, glint, slide...) play
 // here too: the real template runs over its still picture, which stays visible
-// until the template has loaded. cover-NN and disc-NN follow the catalog order,
-// rendered with the same demo item (plum, "markdown 140 b" / "Night Pack").
-const isAnimated=(index:number)=>COVER_TEMPLATE_CATALOG_V2[index]?.animated===true;
+// until the template has loaded. cover-NN and disc-NN follow this order (the
+// 40 source templates), rendered with the same demo item (plum, "markdown 140 b"
+// / "Night Pack"). T164: the six still twins are no longer in the app catalog,
+// so their pictures stay still.
+const WALL_TEMPLATE_IDS=[
+ 'boss-cd-anel-luz','boss-cd-cristal','boss-cd-cristal-giro','boss-cd-fosco','boss-cd-impresso','boss-cd-impresso-giro',
+ 'boss-cd-vinil-giro','boss-cd-vinil-gravado','boss-pack-acrilico','boss-pack-acrilico-brilho','boss-pack-etiqueta',
+ 'boss-pack-fosco','boss-pack-mecanico','boss-pack-mecanico-giro','boss-pack-sai-gira','edu-cd-codigo-barras','edu-cd-cromo',
+ 'edu-cd-cromo-brilho','edu-cd-ficha','edu-cd-flip','edu-cd-glitch','edu-cd-gota','edu-cd-meio-tom','edu-cd-nanquim',
+ 'edu-cd-ponto-vermelho','edu-cd-texto-orbita','edu-cd-tribal','edu-pack-cromo','edu-pack-envelope','edu-pack-espinhos',
+ 'edu-pack-fume','edu-pack-gelo','edu-pack-grade','edu-pack-holo','edu-pack-jewel','edu-pack-jewel-3d','edu-pack-letreiro',
+ 'edu-pack-malha','edu-pack-obi','edu-pack-scanner'
+] as const;
+const wallEntry=(index:number)=>COVER_TEMPLATE_CATALOG_V2.find(entry=>entry.id===WALL_TEMPLATE_IDS[index]);
+const isAnimated=(index:number)=>wallEntry(index)?.animated===true;
 function LiveCover({index,fit}:{index:number;fit:CoverTemplateFitV2}){
- const entry=COVER_TEMPLATE_CATALOG_V2[index];
+ const entry=wallEntry(index)!;
  return <CoverTemplateV2 kind={entry.kind} templateId={entry.id} color={COVER_PALETTE_V2[0]} title={entry.kind==='cd'?'markdown 140 b':'Night Pack'}
   author="tofdidthat" fields={{bpm:140,key:'B',count:3}} fit={fit} playing/>;
 }

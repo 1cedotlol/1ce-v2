@@ -120,9 +120,12 @@ export function useLibraryPlayerV2({userId,openedBeat,setOpenedBeat,detailOrigin
   audio.play().then(()=>setPlaying(true)).catch(()=>{setPlaying(false);setPlayerError('Unable to play audio')});
  },[current?.owner_id,current?.id,current?.audio_file_id,previewClock]);
  const toggle=()=>{const a=audioRef.current;if(!a)return;if(a.paused)a.play().then(()=>setPlaying(true)).catch(()=>setPlayerError('Unable to play audio'));else{a.pause();setPlaying(false)}};
- const choose=(beat:BeatItem,list:BeatItem[],packId:string|null=null,packCoverId:number|null=null)=>{
-  const tracks:PlaybackQueueTrackV2[]=list.map(item=>({...item,queue_pack_id:packId,queue_pack_cover_file_id:packId?packCoverId:null}));
-  const selected=tracks.find(item=>item.id===beat.id&&item.owner_id===beat.owner_id)||{...beat,queue_pack_id:packId,queue_pack_cover_file_id:packId?packCoverId:null};
+ const choose=(beat:BeatItem,list:BeatItem[],packId:string|null=null,packCoverId:number|null=null,packCoverStyle:unknown=null)=>{
+  // T164: the pack's cover style travels with its tracks so the dock disc can
+  // wear the pack template and colour instead of a grey placeholder.
+  const packFields={queue_pack_id:packId,queue_pack_cover_file_id:packId?packCoverId:null,queue_pack_cover_style:packId?packCoverStyle:null};
+  const tracks:PlaybackQueueTrackV2[]=list.map(item=>({...item,...packFields}));
+  const selected=tracks.find(item=>item.id===beat.id&&item.owner_id===beat.owner_id)||{...beat,...packFields};
   setPlayerError('');
   if(current?.id===selected.id&&current?.owner_id===selected.owner_id&&activePackId===packId){toggle();return;}
   setActivePackId(packId);setQueue(appendDistinctQueueV2([],tracks));setCurrent(selected);
@@ -168,7 +171,7 @@ export function useLibraryPlayerV2({userId,openedBeat,setOpenedBeat,detailOrigin
   const upcoming=current&&upcomingTrackToPreloadV2(queue,current,repeat,shuffle,preview);
   preloadNearEndV2(preloader,audio,upcoming?audioUrlFor(upcoming):null);
  };
- const playPack=async(p:PackItem)=>{if(activePackId===p.id&&current?.owner_id===p.owner_id){toggle();return;}try{setPlayerError('');const project=await fetchPlayableProjectV2(p.owner_id,'pack',p.id);const beats=tracksFromPlayableProjectV2(project);if(!beats.length)throw Error('Pack has no playable beats');choose(beats[0],beats,p.id,project.cover_file_id)}catch(e){setPlayerError(e instanceof Error?e.message:'Unable to load pack')}};
+ const playPack=async(p:PackItem)=>{if(activePackId===p.id&&current?.owner_id===p.owner_id){toggle();return;}try{setPlayerError('');const project=await fetchPlayableProjectV2(p.owner_id,'pack',p.id);const beats=tracksFromPlayableProjectV2(project);if(!beats.length)throw Error('Pack has no playable beats');choose(beats[0],beats,p.id,project.cover_file_id,project.cover_style)}catch(e){setPlayerError(e instanceof Error?e.message:'Unable to load pack')}};
  // A Profile/Catalog/Saves play request resolves the original owner's project.
  // The owner-only Library list must never be used for cross-user playback.
  useEffect(()=>{
@@ -185,7 +188,7 @@ export function useLibraryPlayerV2({userId,openedBeat,setOpenedBeat,detailOrigin
     const project=await fetchPlayableProjectV2(ownerId,kind,id,controller.signal);
     const tracks=tracksFromPlayableProjectV2(project);
     if(!tracks.length)throw Error('Project has no playable audio');
-    if(!controller.signal.aborted)choose(tracks[0],tracks,kind==='pack'?id:null,project.cover_file_id);
+    if(!controller.signal.aborted)choose(tracks[0],tracks,kind==='pack'?id:null,project.cover_file_id,project.cover_style);
    }catch(error){if(!controller.signal.aborted)setPlayerError(error instanceof Error?error.message:'Unable to play this project');}
   })();
   return()=>controller.abort();
@@ -200,10 +203,10 @@ export function useLibraryPlayerV2({userId,openedBeat,setOpenedBeat,detailOrigin
   void (async()=>{
    try{
     const project=await fetchPlayableProjectV2(ownerId,kind,id,controller.signal);
-    const tracks=tracksFromPlayableProjectV2(project).map(beat=>({...beat,queue_pack_id:kind==='pack'?id:null,queue_pack_cover_file_id:kind==='pack'?project.cover_file_id:null}));
+    const tracks=tracksFromPlayableProjectV2(project).map(beat=>({...beat,queue_pack_id:kind==='pack'?id:null,queue_pack_cover_file_id:kind==='pack'?project.cover_file_id:null,queue_pack_cover_style:kind==='pack'?project.cover_style:null}));
     if(!tracks.length)throw Error('No playable tracks to queue');
     if(controller.signal.aborted)return;
-    if(!currentRef.current){choose(tracks[0],tracks,kind==='pack'?id:null,project.cover_file_id);}
+    if(!currentRef.current){choose(tracks[0],tracks,kind==='pack'?id:null,project.cover_file_id,project.cover_style);}
     else setQueue(previous=>appendDistinctQueueV2(previous,tracks));
    }catch(error){
     if(!controller.signal.aborted)setPlayerError(error instanceof Error?error.message:'Unable to add to queue');

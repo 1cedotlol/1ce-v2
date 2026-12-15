@@ -3,7 +3,7 @@
 import {normalizeLibraryProjectsV2,type LibraryBeatV2} from './project-read-v2.ts';
 import type {PlayableProjectV2} from './playable-manifest-v2';
 
-export type PlaybackQueueTrackV2=LibraryBeatV2&{queue_pack_id?:string|null;queue_pack_cover_file_id?:number|null};
+export type PlaybackQueueTrackV2=LibraryBeatV2&{queue_pack_id?:string|null;queue_pack_cover_file_id?:number|null;queue_pack_cover_style?:unknown};
 type QueueIdentity=Pick<LibraryBeatV2,'owner_id'|'id'>;
 type QueueRepeatV2='off'|'all'|'one';
 export const queueTrackKeyV2=(track:QueueIdentity)=>track.owner_id+':'+track.id;

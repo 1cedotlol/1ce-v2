@@ -40,7 +40,7 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
  const abortRef=useRef<AbortController|null>(null);
  const playRef=useRef<{beatId:string;playId:string;reported:number}|null>(null);
  const playerDock=useRef<HTMLDivElement|null>(null);
- const [tracks]=useState(()=>tracksFromPlayableProjectV2(manifest).map(track=>({...track,queue_pack_id:manifest.id,queue_pack_cover_file_id:manifest.cover_file_id})));
+ const [tracks]=useState(()=>tracksFromPlayableProjectV2(manifest).map(track=>({...track,queue_pack_id:manifest.id,queue_pack_cover_file_id:manifest.cover_file_id,queue_pack_cover_style:manifest.cover_style})));
  const [current,setCurrent]=useState<PlaybackQueueTrackV2|null>(null);
  const [queue,setQueue]=useState<PlaybackQueueTrackV2[]>([]);
  const [,setActivePackId]=useState<string|null>(null);

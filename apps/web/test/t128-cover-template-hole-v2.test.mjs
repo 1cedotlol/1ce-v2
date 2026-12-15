@@ -6,10 +6,10 @@ import {COVER_TEMPLATE_BASE_CSS_V2,COVER_TEMPLATE_HUB_LOGO_IDS_V2} from '../src/
 
 test('T128 the hole is one dark circle without rings',()=>{
  assert.ok(COVER_TEMPLATE_BASE_CSS_V2.includes('.v2-tpl .hole{background:#111114!important;box-shadow:0 0 0 1px #0008!important}'));
- const crystal=COVER_TEMPLATE_BASE_CSS_V2.match(/\[data-tpl="boss-cd-cristal-giro"\]\) \.crystal\{background:([^}]*)\}/);
+ const crystal=COVER_TEMPLATE_BASE_CSS_V2.match(/\[data-tpl="boss-cd-cristal-giro"\] \.crystal\{background:([^}]*)\}/);
  assert.ok(crystal);
  assert.doesNotMatch(crystal[1],/#ffffff30 17\.5%/);
- const acrylic=COVER_TEMPLATE_BASE_CSS_V2.match(/\[data-tpl="boss-pack-acrilico-brilho"\]\) \.crystal\{background:([^}]*)\}/);
+ const acrylic=COVER_TEMPLATE_BASE_CSS_V2.match(/\[data-tpl="boss-pack-acrilico-brilho"\] \.crystal\{background:([^}]*)\}/);
  assert.ok(acrylic);
  assert.doesNotMatch(acrylic[1],/#ffffff30 17\.5%/);
 });
@@ -23,7 +23,7 @@ test('Ice pack keeps a fixed frosty tint; only the disc follows the item colour'
 });
 
 test('T128 the centre logo is printed below the hole, not around it',()=>{
- for(const id of ['boss-cd-anel-luz','boss-pack-mecanico-giro','boss-pack-mecanico','boss-pack-acrilico-brilho','edu-cd-glitch'])assert.ok(COVER_TEMPLATE_HUB_LOGO_IDS_V2.includes(id),id);
+ for(const id of ['boss-cd-anel-luz','boss-pack-mecanico-giro','boss-pack-acrilico-brilho','edu-cd-glitch'])assert.ok(COVER_TEMPLATE_HUB_LOGO_IDS_V2.includes(id),id);
  assert.match(COVER_TEMPLATE_BASE_CSS_V2,/\.cd :is\(\.logo,\.ch,\.sl\)\{translate:0 37%;scale:\.75\}/);
  assert.doesNotMatch(COVER_TEMPLATE_BASE_CSS_V2,/translate:4\.39%/);
 });

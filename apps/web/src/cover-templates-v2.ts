@@ -1,4 +1,4 @@
-import {COVER_TEMPLATE_CATALOG_V2,type CoverTemplateAssetV2,type CoverTemplateCatalogEntryV2,type CoverTemplateFieldV2,type CoverTemplateKindV2} from './cover-templates-catalog-v2.ts';
+import {COVER_TEMPLATE_CATALOG_V2,COVER_TEMPLATE_MERGED_IDS_V2,type CoverTemplateAssetV2,type CoverTemplateCatalogEntryV2,type CoverTemplateFieldV2,type CoverTemplateKindV2} from './cover-templates-catalog-v2.ts';
 
 export {COVER_TEMPLATE_SHARED_CSS_V2} from './cover-templates-catalog-v2.ts';
 export type {CoverTemplateAssetV2,CoverTemplateFieldV2,CoverTemplateKindV2};
@@ -12,8 +12,8 @@ export const COVER_TEMPLATE_LOGO_SRC_V2='/1ce-logo.png';
  * printed smaller, below the hole (T128).
  */
 export const COVER_TEMPLATE_HUB_LOGO_IDS_V2=[
- 'boss-cd-anel-luz','boss-cd-fosco','boss-cd-vinil-giro','boss-cd-vinil-gravado',
- 'boss-pack-acrilico','boss-pack-acrilico-brilho','boss-pack-mecanico','boss-pack-mecanico-giro',
+ 'boss-cd-anel-luz','boss-cd-fosco','boss-cd-vinil-giro',
+ 'boss-pack-acrilico-brilho','boss-pack-mecanico-giro',
  'edu-cd-cromo','edu-cd-cromo-brilho','edu-cd-glitch','edu-cd-texto-orbita'
 ] as const;
 // Component-level rules; injected before the shared and per-template CSS.
@@ -52,8 +52,8 @@ export const COVER_TEMPLATE_BASE_CSS_V2=[
  ...(()=>{
   const sheen='conic-gradient(from 200deg,#ffffff10,#ffffff55 20deg,#ffffff10 40deg,#ffffff08 120deg,#9cc2f555 150deg,#f0b7ff66 165deg,#fff3a855 180deg,#9fd8c955 195deg,#ffffff10 215deg,#ffffff08 300deg,#ffffff40 330deg,#ffffff10 350deg)';
   return [
-   '.v2-tpl:is([data-tpl="boss-cd-cristal"],[data-tpl="boss-cd-cristal-giro"]) .crystal{background:'+sheen+',radial-gradient(circle,#2a2a30cc,#16161acc)!important}',
-   '.v2-tpl:is([data-tpl="boss-pack-acrilico"],[data-tpl="boss-pack-acrilico-brilho"]) .crystal{background:'+sheen+',radial-gradient(circle at 35% 30%,hsl(var(--h) var(--s) calc(var(--l) + 12%)),hsl(var(--h) var(--s) calc(var(--l) - 4%)))!important}'
+   '.v2-tpl[data-tpl="boss-cd-cristal-giro"] .crystal{background:'+sheen+',radial-gradient(circle,#2a2a30cc,#16161acc)!important}',
+   '.v2-tpl[data-tpl="boss-pack-acrilico-brilho"] .crystal{background:'+sheen+',radial-gradient(circle at 35% 30%,hsl(var(--h) var(--s) calc(var(--l) + 12%)),hsl(var(--h) var(--s) calc(var(--l) - 4%)))!important}'
   ];
  })(),
  // Ice keeps its own frosty tint for every item colour; only the disc inside takes the colour.
@@ -85,31 +85,13 @@ export type CoverColorV2=typeof COVER_PALETTE_V2[number];
 export type CoverColorChoiceV2='auto'|CoverPaletteIdV2;
 
 /**
- * T164: the source catalog ships some looks twice, once still and once
- * animated, with the same artwork. Animations only run while the item plays
- * (or on hover), so the animated one covers both. The still id stays valid for
- * items saved with it and resolves to the kept template.
+ * T164: the source ships some looks twice, once still and once animated, with
+ * the same artwork. The generator ports only the animated one (animations run
+ * while the item plays or on hover); the still id stays valid for items saved
+ * with it and resolves to the kept template.
  */
-export const COVER_TEMPLATE_ALIASES_V2:ReadonlyMap<string,string>=new Map([
- ['boss-cd-cristal','boss-cd-cristal-giro'],
- ['boss-cd-impresso','boss-cd-impresso-giro'],
- ['boss-cd-vinil-gravado','boss-cd-vinil-giro'],
- ['boss-pack-acrilico','boss-pack-acrilico-brilho'],
- ['boss-pack-mecanico','boss-pack-mecanico-giro'],
- ['boss-pack-fosco','boss-pack-sai-gira']
-]);
-// The kept entry takes the plain name of the merged look.
-const MERGED_TEMPLATE_NAMES_V2:ReadonlyMap<string,string>=new Map([
- ['boss-cd-cristal-giro','Crystal'],
- ['boss-cd-impresso-giro','Printed'],
- ['boss-cd-vinil-giro','Engraved vinyl'],
- ['boss-pack-acrilico-brilho','Acrylic case'],
- ['boss-pack-mecanico-giro','Mechanical'],
- ['boss-pack-sai-gira','Matte']
-]);
-export const COVER_TEMPLATES_V2:readonly CoverTemplateMetaV2[]=Object.freeze(COVER_TEMPLATE_CATALOG_V2
- .filter(entry=>!COVER_TEMPLATE_ALIASES_V2.has(entry.id))
- .map(entry=>{const name=MERGED_TEMPLATE_NAMES_V2.get(entry.id);return name?Object.freeze({...entry,name}):entry;}));
+export const COVER_TEMPLATE_ALIASES_V2:ReadonlyMap<string,string>=new Map(Object.entries(COVER_TEMPLATE_MERGED_IDS_V2));
+export const COVER_TEMPLATES_V2:readonly CoverTemplateMetaV2[]=COVER_TEMPLATE_CATALOG_V2;
 export const DEFAULT_CD_TEMPLATE_V2='boss-cd-fosco';
 export const DEFAULT_PACK_TEMPLATE_V2='boss-pack-sai-gira';
 

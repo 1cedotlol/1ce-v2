@@ -124,8 +124,9 @@ test('spin can be locked for discs only while other effects keep playing',()=>{
 test('every catalog entry has lazy markup without scripts or remote resources',()=>{
  const loaders=read('cover-template-loaders-v2.ts');
  const files=readdirSync(join(src,'cover-templates-v2')).sort();
- // Generated files keep the merged still templates; only the kept ones are offered.
- assert.deepEqual(files,[...COVER_TEMPLATES_V2.map(x=>x.id),...COVER_TEMPLATE_ALIASES_V2.keys()].map(id=>id+'.ts').sort());
+ // T164: merged still templates are not generated at all.
+ assert.deepEqual(files,COVER_TEMPLATES_V2.map(x=>x.id+'.ts').sort());
+ for(const old of COVER_TEMPLATE_ALIASES_V2.keys())assert.ok(!loaders.includes('/'+old+'.ts'),old+' has no loader');
  for(const entry of COVER_TEMPLATES_V2){
   assert.ok(loaders.includes(`import('./cover-templates-v2/${entry.id}.ts')`),entry.id);
   const markup=assets.get(entry.id).markup;
@@ -153,6 +154,9 @@ test('T164: still duplicates resolve to the kept animated template, old saved id
  assert.equal(resolveCoverTemplateIdV2('cd','boss-pack-fosco'),DEFAULT_CD_TEMPLATE_V2,'an alias keeps its kind');
  assert.deepEqual(COVER_TEMPLATES_V2.filter(x=>[...COVER_TEMPLATE_ALIASES_V2.values()].includes(x.id)).map(x=>x.name).sort(),
   ['Acrylic case','Crystal','Engraved vinyl','Matte','Mechanical','Printed']);
+ // The generator is the single source: it skips the still twins and names the kept ones.
+ const generator=readFileSync(join(src,'../../../scripts/build-cover-templates-v2.mjs'),'utf8');
+ for(const [old,kept] of COVER_TEMPLATE_ALIASES_V2)assert.ok(generator.includes('\''+old+'\':\''+kept+'\''),old);
  for(const kind of ['cd','pack-frame']){
   const names=coverTemplatesForKindV2(kind).map(x=>x.name);
   assert.equal(new Set(names).size,names.length,kind+' names are unique');
