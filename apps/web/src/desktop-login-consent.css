@@ -1,3 +1,22 @@
-/* 1CE Desktop sign-in (T165) */
-.desktop-login-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
-.desktop-login-actions .is-secondary{border:1px solid #ffffff33;background:transparent;color:#bbb7cc}
+/* 1CE Desktop sign-in (T165, look T166): the /login layout with a consent card. */
+.dl .dl-text{font-size:16px;line-height:1.55;font-weight:500;color:#c9ccd2;margin-bottom:22px}
+.dl .dl-muted{color:#9ca3af}
+.dl .dl-account{display:flex;align-items:center;gap:14px;padding:14px 16px;margin-bottom:24px;background:#17171a;border:1px solid #ffffff1f;border-radius:14px}
+.dl .dl-avatar{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:var(--lp-accent);color:var(--lp-ink);font-size:17px;font-weight:800}
+.dl .dl-account p{display:grid;gap:2px;min-width:0;font-size:13px;font-weight:500;color:#9ca3af}
+.dl .dl-account strong{font-size:16px;font-weight:700;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dl .dl-scope{display:grid;gap:14px;padding:4px 0}
+.dl .dl-scope li{display:flex;align-items:center;gap:12px;font-size:15px;line-height:1.4;font-weight:500;color:#c9ccd2}
+.dl .dl-mark{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:#ffffff14;color:#9ca3af}
+.dl .dl-scope .is-yes{color:#fff;font-weight:600}
+.dl .dl-scope .is-yes .dl-mark{background:var(--lp-accent);color:var(--lp-ink)}
+.dl .dl-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
+.dl .dl-actions .rg-submit{flex:1 1 auto;justify-content:center;font-size:17px}
+.dl .dl-cancel{justify-content:center;background:transparent;font:inherit;font-size:16px;font-weight:700;cursor:pointer}
+.dl .dl-cancel:hover{border-color:#fff}
+.dl .dl-cancel:focus-visible{outline:3px solid var(--lp-accent);outline-offset:3px}
+.dl .dl-actions button:disabled{opacity:.6;cursor:wait;transform:none}
+.dl .dl-notice{margin-top:18px}
+@media(max-width:600px){
+ .dl .dl-actions>*{flex:1 1 100%}
+}
