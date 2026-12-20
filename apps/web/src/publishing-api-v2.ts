@@ -68,6 +68,7 @@ export function publishingErrorMessage(code:unknown):string{
   publication_hourly_limit:'You can submit up to 30 new publishing jobs per hour. Retry an existing failed destination instead.',
   request_id_conflict:'This submission changed after acceptance. Resubmit the original media and details to recover the request; check the destination before creating a new one.',
   owned_ready_media_required:'The audio and image must be verified files owned by this account.',
+  song_publish_unavailable:'Publishing songs with vocals is not available yet.',
   source_media_missing:'The original audio or image is no longer available.',
   publication_connection_changed:'The connected channel changed. Review the previous upload before submitting again.',
   target_not_retryable:'This destination cannot be retried automatically. Review its current status.',

@@ -26,7 +26,7 @@ test('desktop upload grants and retries are scoped to the authorizing account', 
   await admin.query('CREATE SCHEMA '+schema);
   for(const file of ['001_auth_initial_schema','003_library_files_r2','004_library_collections',
    '004_public_profiles','005_library_asset_dedup','010_api_rate_limits','011_storage_plans_completion_leases',
-   '012_trash_and_r2_delete_outbox','025_desktop_upload_grants']){
+   '012_trash_and_r2_delete_outbox','025_desktop_upload_grants','037_library_song_tracks']){
    await pool.query(await readFile(new URL('../../../history/database/'+file+'.sql',import.meta.url),'utf8'));
   }
   const {rows:[alice,bob]}=await pool.query(

@@ -593,6 +593,21 @@
 .v2-beat-record{position:relative;width:min(300px,68vw,calc(100dvh - var(--v2-beat-dock-space) - 120px));min-width:80px;aspect-ratio:1;margin:0 auto 10px}
 .v2-beat-author{margin:0;color:var(--1ce-n-b6b0bf);font-size:12px;font-weight:400;line-height:1.4}
 .v2-beat-title{margin:0;color:var(--1ce-text);font-size:clamp(16px,2vw,20px);font-weight:550;line-height:1.4;overflow-wrap:anywhere}
+/* T167: songs with vocals on the beat page and on the song page. */
+.v2-song-detail-badge{margin-left:8px;font-size:11px}
+.v2-beat-song-links{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 12px;font-size:12px;line-height:1.5}
+.v2-beat-note{color:var(--1ce-text-muted)}
+.v2-beat-link,.v2-beat-stems-link{padding:0;border:0;background:none;color:var(--1ce-n-d9d3e6);font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.v2-beat-link:hover,.v2-beat-stems-link:hover{color:var(--1ce-text)}
+.v2-beat-songs{width:min(420px,100%);margin-top:10px;text-align:left}
+.v2-beat-songs h3{margin:0 0 6px;color:var(--1ce-n-b6b0bf);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.v2-beat-songs ul{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
+.v2-beat-songs li{display:flex;align-items:center;gap:8px;min-height:34px;padding:0 8px;border-radius:10px;background:#ffffff08}
+.v2-beat-song-play{display:grid;place-items:center;flex:0 0 auto;width:26px;height:26px;padding:0;border:0;border-radius:50%;background:#ffffff14;color:var(--1ce-text);cursor:pointer}
+.v2-beat-song-open{flex:1 1 auto;min-width:0;padding:0;border:0;background:none;color:var(--1ce-text);font:inherit;font-size:13px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.v2-beat-song-open:hover{text-decoration:underline}
+.v2-beat-song-artist{flex:0 1 auto;color:var(--1ce-text-muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.v2-beat-song-play:focus-visible,.v2-beat-song-open:focus-visible,.v2-beat-link:focus-visible,.v2-beat-stems-link:focus-visible{outline:2px solid var(--1ce-n-bdbdc5);outline-offset:2px}
 .onece-v2-library .v2-pack-detail{width:100%;max-width:880px;display:grid;grid-template-columns:minmax(0,375px) minmax(0,1fr);grid-template-rows:44px auto minmax(0,1fr);align-items:start;column-gap:40px;row-gap:20px;margin-inline:auto}
 .onece-v2-library .v2-pack-detail{
  --v2-pack-header-top:24px;
@@ -973,6 +988,7 @@
 .v2-folder-chip small{color:var(--1ce-text-muted);font-size:10.5px}
 .v2-folder-chip-remove{width:24px;border:0;border-left:1px solid #ffffff14;background:transparent;color:var(--1ce-text-muted);font-size:14px;line-height:1;cursor:pointer}
 .v2-folder-chip-remove:hover{color:var(--1ce-danger-button-text);background:#ffffff0d}
+.v2-track-filter{margin-bottom:12px}
 .v2-folder-new{min-height:28px;padding:0 11px;border:1px dashed #ffffff2e;border-radius:999px;background:transparent;color:var(--1ce-n-a9a3b1);font:inherit;font-size:11.5px;cursor:pointer}
 .v2-folder-new:hover{color:var(--1ce-n-f4f4f5);border-color:#ffffff52}
 

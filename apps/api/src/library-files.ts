@@ -15,6 +15,7 @@ import {sendJson as send,readJsonObject} from './http.js';
 import {r2Storage} from './storage.js';
 import {apiKeyOfRequestV2} from './api-keys.js';
 import {desktopTokenOfRequestV2} from './desktop-login.js';
+import {SONG_UUID,audioTrackTypeMismatch,checkBaseBeat,cleanArtistName,parseTrackType,trackTypeOf} from './song-tracks.js';
 
 type AccountV2={id:number};
 type CurrentUserV2=(req:IncomingMessage)=>Promise<AccountV2|null>;
@@ -90,6 +91,18 @@ export async function handleLibraryFiles(
   if(desktop&&data.coverFileId!=null){send(res,403,{error:'Desktop uploads cannot attach a cover'});return true;}
   const ids=[data.audioFileId,data.coverFileId,data.stemsFileId].filter(x=>x!=null);
   if(ids.some(x=>typeof x!=='number'||!Number.isSafeInteger(x)||x<1)){send(res,400,{error:'Invalid asset IDs'});return true;}
+  // T167: trackType is optional ('beat' when absent). It sets the type of a new
+  // item and must match a reused one; expectedTrackType is read the same way.
+  // Only a song may name the beat it was made on and a featured artist.
+  const requestedType=data.trackType??data.expectedTrackType;
+  const trackType=requestedType==null?null:parseTrackType(requestedType);
+  if(requestedType!=null&&!trackType||data.trackType!=null&&data.expectedTrackType!=null&&data.trackType!==data.expectedTrackType){
+   send(res,400,{code:'invalid_track_type',error:'Invalid track type'});return true;
+  }
+  const baseBeatId=data.baseBeatId==null?null:typeof data.baseBeatId==='string'&&SONG_UUID.test(data.baseBeatId)?data.baseBeatId.toLowerCase():undefined;
+  const artistName=data.artistName===undefined?null:cleanArtistName(data.artistName);
+  if(baseBeatId===undefined||artistName===undefined){send(res,400,{code:'invalid_song_fields',error:'Invalid song details'});return true;}
+  if(trackType!=='song'&&(baseBeatId||artistName)){send(res,400,{code:'invalid_song_fields',error:'Only a song with vocals can name its beat or artist'});return true;}
   // Take the same owner lock as Trash: a concurrent purge cannot retire a
   // verified media row between the READY check and linking a new beat.
   const db=await pool.connect();
@@ -102,23 +115,31 @@ export async function handleLibraryFiles(
     await db.query('ROLLBACK');send(res,400,{error:'Assets must be owned by you and ready'});return true;
    }
    const existing=desktop
-    ?await db.query(`SELECT b.id,b.deleted_at,b.stems_file_id,EXISTS(
+    ?await db.query(`SELECT b.id,b.deleted_at,b.stems_file_id,b.track_type,EXISTS(
        SELECT 1 FROM v2_public_projects p WHERE p.user_id=b.user_id AND p.kind='beat' AND p.project_id=b.id
       ) AS published FROM library_beats b WHERE b.user_id=$1 AND b.audio_file_id=$2`,[user.id,data.audioFileId])
-    :await db.query("SELECT id,deleted_at FROM library_beats WHERE user_id=$1 AND audio_file_id=$2",[user.id,data.audioFileId]);
+    :await db.query("SELECT id,deleted_at,track_type FROM library_beats WHERE user_id=$1 AND audio_file_id=$2",[user.id,data.audioFileId]);
    const beat=existing.rows[0];
    if(beat){
     await db.query('COMMIT');
+    const actual=trackTypeOf(beat.track_type);
     if(beat.deleted_at){send(res,409,{error:'Beat is in Trash. Restore it first.'});return true;}
+    // The reused item is never changed. A caller that sends stems without
+    // asking for a song gets a 409 here, before any stems-attach follow-up.
+    if(trackType?trackType!==actual:actual==='song'&&data.stemsFileId!=null){send(res,409,audioTrackTypeMismatch(actual,String(beat.id)));return true;}
     if(desktop&&beat.published){send(res,409,{error:'This audio already has a published beat'});return true;}
     if(desktop&&Number(beat.stems_file_id||0)!==Number(data.stemsFileId||0)){
      send(res,409,{error:'This audio already has a beat with different stems'});return true;
     }
-    send(res,200,{id:beat.id,reused:true});return true;
+    send(res,200,{id:beat.id,reused:true,trackType:actual});return true;
    }
-   const id=randomUUID();
-   await db.query("INSERT INTO library_beats(id,user_id,title,audio_file_id,cover_file_id,stems_file_id) VALUES($1,$2,$3,$4,$5,$6)",[id,user.id,title,data.audioFileId,data.coverFileId||null,data.stemsFileId||null]);
-   await db.query('COMMIT');send(res,201,{id});return true;
+   if(baseBeatId){
+    const base=await checkBaseBeat(db,user.id,baseBeatId);
+    if(base){await db.query('ROLLBACK');send(res,base.status,base.data);return true;}
+   }
+   const id=randomUUID(),type=trackType??'beat';
+   await db.query("INSERT INTO library_beats(id,user_id,title,audio_file_id,cover_file_id,stems_file_id,track_type,base_beat_id,artist_name) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",[id,user.id,title,data.audioFileId,data.coverFileId||null,data.stemsFileId||null,type,baseBeatId,artistName]);
+   await db.query('COMMIT');send(res,201,{id,trackType:type});return true;
   }catch(err){try{await db.query('ROLLBACK');}catch{}throw err;}
   finally{db.release();}
  }

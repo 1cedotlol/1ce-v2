@@ -29,6 +29,8 @@ type PlayableDbRowV2={
  audio_file_id:number;
  cover_file_id:number|null;
  stems_file_id:number|null;
+ track_type:'beat'|'song';
+ artist_name:string|null;
 };
 // Pack rows do not have audio or stems file IDs. Those belong to member beats.
 type PlayablePackRowV2=Pick<PlayableDbRowV2,'id'|'title'|'owner_id'|'cover_file_id'>;
@@ -199,9 +201,13 @@ function decodePlayableBeatRow(value:unknown,owner:number):PlayableDbRowV2{
   typeof row.title!=='string'||row.owner_id!==owner||
   audioFileId===null||coverFileId===undefined||stemsFileId===undefined)
   throw Error('Invalid database beat metadata');
+ // T167: playback carries the track type so a song in a shared pack keeps its
+ // badge; artist_name is optional free text from the owner.
+ const artistName=typeof row.artist_name==='string'&&row.artist_name.trim()?row.artist_name:null;
  return {id:row.id,title:row.title,owner_id:owner,
   audio_file_id:audioFileId,cover_file_id:coverFileId,
-  stems_file_id:stemsFileId};
+  stems_file_id:stemsFileId,
+  track_type:row.track_type==='song'?'song':'beat',artist_name:artistName};
 }
 const projectPermission=(alias:string,kind:ProjectKindV2)=>`
   ( ${alias}.user_id=$3::integer
@@ -224,7 +230,7 @@ const projectPermission=(alias:string,kind:ProjectKindV2)=>`
             AND link_off.project_id=link.project_id AND link_off.link_active=false)))
   )`;
 
-const playableBeatSql=`SELECT b.id,b.title,b.user_id AS owner_id,b.audio_file_id,b.cover_file_id,
+const playableBeatSql=`SELECT b.id,b.title,b.user_id AS owner_id,b.audio_file_id,b.cover_file_id,b.track_type,b.artist_name,
  CASE WHEN b.user_id=$3::integer THEN b.stems_file_id ELSE NULL END AS stems_file_id
  FROM library_beats b
  JOIN library_files file ON file.id=b.audio_file_id AND file.user_id=b.user_id AND file.kind='audio' AND file.status='ready'
@@ -236,7 +242,7 @@ const playablePackSql=`SELECT p.id,p.title,p.user_id AS owner_id,p.cover_file_id
  WHERE p.user_id=$1 AND p.id=$2 AND p.deleted_at IS NULL AND ${projectPermission('p','pack')}
  LIMIT 1`;
 
-const playablePackMembersSql=`SELECT b.id,b.title,b.user_id AS owner_id,b.audio_file_id,b.cover_file_id,
+const playablePackMembersSql=`SELECT b.id,b.title,b.user_id AS owner_id,b.audio_file_id,b.cover_file_id,b.track_type,b.artist_name,
  CASE WHEN b.user_id=$3::integer THEN b.stems_file_id ELSE NULL END AS stems_file_id
  FROM library_pack_beats pb
  JOIN library_beats b ON b.id=pb.beat_id AND b.user_id=$2

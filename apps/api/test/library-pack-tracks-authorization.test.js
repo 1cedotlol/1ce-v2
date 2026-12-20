@@ -104,8 +104,9 @@ test('owned pack returns only its READY, same-owner audio tracks in saved positi
  assert.equal(response.status,200);
  assert.deepEqual(response.body,{beats:[
   // T121 adds the coverless artwork choice and the active version (null = none yet).
-  {id:ids[1],title:'Second',audio_file_id:20,cover_file_id:null,stems_file_id:null,cover_style:null,version:null},
-  {id:ids[0],title:'First',audio_file_id:10,cover_file_id:11,stems_file_id:12,cover_style:null,version:null}
+  // T167 adds the track type (a missing one reads as a beat) and the featured artist.
+  {id:ids[1],title:'Second',audio_file_id:20,cover_file_id:null,stems_file_id:null,cover_style:null,version:null,track_type:'beat',artist_name:null},
+  {id:ids[0],title:'First',audio_file_id:10,cover_file_id:11,stems_file_id:12,cover_style:null,version:null,track_type:'beat',artist_name:null}
  ]});
  assert.equal(response.headers['Cache-Control'],'no-store');
  assert.equal(f.queries.length,1,'One atomic SQL statement per pack read');

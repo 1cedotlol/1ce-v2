@@ -18,7 +18,9 @@ import {downloadOwnedProjectV2} from './owner-download-v2';
 import {appendDistinctQueueV2,tracksFromPlayableProjectV2} from './playback-queue-v2';
 import {homeProjectKeyV2} from './home-multi-selection-v2';
 import {fetchLibraryPackTracksV2} from './library-home-api-v2';
-import ProjectActionDialogV2,{type ContextProject,type ProjectAction,type ChangedProject} from './project-action-dialog-v2';
+import ProjectActionDialogV2,{isSongActionV2,type ContextProject,type ProjectAction,type ChangedProject,type SongAction} from './project-action-dialog-v2';
+import SongLinkDialogV2 from './song-link-dialog-v2';
+import BeatSongsSectionV2 from './beat-songs-section-v2';
 import ProjectEditDialogV2,{type EditProjectV2,type EditResultV2} from './project-edit-dialog-v2';
 import SharePanelV2,{type ShareProjectV2} from './share-panel-v2';
 import FolderPickerV2,{type FolderTargetV2} from './folder-picker-v2';
@@ -50,6 +52,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
  const [contextBeat,setContextBeat]=useState<{beat:BeatItem;x:number;y:number;packId?:string}|null>(null);
  const [contextPack,setContextPack]=useState<{pack:PackItem;x:number;y:number}|null>(null);
  const [actionDialog,setActionDialog]=useState<{project:ContextProject;action:ProjectAction}|null>(null);
+ const [songDialog,setSongDialog]=useState<{project:ContextProject;action:SongAction}|null>(null);
  const [editProject,setEditProject]=useState<EditProjectV2|null>(null);
  const [shareProject,setShareProject]=useState<ShareProjectV2|null>(null);
  const [folderPicker,setFolderPicker]=useState<FolderTargetV2|null>(null);
@@ -83,7 +86,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
  useEffect(()=>{
   resetPanels();
   setOpenedBeat(null);
-  setContextBeat(null);setContextPack(null);setActionDialog(null);
+  setContextBeat(null);setContextPack(null);setActionDialog(null);setSongDialog(null);
   setEditProject(null);setShareProject(null);
   setFolderPicker(null);setPortalFolder(null);setActiveFolder(null);
   setVersionBeat(null);
@@ -97,6 +100,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
   if(action==='share'){setShareProject({kind:project.kind,id:project.id,title:project.title});return;}
   if(action==='folder'){setFolderPicker({kind:project.kind,id:project.id,title:project.title});return;}
   if(action==='versions'){setVersionBeat({id:project.id,title:project.title});return;}
+  if(isSongActionV2(action)){setSongDialog({action,project});return;}
   setActionDialog({action,project});
  };
  const onProjectChanged=(change:ChangedProject)=>{
@@ -219,11 +223,11 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
   catch(error){setActionError(error instanceof Error?error.message:'Unable to save')}
  };
  useEffect(()=>{
-  if(!openedBeat||actionDialog)return;
+  if(!openedBeat||actionDialog||songDialog)return;
   const close=(event:KeyboardEvent)=>{if(event.key==='Escape')setOpenedBeat(null)};
   document.addEventListener('keydown',close);
   return()=>document.removeEventListener('keydown',close);
- },[openedBeat,actionDialog]);
+ },[openedBeat,actionDialog,songDialog]);
  // Opening a profile card resolves the original project under API authorization.
  useEffect(()=>{
   if(!openRequest||profileRouteKey===null)return;
@@ -274,8 +278,14 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
   setDetailOrigin(null);setDetailPending(false);setDetailError('');
  };
  const homeVisibility=(beat:BeatItem)=>visibleData.beats.find(b=>b.id===beat.id&&b.owner_id===beat.owner_id)?.library_visible??beat.library_visible;
+ // T167: pack tracks and profile rows lack the song link; the owner's Home row has it.
+ const ownedRow=(id:string|null|undefined)=>id&&userId?visibleData.beats.find(b=>b.id===id&&b.owner_id===userId):undefined;
+ const withSongFields=(beat:BeatItem):BeatItem=>{
+  const row=beat.owner_id===userId?ownedRow(beat.id):undefined;
+  return row?{...beat,track_type:row.track_type,base_beat_id:row.base_beat_id,artist_name:row.artist_name,base_beat_title:row.base_beat_title,base_beat_in_trash:row.base_beat_in_trash,song_count:row.song_count}:beat;
+ };
  const renderBeatActions=(beat:BeatItem,position:{x:number;y:number;packId?:string})=><ProjectContextMenuV2
-  project={{...beat,kind:'beat'}} x={position.x} y={position.y} owner={beat.owner_id===userId}
+  project={{...withSongFields(beat),kind:'beat'}} songActions={beat.owner_id===userId} x={position.x} y={position.y} owner={beat.owner_id===userId}
   published={published.has(publicationKey('beat',beat.id))} saved={saved.has(savedProjectKeyV2(beat.owner_id,'beat',beat.id))}
   onPublish={beat.owner_id===userId&&flagsStatus==='ready'?()=>void togglePublish('beat',beat.id):undefined}
   onSave={flagsStatus==='ready'||!userId?()=>void saveContextBeat(beat):undefined}
@@ -288,16 +298,25 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
   onSelect={!position.packId&&multi.touchActive()?()=>{setContextBeat(null);multi.select(homeProjectKeyV2({kind:'beat',id:beat.id}))}:undefined}
   onAction={action=>{
    if(beat.owner_id!==userId)return;
-   showProjectAction(action,{...beat,kind:'beat'});
+   showProjectAction(action,{...withSongFields(beat),kind:'beat'});
   }}/>;
  const beatAuthor=useProjectAuthorV2(openedBeat?.owner_id,userId,viewerName);
  const playingTrack=current;
- const renderSingleBeat=(beat:BeatItem)=><SingleBeatDetailV2 beat={beat} author={beatAuthor}
+ const songsOnBeat=(beat:BeatItem)=>userId&&beat.owner_id===userId&&beat.track_type!=='song'&&(beat.song_count??0)>0
+  ?<BeatSongsSectionV2 beatId={beat.id} beatTitle={beat.title} ownerId={userId}
+   playingSongId={current&&playing&&(current.owner_id??userId)===userId?current.id:null}
+   onPlay={song=>{const row=ownedRow(song.id)??song;choose(row,[row]);}}
+   onOpen={song=>setOpenedBeat(ownedRow(song.id)??song)}/>:null;
+ const renderSingleBeat=(opened:BeatItem)=>{
+  const beat=withSongFields(opened);
+  const base=beat.track_type==='song'?ownedRow(beat.base_beat_id):undefined;
+  return <SingleBeatDetailV2 beat={beat} author={beatAuthor} songsSection={songsOnBeat(beat)} onOpenBaseBeat={base?()=>setOpenedBeat(base):undefined}
   coverUrl={openedIsCurrent?coverUrl:openedCoverUrl} activeRecord={openedIsCurrent} onClose={()=>setOpenedBeat(null)}
   tools={openedIsCurrent&&playingTrack&&currentTrackKey?<BeatWaveToolsV2 key={currentTrackKey} beat={{id:playingTrack.id,title:playingTrack.title,owner_id:playingTrack.owner_id??userId??0,audio_file_id:playingTrack.audio_file_id}}
    trackKey={currentTrackKey} owner={Boolean(userId)&&(playingTrack.owner_id??userId)===userId} viewerId={userId} bars={waveBars} elapsed={elapsed} duration={duration}
    audioRef={audioRef} loop={audioLoop} onLoop={setAudioLoop} onReplaced={audioFileId=>replaceTrackAudio(playingTrack.owner_id??userId??0,playingTrack.id,audioFileId)}
    onMakeVideo={range=>{audioRef.current?.pause();navigate('/app/upload',{state:{oneceFromPath:window.location.pathname,oneceVideo:{ownerId:playingTrack.owner_id??userId??0,audioFileId:playingTrack.audio_file_id,title:playingTrack.title,start:range.start,end:range.end}}});}}/>:null}/>;
+ };
  const packDetail=openedPack?<LibraryPackDetailV2 pack={pack} player={player} detailOrigin={detailOrigin} userId={userId} flagsStatus={flagsStatus} saved={saved}
   onBack={closeProjectDetails} onEdit={project=>showProjectAction('edit',{...project,kind:'pack'})}
   onShare={project=>{if(project.owner_id===userId)setShareProject({kind:'pack',id:project.id,title:project.title});else void copyOpenedPackLink(project);}}
@@ -363,6 +382,10 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
   key={actionDialog.action+':'+actionDialog.project.kind+':'+actionDialog.project.id}
   project={actionDialog.project} action={actionDialog.action} packs={visibleData.packs} userId={userId}
   onClose={()=>setActionDialog(null)} onChanged={onProjectChanged}/>}
+ {songDialog&&<SongLinkDialogV2
+  key={songDialog.action+':'+songDialog.project.id}
+  project={songDialog.project} action={songDialog.action} beats={visibleData.beats} userId={userId}
+  onClose={()=>setSongDialog(null)} onDone={()=>setSongDialog(null)}/>}
  {editProject&&<ProjectEditDialogV2 project={editProject} userId={userId}
   onClose={()=>setEditProject(null)} onSaved={result=>onProjectEdited(editProject,result)}/>}
  {shareProject&&<SharePanelV2 project={shareProject} onClose={()=>setShareProject(null)} onChanged={()=>notifyV2DataChanged(['library','shares'],userId)}/>}

@@ -25,13 +25,15 @@ test('stems action uses verified existing upload protocol and transactional owne
  assert.match(dialog,/kind:'stems',name:file.name,contentType:mime,size:file.size,sha256/);
  assert.match(dialog,/fetch\(init.uploadUrl,\{method:'PUT'/);
  assert.ok(dialog.includes("'/api/library/files/'+id+'/complete'"));
- assert.match(dialog,/root\+'beat\/'\+project.id\+'\/stems-attach','POST',\{stemsFileId\}/);
+ // T167: the server refuses stems when the item type changed since the dialog opened.
+ assert.match(dialog,/root\+'beat\/'\+project.id\+'\/stems-attach','POST',\{stemsFileId,expectedTrackType:project.track_type==='song'\?'song':'beat'\}/);
  assert.match(dialog,/finally\{[\s\S]*?setFile\(null\);\s*refreshStems\(\)/);
  assert.match(dialog,/downloadOwnedStemsV2\(stems.fileId,project.title\)/);
  assert.match(dialog,/canUploadStems&&<>/);
  assert.doesNotMatch(dialog,/removeStems|Remove attached stems/);
  assert.match(dialog,/<GlassFileInputV2 kind="stems" file=\{file\} disabled=\{busy\} onChange=\{setFile\}/);
- assert.match(glass,/type="file"[^\n]*accept=\{kind==='cover'\?'\.jpg,\.jpeg,\.png,\.webp':'\.zip,application\/zip'\}/);
+ assert.match(glass,/const accept=kind==='cover'\?'\.jpg,\.jpeg,\.png,\.webp':kind==='stems'\?'\.zip,application\/zip':'\.mp3,\.wav,audio\/mpeg,audio\/wav'/);
+ assert.match(glass,/type="file"[^\n]*accept=\{accept\}/);
  assert.match(glass,/!disabled&&event\.dataTransfer\.files\.length\)onChange\(event\.dataTransfer\.files\[0\]\)/);
 });
 test('pack ZIP uses Home owner manifest, original audio and optional private stems, preserving pack order',()=>{

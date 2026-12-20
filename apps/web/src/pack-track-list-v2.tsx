@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {Mic} from 'lucide-react';
 import type {LibraryBeatV2} from './project-read-v2';
 import {packTrackDragPositionV2,packTrackRowOffsetV2,type PackTrackBoxV2} from './pack-track-order-v2';
 
@@ -192,7 +193,7 @@ export default function PackTrackListV2({tracks,current,playing,reorderDisabled,
     }}>
     <span className="beat-track-number">{active&&playing
      ?<span className="v2-track-mini-wave" aria-hidden="true"><span/><span/><span/><span/></span>
-     :index+1}</span><span><strong>{beat.title}</strong>{Number(beat.version)>1&&<span className="v2-version-badge" title={'Version '+beat.version}>v{beat.version}</span>}</span>
+     :index+1}</span><span><strong>{beat.title}</strong>{beat.track_type==='song'&&<span className="v2-song-badge" title="Song with vocals"><Mic size={11} aria-hidden="true"/>Song</span>}{Number(beat.version)>1&&<span className="v2-version-badge" title={'Version '+beat.version}>v{beat.version}</span>}</span>
    </button>
    <div className="beat-track-menu">{renderAction?renderAction(beat):<button type="button" aria-label={'Open '+beat.title} onClick={()=>onOpen(beat)}>•••</button>}</div>
   </li>;

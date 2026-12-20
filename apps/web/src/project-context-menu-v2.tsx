@@ -1,10 +1,10 @@
 import React from 'react';
-import {ShoppingBag,Bookmark,Eye,EyeOff,ListPlus,FolderPlus,Folder,Pencil,Share2,History,Download,Layers,FolderMinus,Trash2,ChevronRight,Check} from 'lucide-react';
+import {ShoppingBag,Bookmark,Eye,EyeOff,ListPlus,FolderPlus,Folder,Pencil,Share2,History,Download,Layers,FolderMinus,Trash2,ChevronRight,Check,Mic,MicVocal,Music} from 'lucide-react';
 import type {ContextProject,ProjectAction} from './project-action-dialog-v2';
 import './project-context-menu-v2.css';
 import CopyLinkIconV2 from './copy-link-icon-v2';
 import {useOwnedStemsV2} from './use-owned-stems-v2';
-export default function ProjectContextMenuV2({project,x,y,owner,published,saved,onPublish,onSave,onShare,onQueue,onDownload,onRemoveFromPack,onHomeVisibility,homeVisible,onRemoveFromFolder,onSelect,onAction}:{project:ContextProject;onSelect?:()=>void;x?:number;y?:number;owner:boolean;published:boolean;saved:boolean;onPublish?:()=>void;onSave?:()=>void;onShare?:()=>void;onQueue?:()=>void;onDownload?:()=>void;onRemoveFromPack?:()=>void;onHomeVisibility?:()=>void;homeVisible?:boolean;onRemoveFromFolder?:()=>void;onAction:(action:ProjectAction)=>void}){
+export default function ProjectContextMenuV2({project,x,y,owner,published,saved,onPublish,onSave,onShare,onQueue,onDownload,onRemoveFromPack,onHomeVisibility,homeVisible,onRemoveFromFolder,onSelect,songActions,onAction}:{project:ContextProject;onSelect?:()=>void;x?:number;y?:number;owner:boolean;published:boolean;saved:boolean;onPublish?:()=>void;onSave?:()=>void;onShare?:()=>void;onQueue?:()=>void;onDownload?:()=>void;onRemoveFromPack?:()=>void;onHomeVisibility?:()=>void;homeVisible?:boolean;onRemoveFromFolder?:()=>void;songActions?:boolean;onAction:(action:ProjectAction)=>void}){
  const inline=x===undefined||y===undefined;
  const ownsBeat=owner&&project.kind==='beat';
  const {state:stems,refresh}=useOwnedStemsV2(ownsBeat?project.id:undefined);
@@ -24,6 +24,13 @@ export default function ProjectContextMenuV2({project,x,y,owner,published,saved,
    {item('Share settings',<Share2 size={17}/>,()=>onAction('share'))}
    {ownsBeat&&item('Versions',<History size={17}/>,()=>onAction('versions'))}
    {item('Edit',<Pencil size={17}/>,()=>onAction('edit'))}
+   {ownsBeat&&songActions&&(project.track_type==='song'?<>
+    {item('Change beat…',<Mic size={17}/>,()=>onAction('change-beat'))}
+    {item('Mark as beat',<Music size={17}/>,()=>onAction('mark-beat'))}
+   </>:<>
+    {item('Add song with vocals',<MicVocal size={17}/>,()=>onAction('song-add'))}
+    {item('Mark as song with vocals…',<Mic size={17}/>,()=>onAction('mark-song'))}
+   </>)}
    {item(project.kind==='pack'?'Download':'Download MP3',<Download size={17}/>,onDownload,!onDownload)}
    {ownsBeat&&(stems.status==='ready'
     ?item(stems.fileId===null?'Upload Stems':'Download Stems',<Layers size={17}/>,()=>onAction('stems'))

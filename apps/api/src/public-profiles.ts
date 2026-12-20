@@ -8,6 +8,7 @@ import {readProfileLinksV2} from './profile-links.js';
 import {isR2ReadableBody} from './r2-body.js';
 import {downloadableTracksV2,recordShareOpenV2,resolveShareTokenV2,type ShareAccessV2} from './project-sharing.js';
 import {sendJson as send} from './http.js';
+import {checkPublishSongs} from './song-tracks.js';
 import {r2Storage} from './storage.js';
 // 1CE v2 public profile catalog and public saves. Metadata only; R2 objects are never duplicated.
 // HTTP routing narrows the kind before calling the typed playback resolver.
@@ -211,6 +212,9 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
   const response=await ownerMutation(pool,user.id,async db=>{
    const owned=await db.query('SELECT id FROM '+table+' WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL',[id,user.id]);
    if(!owned.rowCount)return ownerResult(404,{error:'Project not found'});
+   // T167: songs with vocals, and packs that hold one, are not published in v1.
+   const songs=req.method==='POST'?await checkPublishSongs(db,user.id,[{kind:kind as 'beat'|'pack',id}]):null;
+   if(songs)return ownerResult(songs.status,songs.data);
    if(req.method==='POST')await db.query('INSERT INTO v2_public_projects(user_id,kind,project_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[user.id,kind,id]);
    else await db.query('DELETE FROM v2_public_projects WHERE user_id=$1 AND kind=$2 AND project_id=$3',[user.id,kind,id]);
    return ownerResult(200,{ok:true,published:req.method==='POST'});

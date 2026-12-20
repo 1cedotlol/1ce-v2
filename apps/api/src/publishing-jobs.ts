@@ -5,6 +5,7 @@ import type {QueryableV2} from '../../../packages/shared/contracts.js';
 import {parsePublicationDraft,publicationRequestHash} from './publication-queue.js';
 import {PublishingError} from './youtube-connection.js';
 import {rateLimitExceeded} from './api-rate-limits.js';
+import {isSongAudio} from './song-tracks.js';
 export type PublishingPool=QueryableV2&{connect():Promise<QueryableV2&{release():void}>};
 export function parsePublicationInput(input:unknown){
  let draft:ReturnType<typeof parsePublicationDraft>;
@@ -65,6 +66,8 @@ export async function enqueuePublication(pool:PublishingPool,owner:number,input:
   const audio=assets.rows.find(r=>String(r.id)===String(data.audioFileId)&&r.kind==='audio');
   const cover=assets.rows.find(r=>String(r.id)===String(data.coverFileId)&&r.kind==='cover');
   if(!audio||!cover||Number(audio.byte_size)>150*1024*1024||Number(cover.byte_size)>15*1024*1024)throw new PublishingError('owned_ready_media_required',404);
+  // T167: songs with vocals are share-link only in v1.
+  if(await isSongAudio(db,owner,data.audioFileId))throw new PublishingError('song_publish_unavailable',409);
   if(await rateLimitExceeded(db,'publication-enqueue',owner,30,60))throw new PublishingError('publication_hourly_limit',429);
   const job=(await db.query(`INSERT INTO v2_publication_jobs
    (user_id,request_id,request_hash,title,description,hashtags,state,audio_file_id,cover_file_id,

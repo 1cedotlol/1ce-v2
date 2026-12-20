@@ -33,6 +33,7 @@ const t123Sql=await migration('028_t123_upload_portals.sql');
 const themeSql=await migration('030_theme_preferences.sql');
 const themeEnglishSql=await migration('032_theme_ids_english.sql');
 const themeLightSql=await migration('033_theme_light_variants.sql');
+const songSql=await migration('037_library_song_tracks.sql');
 const pool=new pg.Pool({connectionString,max:8,connectionTimeoutMillis:5000});
 try{
  // Base schema is created ONLY in this disposable local PostgreSQL database.
@@ -56,6 +57,9 @@ try{
  // reads v2_portal_submissions for the "Submitted by" label.
  await pool.query(t123Sql);
  await pool.query(t123Sql);
+ // T167 songs with vocals: library metadata and uploads read track_type.
+ await pool.query(songSql);
+ await pool.query(songSql);
  // T134/T143/T150 themes, from the migration files (the only schema path since T156).
  // Worst case: the column already exists without CHECK/default and holds an
  // unknown value; 030 resets it to Original and adds both.

@@ -24,13 +24,13 @@ function fixture(){
     const rows=args[1].map(id=>readyOwned(id,args[0])).filter(Boolean).map(x=>({id:x.id,kind:x.kind}));
     return {rows,rowCount:rows.length};
    }
-   if(sql.startsWith('SELECT id,deleted_at FROM library_beats')){
+   if(sql.startsWith('SELECT id,deleted_at,track_type FROM library_beats')){
     const row=[...beats.values()].find(x=>x.user_id===args[0]&&x.audio_file_id===args[1]);
-    return {rows:row?[{id:row.id,deleted_at:row.deleted_at||null}]:[],rowCount:row?1:0};
+    return {rows:row?[{id:row.id,deleted_at:row.deleted_at||null,track_type:row.track_type||'beat'}]:[],rowCount:row?1:0};
    }
    if(sql.startsWith('INSERT INTO library_beats(')){
-    const [id,user_id,title,audio_file_id,cover_file_id,stems_file_id]=args;
-    beats.set(id,{id,user_id,title,audio_file_id,cover_file_id,stems_file_id,library_visible:true});
+    const [id,user_id,title,audio_file_id,cover_file_id,stems_file_id,track_type,base_beat_id,artist_name]=args;
+    beats.set(id,{id,user_id,title,audio_file_id,cover_file_id,stems_file_id,track_type,base_beat_id,artist_name,library_visible:true});
     return {rows:[],rowCount:1};
    }
    if(sql.startsWith('SELECT id FROM library_beats WHERE user_id=$1')){
