@@ -21,7 +21,7 @@
       ]
     },
     {
-      "source": "/((?!shared/|send/|app/desktop-upload|app/desktop-login|app/desktop-google-drive).*)",
+      "source": "/((?!shared/|send/|app/desktop-upload|app/desktop-login|app/desktop-google-drive|app/mcp-authorize).*)",
       "headers": [
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
       ]
@@ -40,6 +40,12 @@
     },
     {
       "source": "/app/desktop-google-drive",
+      "headers": [
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
+    {
+      "source": "/app/mcp-authorize",
       "headers": [
         { "key": "Referrer-Policy", "value": "no-referrer" }
       ]

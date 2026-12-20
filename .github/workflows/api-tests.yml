@@ -103,6 +103,10 @@ jobs:
         env:
           S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci
         run: node apps/api/scripts/t165-desktop-login-drive.mjs
+      - name: T168 MCP connector (OAuth, consent, tools, Connected apps) on a fresh disposable database
+        env:
+          S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci
+        run: node apps/api/scripts/t168-mcp-connector.mjs
       - name: T156 startup migrations (fresh, production baseline, failure, concurrent starts) on fresh disposable databases
         env:
           S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci

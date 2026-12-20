@@ -1,0 +1,12 @@
+/* Connect an AI app over MCP (T168): the Desktop sign-in card plus a permission choice. */
+.mc .mc-client{margin:-8px 0 20px;font-size:13px;line-height:1.5;font-weight:500;color:#9ca3af;overflow-wrap:anywhere}
+.mc .mc-client strong{color:#c9ccd2}
+.mc .mc-options{display:grid;gap:10px;margin:0 0 24px;padding:0;border:0;min-width:0}
+.mc .mc-options legend{margin-bottom:10px;padding:0;font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#9ca3af}
+.mc .mc-options label{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;background:#17171a;border:1px solid #ffffff1f;border-radius:14px;cursor:pointer}
+.mc .mc-options label.is-picked{border-color:var(--lp-accent)}
+.mc .mc-options input{flex:none;width:18px;height:18px;margin-top:2px;accent-color:var(--lp-accent);cursor:pointer}
+.mc .mc-options input:focus-visible{outline:3px solid var(--lp-accent);outline-offset:3px}
+.mc .mc-options span{display:grid;gap:3px;min-width:0}
+.mc .mc-options strong{font-size:16px;font-weight:700;color:#fff}
+.mc .mc-options small{font-size:13px;line-height:1.45;font-weight:500;color:#9ca3af}
