@@ -54,7 +54,7 @@ export default function DesktopLoginConsent(){
  }
 
  async function authorize(){
-  if(!valid||!apiBase||!account||account.web_beta||sending)return;
+  if(!valid||!apiBase||!account||sending)return;
   setSending(true);
   setNotice('');
   try{
@@ -75,15 +75,13 @@ export default function DesktopLoginConsent(){
 
  const usable=valid&&!!apiBase;
  return <section className="auth-card">
-  <h1>{account?.web_beta?'1CE Desktop unavailable':'Sign in to 1CE Desktop'}</h1>
+  <h1>Sign in to 1CE Desktop</h1>
   {!usable?<p>Open sign-in again from 1CE Desktop.</p>:<>
-   {account?.web_beta
-    ?<p>1CE Desktop sign-in is not available for beta accounts yet. <Link to="/app/library">Go to library</Link></p>
-    :<p>1CE Desktop will be able to open and change your library. It can't publish, manage your account or create API keys. Sign it out at any time in Settings.</p>}
+   <p>1CE Desktop will be able to open and change your library. It can't publish, manage your account or create API keys. Sign it out at any time in Settings.</p>
    {account===null&&<p><Link to="/login" target="_blank" rel="noopener noreferrer">Sign in</Link> and return to this tab.</p>}
-   {account&&!account.web_beta&&<p>Signing in as <strong>{account.email}</strong></p>}
+   {account&&<p>Signing in as <strong>{account.email}</strong></p>}
    <div className="desktop-login-actions">
-    {account&&!account.web_beta&&<button className="button" type="button" disabled={sending} onClick={()=>void authorize()}>
+    {account&&<button className="button" type="button" disabled={sending} onClick={()=>void authorize()}>
      {sending?'Authorizing…':'Authorize 1CE Desktop'}
     </button>}
     <button className="button is-secondary" type="button" disabled={sending} onClick={()=>returnToDesktop({error:'access_denied'})}>Cancel</button>

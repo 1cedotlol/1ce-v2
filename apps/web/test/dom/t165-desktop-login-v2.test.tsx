@@ -90,12 +90,14 @@ describe('1CE Desktop sign-in page',()=>{
   expect(replace).not.toHaveBeenCalled();
  });
 
- it('refuses beta accounts and broken links without asking for a code',async()=>{
-  const calls=loginApi({me:()=>reply({user:{...OWNER,web_beta:true}})});
+ it('lets a beta account authorize and refuses broken links without asking for a code',async()=>{
+  const beta=loginApi({me:()=>reply({user:{...OWNER,web_beta:true}})}),replace=stubReplace();
   openLogin();
-  expect(await screen.findByRole('heading',{name:'1CE Desktop unavailable'})).toBeTruthy();
-  expect(screen.queryByRole('button',{name:'Authorize 1CE Desktop'})).toBeNull();
-  expect(calls.some(call=>call.method==='POST')).toBe(false);
+  expect(await screen.findByText('owner@example.test')).toBeTruthy();
+  expect(screen.getByRole('heading',{name:'Sign in to 1CE Desktop'})).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Authorize 1CE Desktop'}));
+  await waitFor(()=>expect(replace).toHaveBeenCalledWith('http://127.0.0.1:8795/callback?code='+CODE+'&state='+STATE));
+  expect(beta.filter(call=>call.method==='POST')).toHaveLength(1);
   cleanup();
 
   for(const entry of [LOGIN.replace('&state='+STATE,''),LOGIN.replace('port=8795','port=80'),LOGIN.replace('port=8795','port=65536'),

@@ -176,8 +176,7 @@ eq((await call('GET','/auth/desktop/authorize',web(alice))).status,405);
 eq((await call('POST','/auth/desktop/authorize',{...web(alice),body:{codeChallenge:'short',accountId:alice.id}})).status,400);
 const otherTab=await call('POST','/auth/desktop/authorize',{...web(alice),body:{codeChallenge:first.challenge,accountId:bob.id}});
 eq(otherTab.status,409);eq(otherTab.json.error,'Account changed. Reload before authorizing.');
-const refused=await consent(beta,first.challenge);
-eq(refused.status,403);eq(refused.json.code,'desktop_unavailable');
+eq((await consent(beta,pkce().challenge)).status,200); // a web beta account may sign in to the Desktop too
 const given=await consent(alice,first.challenge);
 eq(given.status,200);ok(/^[A-Za-z0-9_-]{43}$/.test(given.json.code));same(Object.keys(given.json),['code']);
 same((await db.query('SELECT code_hash,challenge FROM account_desktop_login_codes WHERE user_id=$1',[alice.id])).rows,
@@ -290,16 +289,19 @@ await desktopLogin(dave);
 eq(await sessions(dave),20);
 same((await db.query("SELECT device_name FROM account_desktop_sessions WHERE user_id=$1 AND device_name IN ('Old 20','Old 19')",[dave.id])).rows,[{device_name:'Old 19'}]);
 
-// ---------- An account that may no longer use the Desktop ----------
+// ---------- Web beta accounts keep the Desktop; a revoked account loses it ----------
+const betaPair=await desktopLogin(beta);
+eq((await call('GET','/auth/me',{bearer:betaPair.accessToken})).status,200);
 const carolPair=await desktopLogin(carol);
 await db.query('UPDATE account_users SET web_beta=true WHERE id=$1',[carol.id]);
-eq((await call('GET','/auth/me',{bearer:carolPair.accessToken})).status,401);
-eq((await call('POST','/auth/desktop/refresh',{body:{refreshToken:carolPair.refreshToken}})).json.code,'desktop_session_expired');
-eq(await sessions(carol),0);
-await db.query('UPDATE account_users SET web_beta=false WHERE id=$1',[carol.id]);
-const carolAgain=await desktopLogin(carol);
+eq((await call('GET','/auth/me',{bearer:carolPair.accessToken})).status,200);
+const carolRenewed=await call('POST','/auth/desktop/refresh',{body:{refreshToken:carolPair.refreshToken}});
+eq(carolRenewed.status,200);
+eq(await sessions(carol),1);
 await db.query('INSERT INTO v2_beta_revocations(user_id) VALUES($1)',[carol.id]);
-eq((await call('GET','/auth/me',{bearer:carolAgain.accessToken})).status,401);
+eq((await call('GET','/auth/me',{bearer:carolRenewed.json.accessToken})).status,401);
+eq((await call('POST','/auth/desktop/refresh',{body:{refreshToken:carolRenewed.json.refreshToken}})).json.code,'desktop_session_expired');
+eq(await sessions(carol),0);
 eq((await consent(carol,pkce().challenge)).json.code,'desktop_unavailable');
 
 // ---------- Google Drive: only with a Desktop access token ----------

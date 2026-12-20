@@ -40,8 +40,8 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UPLOAD_TOKEN=/^[A-Za-z0-9_-]{43}$/;
 /** What a Desktop access token may reach besides GET /auth/me. */
 const DESKTOP_ROUTES_V2=[/^\/api\/library(?:\/|$)/,/^\/api\/desktop\/google-drive(?:\/|$)/];
-/** Who may use 1CE Desktop (`u` is account_users): the desktop upload rule, and beta access not revoked. */
-const ACCOUNT_ALLOWED='NOT u.web_beta AND NOT EXISTS (SELECT 1 FROM v2_beta_revocations r WHERE r.user_id=u.id)';
+/** Who may use 1CE Desktop (`u` is account_users): any account whose beta access was not revoked, web beta accounts included. */
+const ACCOUNT_ALLOWED='NOT EXISTS (SELECT 1 FROM v2_beta_revocations r WHERE r.user_id=u.id)';
 
 export const DESKTOP_SESSION_EXPIRED_V2={error:'Desktop session expired. Sign in again.',code:'desktop_session_expired'};
 export const DESKTOP_ROUTE_FORBIDDEN_V2={error:'1CE Desktop cannot use this route.',code:'desktop_route_forbidden'};
