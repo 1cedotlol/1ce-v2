@@ -4,11 +4,12 @@ import {isAccountUserV2,type AccountUserV2} from './account-identity-v2';
 import './account-settings-v2.css';
 import {notifyV2DataChanged} from './data-refresh-v2';
 import TrashSettingsV2 from './trash-settings-v2';
-import {ArrowUpRight,ChevronRight,LogOut,ShieldCheck,Trash2,UserRound,Palette,Ticket,KeyRound} from 'lucide-react';
+import {ArrowUpRight,ChevronRight,LogOut,ShieldCheck,Trash2,UserRound,Palette,Ticket,KeyRound,Monitor} from 'lucide-react';
 import {themeByIdV2,type ThemeIdV2} from './theme-v2';
 import CustomizeSettingsV2 from './customize-settings-v2';
 import InvitesSettingsV2 from './invites-settings-v2';
 import ApiKeysSettingsV2 from './api-keys-settings-v2';
+import DesktopDevicesSettingsV2 from './desktop-devices-settings-v2';
 import {apiBase,apiFetch,type ApiInit} from './api-client-v2';
 
 async function request(path:string,options:ApiInit):Promise<AccountUserV2>{
@@ -19,16 +20,16 @@ async function request(path:string,options:ApiInit):Promise<AccountUserV2>{
 function isValidUsername(value:string){
  return /^[a-z0-9][a-z0-9._]{1,22}[a-z0-9]$/.test(value)&&!value.includes('..')&&!/^[0-9]+$/.test(value);
 }
-type SettingsPanelV2='list'|'trash'|'invites'|'api-keys'|'customize';
+type SettingsPanelV2='list'|'trash'|'invites'|'api-keys'|'desktop-devices'|'customize';
 export default function AccountSettingsV2({user,onUserChange,onViewProfile,onLogout,theme,themeSaving,themeError,onThemeChange,onThemePreview,onThemePreviewEnd}:{user:AccountUserV2;onUserChange:(user:AccountUserV2)=>void;onViewProfile:()=>void;onLogout:()=>Promise<void>;theme:ThemeIdV2;themeSaving:boolean;themeError:string;onThemeChange:(theme:ThemeIdV2)=>Promise<void>;onThemePreview:(theme:ThemeIdV2)=>void;onThemePreviewEnd:()=>void}){
  const [editing,setEditing]=useState(false);
- // Trash, Invites, API keys and Customize open as pages inside Settings (Customize uses the full width).
+ // Trash, Invites, API keys, Desktop devices and Customize open as pages inside Settings (Customize uses the full width).
  const [panel,setPanel]=useState<SettingsPanelV2>('list');
  useEffect(()=>{
   const params=new URLSearchParams(window.location.search);
   if(params.get('edit')==='profile')setEditing(true);
   const section=params.get('section');
-  if(section==='customize'||section==='invites'||section==='api-keys')setPanel(section);
+  if(section==='customize'||section==='invites'||section==='api-keys'||section==='desktop-devices')setPanel(section);
  },[]);
  const [draft,setDraft]=useState(user.username||'');
  const [file,setFile]=useState<File|null>(null);
@@ -120,12 +121,14 @@ export default function AccountSettingsV2({user,onUserChange,onViewProfile,onLog
     {panel==='trash'?<TrashSettingsV2 userId={user.id} onBack={()=>setPanel('list')}/>:
      panel==='invites'?<InvitesSettingsV2 onBack={()=>setPanel('list')}/>:
      panel==='api-keys'?<ApiKeysSettingsV2 onBack={()=>setPanel('list')}/>:
+     panel==='desktop-devices'?<DesktopDevicesSettingsV2 onBack={()=>setPanel('list')}/>:
     <>
      <section className="onece-account-card onece-account-links-card" aria-label="App">
       <h2 className="onece-account-group-heading">App</h2>
       <button type="button" className="onece-account-customize-link" onClick={()=>setPanel('customize')}><span className="onece-account-option-label"><Palette size={17} aria-hidden="true"/> Themes</span><span className="onece-account-option-value">{themeByIdV2(theme).name}<ChevronRight size={16} aria-hidden="true"/></span></button>
       <button type="button" className="onece-account-invites-link" onClick={()=>setPanel('invites')}><span className="onece-account-option-label"><Ticket size={17} aria-hidden="true"/> Invites</span><ChevronRight size={16} aria-hidden="true"/></button>
       <button type="button" className="onece-account-api-keys-link" onClick={()=>setPanel('api-keys')}><span className="onece-account-option-label"><KeyRound size={17} aria-hidden="true"/> API keys</span><ChevronRight size={16} aria-hidden="true"/></button>
+      <button type="button" className="onece-account-desktop-devices-link" onClick={()=>setPanel('desktop-devices')}><span className="onece-account-option-label"><Monitor size={17} aria-hidden="true"/> Desktop devices</span><ChevronRight size={16} aria-hidden="true"/></button>
      </section>
      <section className="onece-account-card onece-account-links-card" aria-label="Storage">
       <h2 className="onece-account-group-heading">Storage</h2>

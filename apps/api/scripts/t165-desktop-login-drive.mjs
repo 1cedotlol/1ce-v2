@@ -1,0 +1,514 @@
+// T165 1CE Desktop sign-in (PKCE code, rotating refresh tokens) and Google Drive
+// files picked with the drive.file scope: the real compiled API over HTTP on a
+// disposable PostgreSQL. Google's OAuth and Drive endpoints are faked in-process.
+//  - CI: S2_TEST_DATABASE_URL (localhost, onece_s2_ci); a fresh onece_t165_ci is created.
+//  - Local: T165_LOCAL_DATABASE_URL (localhost) pointing at an EMPTY database.
+import assert from 'node:assert/strict';
+import {createHash,randomBytes} from 'node:crypto';
+import {readFileSync,readdirSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {dirname,resolve} from 'node:path';
+import pg from 'pg';
+
+const local=process.env.T165_LOCAL_DATABASE_URL;
+const ci=process.env.S2_TEST_DATABASE_URL;
+const isLocalHost=url=>['localhost','127.0.0.1','::1','[::1]'].includes(url.hostname);
+let databaseUrl;
+if(local){
+ const url=new URL(local);
+ if(!['postgres:','postgresql:'].includes(url.protocol)||!isLocalHost(url))throw Error('Refusing non-local T165 database');
+ databaseUrl=local;
+}else{
+ const url=ci?new URL(ci):null;
+ if(process.env.CI!=='true'||process.env.GITHUB_ACTIONS!=='true'||!url||!isLocalHost(url)||url.pathname!=='/onece_s2_ci')
+  throw Error('Refusing non-disposable PostgreSQL T165 run');
+ const admin=new pg.Client({connectionString:ci});
+ await admin.connect();
+ await admin.query('DROP DATABASE IF EXISTS onece_t165_ci');
+ await admin.query('CREATE DATABASE onece_t165_ci');
+ await admin.end();
+ url.pathname='/onece_t165_ci';
+ databaseUrl=url.toString();
+}
+const sha=value=>createHash('sha256').update(String(value)).digest('hex');
+const s256=value=>createHash('sha256').update(value).digest('base64url');
+const db=new pg.Pool({connectionString:databaseUrl,max:4});
+if((await db.query("SELECT to_regclass('public.account_users') AS t")).rows[0].t)throw Error('T165 needs an empty database');
+const migrations=resolve(dirname(fileURLToPath(import.meta.url)),'../../../history/database');
+for(const file of readdirSync(migrations).filter(name=>/^\d{3}_.*\.sql$/.test(name)&&!name.includes('safe_psql')).sort())
+ await db.query(readFileSync(resolve(migrations,file),'utf8'));
+// 036 is idempotent: a second run changes nothing and does not fail.
+await db.query(readFileSync(resolve(migrations,'036_desktop_login_google_drive.sql'),'utf8'));
+
+async function account(email,{webBeta=false}={}){
+ const id=Number((await db.query('INSERT INTO account_users(email,email_verified,name,web_beta) VALUES($1,true,$2,$3) RETURNING id',
+  [email,email.split('@')[0],webBeta])).rows[0].id);
+ const token=randomBytes(32).toString('hex');
+ await db.query("INSERT INTO account_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '1 day')",[id,sha(token)]);
+ return {id,email,token};
+}
+const alice=await account('alice@t165.invalid'),bob=await account('bob@t165.invalid'),carol=await account('carol@t165.invalid');
+const dave=await account('dave@t165.invalid'),erin=await account('erin@t165.invalid'),beta=await account('beta@t165.invalid',{webBeta:true});
+
+const WEB='https://web.t165.invalid',API='https://api.t165.invalid';
+const SCOPE='https://www.googleapis.com/auth/drive.file';
+const DRIVE_CLIENT='t165-drive-client',DRIVE_SECRET='t165-drive-secret-not-real',REDIRECT=API+'/auth/google-drive/callback';
+Object.assign(process.env,{
+ DATABASE_URL:databaseUrl,WEB_ORIGIN:WEB,ADMIN_ORIGIN:'https://admin.t165.invalid',ADMIN_USER_IDS:'',ADMIN_EMAILS:'',
+ GOOGLE_DRIVE_CLIENT_ID:DRIVE_CLIENT,GOOGLE_DRIVE_CLIENT_SECRET:DRIVE_SECRET,GOOGLE_DRIVE_REDIRECT_URI:REDIRECT,
+ PUBLISH_TOKEN_KEY:'t165-sealing-key-not-real-0123456789'
+});
+const {apiServer,apiPool}=await import('../dist/server.js');
+
+// ---------- Fake Google ----------
+const ACCOUNTS={
+ one:{permissionId:'perm-one',emailAddress:'beats.one@example.test',displayName:'Beats One'},
+ two:{permissionId:'perm-two',emailAddress:'beats.two@example.test',displayName:'Beats Two'}
+};
+const google={account:ACCOUNTS.one,scope:SCOPE,code:null,challenge:null,revokeStatus:200,tokenDown:false};
+const driveFiles=new Map(),refreshTokens=new Map(),accessTokens=new Map(),revokedAtGoogle=[],issuedRefresh=[],unsafeCalls=[];
+let serial=0,tokenRefreshes=0,mediaCalls=0,googleCalls=0;
+function driveFile(id,name,mimeType,{owner=ACCOUNTS.one,bytes=randomBytes(64),...extra}={}){
+ driveFiles.set(id,{owner:owner.permissionId,bytes,meta:{id,name,mimeType,size:String(bytes.length),modifiedTime:'2026-12-01T10:00:00.000Z',
+  md5Checksum:createHash('md5').update(bytes).digest('hex'),trashed:false,...extra}});
+ return bytes;
+}
+const reply=(status,body)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
+const realFetch=globalThis.fetch;
+globalThis.fetch=async(url,init={})=>{
+ const target=new URL(String(url));
+ if(!/(^|\.)googleapis\.com$|^accounts\.google\.com$/.test(target.hostname))return realFetch(url,init);
+ googleCalls++;
+ const headers=new Headers(init.headers);
+ // Checked at the end: an assertion thrown here would only look like Google failing.
+ if(init.redirect!=='error')unsafeCalls.push('redirect '+target.pathname);
+ if(target.href==='https://oauth2.googleapis.com/token'){
+  if(headers.get('authorization'))unsafeCalls.push('authorization on the token endpoint');
+  const form=new URLSearchParams(String(init.body));
+  if(form.get('client_id')!==DRIVE_CLIENT||form.get('client_secret')!==DRIVE_SECRET)return reply(401,{error:'invalid_client'});
+  if(form.get('grant_type')==='authorization_code'){
+   const good=form.get('code')===google.code&&s256(form.get('code_verifier')||'')===google.challenge&&form.get('redirect_uri')===REDIRECT;
+   google.code=null;
+   if(!good)return reply(400,{error:'invalid_grant'});
+   const access='ya29.t165-access-'+(++serial),refresh='1//t165-refresh-'+serial;
+   accessTokens.set(access,google.account.permissionId);refreshTokens.set(refresh,google.account.permissionId);issuedRefresh.push(refresh);
+   return reply(200,{access_token:access,refresh_token:refresh,expires_in:3599,scope:google.scope,token_type:'Bearer'});
+  }
+  if(form.get('grant_type')==='refresh_token'){
+   tokenRefreshes++;
+   const owner=refreshTokens.get(form.get('refresh_token'));
+   if(!owner)return reply(400,{error:'invalid_grant'});
+   if(google.tokenDown)return reply(500,{error:'internal_failure'});
+   const access='ya29.t165-access-'+(++serial);
+   accessTokens.set(access,owner);
+   return reply(200,{access_token:access,expires_in:3599,scope:SCOPE,token_type:'Bearer'});
+  }
+  return reply(400,{error:'unsupported_grant_type'});
+ }
+ if(target.href==='https://oauth2.googleapis.com/revoke'){
+  if(google.revokeStatus!==200)return reply(google.revokeStatus,{error:'backend_error'});
+  const token=new URLSearchParams(String(init.body)).get('token');
+  revokedAtGoogle.push(token);refreshTokens.delete(token);
+  return reply(200,{});
+ }
+ const bearer=/^Bearer (.+)$/.exec(headers.get('authorization')||'')?.[1];
+ const who=bearer?accessTokens.get(bearer):undefined;
+ if(!who)return reply(401,{error:{code:401,message:'Invalid Credentials'}});
+ if(target.pathname==='/drive/v3/about'){
+  const user=Object.values(ACCOUNTS).find(item=>item.permissionId===who);
+  return reply(200,{user});
+ }
+ const match=/^\/drive\/v3\/files\/([^/]+)$/.exec(target.pathname);
+ const file=match?driveFiles.get(match[1]):undefined;
+ if(!match)return reply(404,{error:{code:404}});
+ if(!file||file.owner!==who)return reply(404,{error:{code:404,errors:[{reason:'notFound'}]}});
+ if(file.forbidden)return reply(403,{error:{code:403,errors:[{reason:'insufficientFilePermissions'}]}});
+ if(target.searchParams.get('alt')!=='media')return reply(200,file.meta);
+ mediaCalls++;
+ const range=/^bytes=(\d+)-(\d+)$/.exec(headers.get('range')||'');
+ if(range){
+  const part=file.bytes.subarray(Number(range[1]),Number(range[2])+1);
+  return new Response(part,{status:206,headers:{'Content-Range':`bytes ${range[1]}-${range[2]}/${file.bytes.length}`,'Content-Length':String(part.length)}});
+ }
+ return new Response(file.bytes,{status:200,headers:{'Content-Length':String(file.bytes.length),'Content-Type':'application/octet-stream'}});
+};
+
+await new Promise((ok,fail)=>{apiServer.once('error',fail);apiServer.listen(0,'127.0.0.1',ok);});
+const base='http://127.0.0.1:'+apiServer.address().port;
+const seen=[];
+async function call(method,path,{body,cookie,origin,bearer,headers={}}={}){
+ const sent={...headers};
+ if(origin)sent.Origin=origin;
+ if(cookie)sent.Cookie=cookie;
+ if(bearer)sent.Authorization='Bearer '+bearer;
+ if(body!==undefined)sent['Content-Type']='application/json';
+ const response=await realFetch(base+path,{method,headers:sent,redirect:'manual',
+  body:body===undefined?undefined:typeof body==='string'?body:JSON.stringify(body)});
+ const bytes=Buffer.from(await response.arrayBuffer()),text=bytes.toString('utf8');
+ seen.push(text,response.headers.get('location')||'');
+ let json=null;
+ try{json=text?JSON.parse(text):null;}catch{json=null;}
+ return {status:response.status,headers:response.headers,bytes,text,json};
+}
+const web=user=>({cookie:'onece_v2_session='+user.token,origin:WEB});
+let checks=0;const ok=(...args)=>{assert.ok(...args);checks++;};const eq=(...args)=>{assert.equal(...args);checks++;};
+const same=(...args)=>{assert.deepEqual(...args);checks++;};
+const pkce=()=>{const verifier=randomBytes(32).toString('base64url');return {verifier,challenge:s256(verifier)};};
+async function consent(user,challenge){
+ return call('POST','/auth/desktop/authorize',{...web(user),body:{codeChallenge:challenge,accountId:user.id}});
+}
+async function desktopLogin(user,deviceName='1CE Desktop (Windows)'){
+ const {verifier,challenge}=pkce();
+ const given=await consent(user,challenge);
+ eq(given.status,200);
+ const signedIn=await call('POST','/auth/desktop/token',{body:{code:given.json.code,codeVerifier:verifier,deviceName}});
+ eq(signedIn.status,200);
+ return signedIn.json;
+}
+const sessions=async user=>Number((await db.query('SELECT count(*)::int AS n FROM account_desktop_sessions WHERE user_id=$1',[user.id])).rows[0].n);
+
+// ---------- Consent on the website ----------
+const first=pkce();
+eq((await call('POST','/auth/desktop/authorize',{origin:WEB,body:{codeChallenge:first.challenge,accountId:alice.id}})).status,401);
+eq((await call('POST','/auth/desktop/authorize',{...web(alice),origin:'https://evil.t165.invalid',body:{codeChallenge:first.challenge,accountId:alice.id}})).status,403);
+eq((await call('POST','/auth/desktop/authorize',{cookie:web(alice).cookie,body:{codeChallenge:first.challenge,accountId:alice.id}})).status,403);
+eq((await call('GET','/auth/desktop/authorize',web(alice))).status,405);
+eq((await call('POST','/auth/desktop/authorize',{...web(alice),body:{codeChallenge:'short',accountId:alice.id}})).status,400);
+const otherTab=await call('POST','/auth/desktop/authorize',{...web(alice),body:{codeChallenge:first.challenge,accountId:bob.id}});
+eq(otherTab.status,409);eq(otherTab.json.error,'Account changed. Reload before authorizing.');
+const refused=await consent(beta,first.challenge);
+eq(refused.status,403);eq(refused.json.code,'desktop_unavailable');
+const given=await consent(alice,first.challenge);
+eq(given.status,200);ok(/^[A-Za-z0-9_-]{43}$/.test(given.json.code));same(Object.keys(given.json),['code']);
+same((await db.query('SELECT code_hash,challenge FROM account_desktop_login_codes WHERE user_id=$1',[alice.id])).rows,
+ [{code_hash:sha(given.json.code),challenge:first.challenge}]);
+
+// ---------- Code exchange by the Desktop ----------
+// A browser never calls the Desktop routes (the session cookie without Origin is already refused by the CSRF rule).
+eq((await call('POST','/auth/desktop/token',{cookie:web(alice).cookie,body:{code:given.json.code,codeVerifier:first.verifier}})).status,403);
+for(const browser of [{origin:WEB},{cookie:'theme=dark'}]){
+ const out=await call('POST','/auth/desktop/token',{...browser,body:{code:given.json.code,codeVerifier:first.verifier}});
+ eq(out.status,403);eq(out.json.code,'desktop_route_forbidden');
+}
+const wrongVerifier=await call('POST','/auth/desktop/token',{body:{code:given.json.code,codeVerifier:pkce().verifier}});
+eq(wrongVerifier.status,400);eq(wrongVerifier.json.code,'invalid_desktop_exchange');
+eq((await call('POST','/auth/desktop/token',{body:{code:given.json.code,codeVerifier:first.verifier,deviceName:'bad\u0000name'}})).status,400);
+eq((await call('POST','/auth/desktop/token',{body:'not json'})).status,400);
+const pair=await call('POST','/auth/desktop/token',{body:{code:given.json.code,codeVerifier:first.verifier,deviceName:'1CE Desktop (Windows)'}});
+eq(pair.status,200);
+ok(/^dsk_a_[A-Za-z0-9_-]{43}$/.test(pair.json.accessToken));ok(/^dsk_r_[A-Za-z0-9_-]{43}$/.test(pair.json.refreshToken));
+ok(pair.json.expiresIn>890&&pair.json.expiresIn<=900);ok(pair.json.refreshExpiresIn>30*86400-10&&pair.json.refreshExpiresIn<=30*86400);
+eq(pair.json.tokenType,'Bearer');eq(pair.json.accountId,alice.id);ok(/^[0-9a-f-]{36}$/.test(pair.json.sessionId));
+same(pair.json.user,{id:alice.id,email:'alice@t165.invalid',name:'alice',picture:null});
+eq(pair.headers.get('cache-control'),'no-store');
+const reused=await call('POST','/auth/desktop/token',{body:{code:given.json.code,codeVerifier:first.verifier}});
+eq(reused.status,401);eq(reused.json.code,'desktop_code_expired');
+// A code lasts two minutes.
+const late=pkce(),lateCode=(await consent(alice,late.challenge)).json.code;
+await db.query("UPDATE account_desktop_login_codes SET code_expires_at=now()-interval '1 second' WHERE code_hash=$1",[sha(lateCode)]);
+eq((await call('POST','/auth/desktop/token',{body:{code:lateCode,codeVerifier:late.verifier}})).json.code,'desktop_code_expired');
+// Only hashes are stored.
+same((await db.query('SELECT device_name FROM account_desktop_sessions WHERE user_id=$1',[alice.id])).rows,[{device_name:'1CE Desktop (Windows)'}]);
+eq((await db.query('SELECT count(*)::int AS n FROM account_desktop_access_tokens WHERE token_hash=$1',[sha(pair.json.accessToken)])).rows[0].n,1);
+eq((await db.query('SELECT count(*)::int AS n FROM account_desktop_refresh_tokens WHERE token_hash=$1',[sha(pair.json.refreshToken)])).rows[0].n,1);
+
+// ---------- The access token ----------
+const me=await call('GET','/auth/me',{bearer:pair.json.accessToken});
+eq(me.status,200);eq(me.json.user.email,'alice@t165.invalid');
+const items=await call('GET','/api/library/files/items',{bearer:pair.json.accessToken});
+// Past sign-in as the account; this disposable setup has no storage bucket.
+eq(items.status,503);eq(items.json.error,'Storage is not configured');
+for(const [method,path] of [['GET','/api/account/api-keys'],['GET','/api/account/desktop-sessions'],['POST','/auth/me'],['GET','/api/profile'],
+ ['POST','/auth/desktop-upload/authorize'],['GET','/api/admin/beta-accounts']]){
+ const out=await call(method,path,{bearer:pair.json.accessToken});
+ eq(out.status,403,method+' '+path);eq(out.json.code,'desktop_route_forbidden');
+}
+for(const browser of [{origin:WEB},{cookie:web(bob).cookie}]){
+ const out=await call('GET','/auth/me',{...browser,bearer:pair.json.accessToken});
+ eq(out.status,403);eq(out.json.code,'desktop_route_forbidden');
+}
+for(const token of ['dsk_a_nope','dsk_a_'+'A'.repeat(43),pair.json.refreshToken]){
+ const out=await call('GET','/auth/me',{bearer:token});
+ eq(out.status,401);eq(out.json.code,'desktop_session_expired');
+}
+
+// ---------- Refresh: one use, a reused one ends the session ----------
+eq((await call('POST','/auth/desktop/refresh',{body:{refreshToken:42}})).status,400);
+eq((await call('POST','/auth/desktop/refresh',{body:{refreshToken:'dsk_r_short'}})).json.code,'desktop_session_expired');
+eq((await call('POST','/auth/desktop/refresh',{origin:WEB,body:{refreshToken:pair.json.refreshToken}})).status,403);
+const second=await call('POST','/auth/desktop/refresh',{body:{refreshToken:pair.json.refreshToken}});
+eq(second.status,200);eq(second.json.sessionId,pair.json.sessionId);eq(second.json.user.email,'alice@t165.invalid');
+ok(second.json.refreshToken!==pair.json.refreshToken&&second.json.accessToken!==pair.json.accessToken);
+eq((await call('GET','/auth/me',{bearer:second.json.accessToken})).status,200);
+const copied=await call('POST','/auth/desktop/refresh',{body:{refreshToken:pair.json.refreshToken}});
+eq(copied.status,401);eq(copied.json.code,'desktop_session_revoked');
+eq(await sessions(alice),0);
+eq((await call('GET','/auth/me',{bearer:second.json.accessToken})).json.code,'desktop_session_expired');
+eq((await call('POST','/auth/desktop/refresh',{body:{refreshToken:second.json.refreshToken}})).status,401);
+
+// ---------- Expiry ----------
+const timed=await desktopLogin(alice);
+await db.query("UPDATE account_desktop_access_tokens SET expires_at=now()-interval '1 second' WHERE token_hash=$1",[sha(timed.accessToken)]);
+eq((await call('GET','/auth/me',{bearer:timed.accessToken})).json.code,'desktop_session_expired');
+const renewed=await call('POST','/auth/desktop/refresh',{body:{refreshToken:timed.refreshToken}});
+eq(renewed.status,200);
+await db.query("UPDATE account_desktop_sessions SET expires_at=now()-interval '1 second' WHERE id=$1",[timed.sessionId]);
+eq((await call('GET','/auth/me',{bearer:renewed.json.accessToken})).status,401);
+eq((await call('POST','/auth/desktop/refresh',{body:{refreshToken:renewed.json.refreshToken}})).json.code,'desktop_session_expired');
+
+// ---------- Revoke from the Desktop ----------
+for(const which of ['refreshToken','accessToken']){
+ const signed=await desktopLogin(alice);
+ const out=await call('POST','/auth/desktop/revoke',{bearer:signed[which]});
+ eq(out.status,200);same(out.json,{ok:true});
+ eq((await call('GET','/auth/me',{bearer:signed.accessToken})).status,401);
+ eq((await call('POST','/auth/desktop/refresh',{body:{refreshToken:signed.refreshToken}})).status,401);
+}
+eq((await call('POST','/auth/desktop/revoke')).json.code,'desktop_session_expired');
+eq((await call('POST','/auth/desktop/revoke',{bearer:'dsk_r_x'})).status,401);
+
+// ---------- Settings > Desktop devices ----------
+const laptop=await desktopLogin(alice,'Studio laptop'),studio=await desktopLogin(alice);
+const listed=await call('GET','/api/account/desktop-sessions',web(alice));
+eq(listed.status,200);
+same(listed.json.sessions.map(item=>item.deviceName).sort(),['1CE Desktop (Windows)','Studio laptop']);
+for(const item of listed.json.sessions){same(Object.keys(item).sort(),['createdAt','deviceName','expiresAt','id','lastUsedAt']);ok(Date.parse(item.expiresAt)>Date.now());}
+same((await call('GET','/api/account/desktop-sessions',web(bob))).json,{sessions:[]});
+eq((await call('GET','/api/account/desktop-sessions',{origin:WEB})).status,401);
+eq((await call('DELETE','/api/account/desktop-sessions/'+laptop.sessionId,web(bob))).status,404);
+eq((await call('DELETE','/api/account/desktop-sessions/not-a-uuid',web(alice))).status,404);
+eq((await call('DELETE','/api/account/desktop-sessions/'+laptop.sessionId,{cookie:web(alice).cookie})).status,403);
+same((await call('DELETE','/api/account/desktop-sessions/'+laptop.sessionId,web(alice))).json,{ok:true});
+eq((await call('GET','/auth/me',{bearer:laptop.accessToken})).status,401);
+eq((await call('DELETE','/api/account/desktop-sessions/'+laptop.sessionId,web(alice))).status,404);
+same((await call('GET','/api/account/desktop-sessions',web(alice))).json.sessions.map(item=>item.id),[studio.sessionId]);
+
+// ---------- At most 20 devices: the least recently used one signs out ----------
+await db.query(`INSERT INTO account_desktop_sessions(id,user_id,device_name,created_at,last_used_at,expires_at)
+ SELECT gen_random_uuid(),$1,'Old '||g,now()-g*interval '1 hour',now()-g*interval '1 hour',now()+interval '1 day' FROM generate_series(1,20) g`,[dave.id]);
+await desktopLogin(dave);
+eq(await sessions(dave),20);
+same((await db.query("SELECT device_name FROM account_desktop_sessions WHERE user_id=$1 AND device_name IN ('Old 20','Old 19')",[dave.id])).rows,[{device_name:'Old 19'}]);
+
+// ---------- An account that may no longer use the Desktop ----------
+const carolPair=await desktopLogin(carol);
+await db.query('UPDATE account_users SET web_beta=true WHERE id=$1',[carol.id]);
+eq((await call('GET','/auth/me',{bearer:carolPair.accessToken})).status,401);
+eq((await call('POST','/auth/desktop/refresh',{body:{refreshToken:carolPair.refreshToken}})).json.code,'desktop_session_expired');
+eq(await sessions(carol),0);
+await db.query('UPDATE account_users SET web_beta=false WHERE id=$1',[carol.id]);
+const carolAgain=await desktopLogin(carol);
+await db.query('INSERT INTO v2_beta_revocations(user_id) VALUES($1)',[carol.id]);
+eq((await call('GET','/auth/me',{bearer:carolAgain.accessToken})).status,401);
+eq((await consent(carol,pkce().challenge)).json.code,'desktop_unavailable');
+
+// ---------- Google Drive: only with a Desktop access token ----------
+const drive='/api/desktop/google-drive';
+const desk=await desktopLogin(alice),bobDesk=await desktopLogin(bob);
+for(const [method,path] of [['POST','/pick'],['GET','/status'],['GET','/files'],['DELETE','/connection']]){
+ eq((await call(method,drive+path)).json.code,'desktop_session_expired');
+ const browser=await call(method,drive+path,web(alice));
+ eq(browser.status,403);eq(browser.json.code,'desktop_route_forbidden');
+}
+eq((await call('GET',drive+'/pick',{bearer:desk.accessToken})).status,405);
+eq((await call('GET',drive+'/nope',{bearer:desk.accessToken})).status,404);
+same((await call('GET',drive+'/status',{bearer:desk.accessToken})).json,{connected:false,account:null,filesCount:0,updatedAt:null});
+eq((await call('GET',drive+'/files/x/content',{bearer:desk.accessToken})).json.code,'google_drive_connect_required');
+
+async function pick(token=desk.accessToken){
+ const out=await call('POST',drive+'/pick',{bearer:token});
+ eq(out.status,200);eq(out.json.expiresIn,600);
+ ok(/^[A-Za-z0-9_-]{43}$/.test(out.json.flowId));
+ ok(out.json.authorizeUrl.startsWith(API+'/auth/google-drive/start?state='));
+ return out.json;
+}
+/** The browser: opens the link, "consents and picks" at Google, comes back to the callback. */
+async function browser(flow,{account=ACCOUNTS.one,picked=[],error=null,scope=SCOPE,withCookie=true}={}){
+ const link=new URL(flow.authorizeUrl);
+ const start=await call('GET',link.pathname+link.search);
+ eq(start.status,302);
+ const consentUrl=new URL(start.headers.get('location'));
+ eq(consentUrl.origin+consentUrl.pathname,'https://accounts.google.com/o/oauth2/v2/auth');
+ const cookie=/^onece_v2_gdrive_state=([A-Za-z0-9_-]{43}); HttpOnly; Secure; SameSite=Lax; Path=\/auth\/google-drive; Max-Age=600$/.exec(start.headers.get('set-cookie'));
+ ok(cookie);
+ Object.assign(google,{account,scope,code:'4/t165-code-'+(++serial),challenge:consentUrl.searchParams.get('code_challenge')});
+ const back=new URLSearchParams({state:consentUrl.searchParams.get('state')});
+ if(error)back.set('error',error);
+ else{back.set('code',google.code);back.set('scope',scope);if(picked.length)back.set('picked_file_ids',picked.join(','));}
+ const done=await call('GET','/auth/google-drive/callback?'+back,withCookie?{cookie:'onece_v2_gdrive_state='+cookie[1]}:{});
+ eq(done.status,302);
+ eq(done.headers.get('set-cookie'),'onece_v2_gdrive_state=; HttpOnly; Secure; SameSite=Lax; Path=/auth/google-drive; Max-Age=0');
+ const page=new URL(done.headers.get('location'));
+ eq(page.origin+page.pathname,WEB+'/app/desktop-google-drive');
+ return {page:page.search,consentUrl};
+}
+const flowOf=async(flow,token=desk.accessToken)=>(await call('GET',drive+'/flows/'+flow.flowId,{bearer:token})).json;
+
+// The picked files: one WAV (alias MIME), one MP3 Google calls octet-stream, one gone, one folder, one not shared.
+const wav=driveFile('fileWav01','Night drive.wav','audio/x-wav');
+const mp3=driveFile('fileMp302','beat.mp3','application/octet-stream');
+driveFile('folder03','Beats','application/vnd.google-apps.folder');
+driveFile('hidden04','private.wav','audio/wav',{owner:ACCOUNTS.two});
+driveFile('trash05','old.wav','audio/wav',{trashed:true});
+const firstFlow=await pick();
+same(await flowOf(firstFlow),{flowId:firstFlow.flowId,status:'pending',error:null,files:[]});
+eq((await call('GET',drive+'/flows/'+firstFlow.flowId,{bearer:bobDesk.accessToken})).json.code,'google_drive_flow_not_found');
+const {page:connected,consentUrl}=await browser(firstFlow,{picked:['fileWav01','fileMp302','missing06','folder03','hidden04','trash05']});
+eq(connected,'?status=connected',JSON.stringify(await flowOf(firstFlow)));
+for(const [key,value] of Object.entries({client_id:DRIVE_CLIENT,redirect_uri:REDIRECT,response_type:'code',scope:SCOPE,access_type:'offline',
+ prompt:'consent',trigger_onepick:'true',allow_multiple:'true',code_challenge_method:'S256',include_granted_scopes:'false'}))
+ eq(consentUrl.searchParams.get(key),value,key);
+ok(consentUrl.searchParams.get('mimetypes').split(',').includes('audio/mpeg'));
+ok(!consentUrl.searchParams.has('allow_folder_selection'));
+// The link works once; the callback is one use.
+const reopened=await call('GET',new URL(firstFlow.authorizeUrl).pathname+new URL(firstFlow.authorizeUrl).search);
+eq(reopened.headers.get('location'),WEB+'/app/desktop-google-drive?status=error');
+const done=await flowOf(firstFlow);
+eq(done.status,'connected');eq(done.error,null);
+same(done.files.map(file=>[file.id,file.name,file.mimeType,file.size]),[['fileMp302','beat.mp3','audio/mpeg',64],['fileWav01','Night drive.wav','audio/wav',64]]);
+same(Object.keys(done.files[0]).sort(),['addedAt','id','mimeType','modifiedAt','name','size']);
+eq(done.files[0].modifiedAt,'2026-12-01T10:00:00.000Z');
+const status=(await call('GET',drive+'/status',{bearer:desk.accessToken})).json;
+eq(status.connected,true);same(status.account,{email:'beats.one@example.test',name:'Beats One'});eq(status.filesCount,2);ok(Date.parse(status.updatedAt));
+same((await call('GET',drive+'/files',{bearer:desk.accessToken})).json.files.map(file=>file.id),['fileMp302','fileWav01']);
+same((await call('GET',drive+'/status',{bearer:bobDesk.accessToken})).json.connected,false);
+same((await call('GET',drive+'/files',{bearer:bobDesk.accessToken})).json,{files:[]});
+// The Google refresh token is sealed.
+const stored=(await db.query('SELECT refresh_cipher,scope,google_account_id FROM google_drive_connections WHERE user_id=$1',[alice.id])).rows[0];
+ok(stored.refresh_cipher.startsWith('v1.')&&!stored.refresh_cipher.includes('t165-refresh'));eq(stored.scope,SCOPE);eq(stored.google_account_id,'perm-one');
+
+// ---------- File bytes, with Range ----------
+const full=await call('GET',drive+'/files/fileWav01/content',{bearer:desk.accessToken});
+eq(full.status,200);ok(full.bytes.equals(wav));
+eq(full.headers.get('content-type'),'audio/wav');eq(full.headers.get('cache-control'),'private, no-store');
+eq(full.headers.get('accept-ranges'),'bytes');eq(full.headers.get('x-content-type-options'),'nosniff');
+const part=await call('GET',drive+'/files/fileMp302/content',{bearer:desk.accessToken,headers:{Range:'bytes=2-5'}});
+eq(part.status,206);eq(part.headers.get('content-range'),'bytes 2-5/64');ok(part.bytes.equals(mp3.subarray(2,6)));
+eq(part.headers.get('content-type'),'audio/mpeg');
+const tail=await call('GET',drive+'/files/fileMp302/content',{bearer:desk.accessToken,headers:{Range:'bytes=-4'}});
+eq(tail.status,206);ok(tail.bytes.equals(mp3.subarray(60)));
+const outside=await call('GET',drive+'/files/fileMp302/content',{bearer:desk.accessToken,headers:{Range:'bytes=999-'}});
+eq(outside.status,416);eq(outside.headers.get('content-range'),'bytes */64');
+eq(tokenRefreshes,1,'one Google access token serves several reads');
+// Google's access token expired: one refresh, one retry.
+accessTokens.clear();
+const retried=await call('GET',drive+'/files/fileWav01/content',{bearer:desk.accessToken});
+eq(retried.status,200);ok(retried.bytes.equals(wav));eq(tokenRefreshes,2);
+// Google is down: 503, the grant stays.
+accessTokens.clear();google.tokenDown=true;
+const down=await call('GET',drive+'/files/fileWav01/content',{bearer:desk.accessToken});
+eq(down.status,503);eq(down.json.code,'google_drive_temporarily_unavailable');
+google.tokenDown=false;
+eq((await call('GET',drive+'/status',{bearer:desk.accessToken})).json.connected,true);
+// Deleted in Drive, or no longer shared.
+driveFiles.delete('fileMp302');
+const gone=await call('GET',drive+'/files/fileMp302/content',{bearer:desk.accessToken});
+eq(gone.status,404);eq(gone.json.code,'google_drive_file_unavailable');
+driveFiles.get('fileWav01').forbidden=true;
+eq((await call('GET',drive+'/files/fileWav01/content',{bearer:desk.accessToken})).json.code,'google_drive_file_unavailable');
+driveFiles.get('fileWav01').forbidden=false;
+eq((await call('GET',drive+'/files/unknown07/content',{bearer:desk.accessToken})).json.code,'google_drive_file_not_found');
+eq((await call('GET',drive+'/files/bad%20id/content',{bearer:desk.accessToken})).status,404);
+eq((await call('GET',drive+'/files/fileWav01/content',{bearer:bobDesk.accessToken})).json.code,'google_drive_connect_required');
+const mediaBefore=mediaCalls;
+eq((await call('GET',drive+'/files/fileWav01/content',{bearer:bobDesk.accessToken})).status,409);
+eq(mediaCalls,mediaBefore);
+
+// ---------- Forget one file ----------
+eq((await call('DELETE',drive+'/files/fileWav01',{bearer:bobDesk.accessToken})).status,404);
+same((await call('DELETE',drive+'/files/fileMp302',{bearer:desk.accessToken})).json,{ok:true});
+eq((await call('DELETE',drive+'/files/fileMp302',{bearer:desk.accessToken})).json.code,'google_drive_file_not_found');
+same((await call('GET',drive+'/files',{bearer:desk.accessToken})).json.files.map(file=>file.id),['fileWav01']);
+
+// ---------- Flows that do not connect ----------
+eq((await browser(await pick(),{error:'access_denied'})).page,'?status=cancelled');
+const cancelled=await pick();await browser(cancelled,{error:'access_denied'});
+same(await flowOf(cancelled),{flowId:cancelled.flowId,status:'cancelled',error:null,files:[]});
+const denied=await pick();
+eq((await browser(denied,{error:'server_error'})).page,'?status=error');
+eq((await flowOf(denied)).error,'google_drive_denied');
+const empty=await pick();await browser(empty,{picked:[]});
+eq((await flowOf(empty)).error,'google_drive_no_files');
+const folderOnly=await pick();await browser(folderOnly,{picked:['folder03']});
+eq((await flowOf(folderOnly)).error,'google_drive_invalid_pick');
+const narrow=await pick();await browser(narrow,{picked:['fileWav01'],scope:'openid'});
+eq((await flowOf(narrow)).error,'google_drive_scope_missing');
+const noCookie=await pick();
+eq((await browser(noCookie,{picked:['fileWav01'],withCookie:false})).page,'?status=error');
+eq((await flowOf(noCookie)).status,'pending');
+const expired=await pick();
+await db.query("UPDATE google_drive_oauth_states SET expires_at=now()-interval '1 second' WHERE flow_hash=$1",[sha(expired.flowId)]);
+eq((await call('GET',drive+'/flows/'+expired.flowId,{bearer:desk.accessToken})).status,404);
+const expiredLink=new URL(expired.authorizeUrl);
+eq((await call('GET',expiredLink.pathname+expiredLink.search)).headers.get('location'),WEB+'/app/desktop-google-drive?status=error');
+eq((await call('GET','/auth/google-drive/start?state=nope')).headers.get('location'),WEB+'/app/desktop-google-drive?status=error');
+eq((await call('GET','/auth/google-drive/callback?state=nope&code=x')).headers.get('location'),WEB+'/app/desktop-google-drive?status=error');
+eq((await call('POST','/auth/google-drive/start')).status,405);
+same((await call('GET',drive+'/files',{bearer:desk.accessToken})).json.files.map(file=>file.id),['fileWav01']);
+
+// ---------- At most 500 files ----------
+// Ten picks per 10 minutes (tested last); this test starts a new window here.
+await db.query("DELETE FROM v2_api_rate_limits WHERE scope='gdrive-pick'");
+await db.query(`INSERT INTO google_drive_files(user_id,google_account_id,drive_file_id,name,mime_type,byte_size)
+ SELECT $1,'perm-one','filler'||g,'Filler '||g,'audio/wav',1 FROM generate_series(1,498) g`,[alice.id]);
+driveFile('newOne08','new one.wav','audio/wav');driveFile('newTwo09','new two.wav','audio/wav');
+const tooMany=await pick();await browser(tooMany,{picked:['newOne08','newTwo09']});
+eq((await flowOf(tooMany)).error,'google_drive_file_limit');
+eq((await call('GET',drive+'/status',{bearer:desk.accessToken})).json.filesCount,499);
+const fits=await pick();await browser(fits,{picked:['newOne08','fileWav01']});
+same((await flowOf(fits)).files.map(file=>file.id),['newOne08','fileWav01']);
+eq((await call('GET',drive+'/status',{bearer:desk.accessToken})).json.filesCount,500);
+await db.query("DELETE FROM google_drive_files WHERE user_id=$1 AND drive_file_id LIKE 'filler%'",[alice.id]);
+
+// ---------- Another Google account replaces the first ----------
+const firstGrant=issuedRefresh.at(-1);
+driveFile('twoFile10','Alpha two.flac','audio/x-flac',{owner:ACCOUNTS.two});
+const switched=await pick();await browser(switched,{account:ACCOUNTS.two,picked:['twoFile10']});
+eq((await flowOf(switched)).status,'connected');
+ok(revokedAtGoogle.includes(firstGrant),'the replaced grant is revoked at Google');
+same((await call('GET',drive+'/status',{bearer:desk.accessToken})).json.account,{email:'beats.two@example.test',name:'Beats Two'});
+same((await call('GET',drive+'/files',{bearer:desk.accessToken})).json.files.map(file=>[file.id,file.mimeType]),[['twoFile10','audio/flac']]);
+eq((await db.query('SELECT count(*)::int AS n FROM google_drive_files WHERE user_id=$1',[alice.id])).rows[0].n,1);
+
+// ---------- A grant Google no longer honours: connect again, same files ----------
+accessTokens.clear();refreshTokens.clear();
+const dead=await call('GET',drive+'/files/twoFile10/content',{bearer:desk.accessToken});
+eq(dead.status,409);eq(dead.json.code,'google_drive_connect_required');
+eq((await call('GET',drive+'/status',{bearer:desk.accessToken})).json.connected,false);
+same((await call('GET',drive+'/files',{bearer:desk.accessToken})).json,{files:[]});
+driveFile('twoFile11','Bravo two.wav','audio/wav',{owner:ACCOUNTS.two});
+const back=await pick();await browser(back,{account:ACCOUNTS.two,picked:['twoFile11']});
+same((await call('GET',drive+'/files',{bearer:desk.accessToken})).json.files.map(file=>file.id),['twoFile10','twoFile11']);
+
+// ---------- Disconnect ----------
+google.revokeStatus=503;
+const retry=await call('DELETE',drive+'/connection',{bearer:desk.accessToken});
+eq(retry.status,503);eq(retry.json.code,'google_drive_disconnect_retry');
+eq((await call('GET',drive+'/status',{bearer:desk.accessToken})).json.connected,true);
+google.revokeStatus=200;
+const lastGrant=issuedRefresh.at(-1);
+same((await call('DELETE',drive+'/connection',{bearer:desk.accessToken})).json,{ok:true});
+ok(revokedAtGoogle.includes(lastGrant));
+same((await call('GET',drive+'/status',{bearer:desk.accessToken})).json,{connected:false,account:null,filesCount:0,updatedAt:null});
+eq((await db.query('SELECT count(*)::int AS n FROM google_drive_files WHERE user_id=$1',[alice.id])).rows[0].n,0);
+same((await call('DELETE',drive+'/connection',{bearer:desk.accessToken})).json,{ok:true});
+
+// ---------- Not configured, and the pick limit ----------
+delete process.env.GOOGLE_DRIVE_CLIENT_ID;
+const off=await call('POST',drive+'/pick',{bearer:desk.accessToken});
+eq(off.status,503);eq(off.json.code,'google_drive_not_configured');
+process.env.GOOGLE_DRIVE_CLIENT_ID=DRIVE_CLIENT;
+const erinDesk=await desktopLogin(erin);
+for(let i=0;i<10;i++)eq((await call('POST',drive+'/pick',{bearer:erinDesk.accessToken})).status,200);
+const limited=await call('POST',drive+'/pick',{bearer:erinDesk.accessToken});
+eq(limited.status,429);eq(limited.headers.get('retry-after'),'600');
+eq((await call('POST',drive+'/pick',{bearer:erinDesk.accessToken,body:'[1]'})).status,400);
+
+// ---------- Nothing secret leaves the API ----------
+const secrets=[DRIVE_SECRET,...issuedRefresh,...[...accessTokens.keys()],'code_verifier','client_secret','ya29.'];
+same(secrets.filter(secret=>seen.some(text=>text.includes(secret))),[],'no response or redirect carries a Google token or secret');
+ok(googleCalls>0);same(unsafeCalls,[]);
+
+apiServer.close();apiServer.closeAllConnections();await apiPool.end();await db.end();
+console.log('T165 desktop login + Google Drive ok: '+checks+' checks (consent, PKCE exchange, refresh rotation and reuse, expiry, revoke, devices, '+
+ 'device cap, account access, Drive pick/callback/flows, files, Range content, retries, file limit, account switch, dead grant, disconnect, limits, no leaks)');

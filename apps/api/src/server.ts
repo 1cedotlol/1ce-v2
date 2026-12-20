@@ -29,6 +29,8 @@ import { handleProfileFollows } from './profile-follows.js';
 import { handleProfileIdentity } from './profile-identity.js';
 import {parseGoogleAccessToken,parseVerifiedGoogleUser,type VerifiedGoogleV2} from './google-identity.js';
 import {API_KEY_REQUESTS_PER_MINUTE_V2,apiKeyOfRequestV2,apiKeyRefusalV2,handleApiKeysV2,resolveApiKeyV2} from './api-keys.js';
+import {DESKTOP_ROUTE_FORBIDDEN_V2,DESKTOP_SESSION_EXPIRED_V2,desktopRouteAllowedV2,desktopTokenOfRequestV2,handleDesktopLoginV2,handleDesktopSessionsV2,resolveDesktopAccessV2} from './desktop-login.js';
+import {handleGoogleDriveV2} from './google-drive-connection.js';
 type AccountV2={id:number;email:string;name:string|null;picture:string|null;username?:string|null;has_avatar?:boolean;avatar_updated_at?:string|null;web_beta:boolean};
 type GoogleConfigV2={clientId:string|undefined;clientSecret:string|undefined;redirectUri:string|undefined};
 const scrypt=promisify(scryptCallback) as (password:string,salt:Buffer,size:number,options:{N:number;r:number;p:number})=>Promise<Buffer>;
@@ -92,6 +94,8 @@ async function linkGoogleUser(client:PoolClient,profile:VerifiedGoogleV2):Promis
   if(!existing.email_verified){
    await client.query('DELETE FROM account_sessions WHERE user_id=$1',[existing.id]);
    await client.query('DELETE FROM account_api_keys WHERE user_id=$1',[existing.id]);
+   await client.query('DELETE FROM account_desktop_sessions WHERE user_id=$1',[existing.id]);
+   await client.query('DELETE FROM account_desktop_login_codes WHERE user_id=$1',[existing.id]);
    // Additional verification/reset token tables must be cleared if introduced later.
   }
   await client.query('UPDATE account_users SET google_id=$1,password_hash=CASE WHEN email_verified THEN password_hash ELSE NULL END,email_verified=true,name=COALESCE($2,name),picture=COALESCE($3,picture),updated_at=now() WHERE id=$4',[profile.sub,profile.name||null,profile.picture||null,existing.id]);
@@ -141,11 +145,30 @@ const server=createServer(async(req,res)=>{
    currentUser=async()=>account;
   }
 
+  // T165: 1CE Desktop sign-in. A Desktop access token (dsk_a_) acts as its
+  // account on the Desktop routes only (desktop-login.ts); a browser never
+  // sends one, so it is refused with a cookie or an Origin.
+  if(await handleDesktopLoginV2(req,res,pathname,pool,origin,sessionUser))return;
+  let desktopAccount:AccountV2|null=null;
+  const desktopToken=desktopTokenOfRequestV2(req);
+  if(desktopToken){
+   if(req.headers.cookie||req.headers.origin)return json(res,403,DESKTOP_ROUTE_FORBIDDEN_V2);
+   const userId=desktopToken==='invalid'?null:await resolveDesktopAccessV2(pool,desktopToken);
+   if(!userId)return json(res,401,DESKTOP_SESSION_EXPIRED_V2);
+   if(!desktopRouteAllowedV2(req.method||'GET',pathname))return json(res,403,DESKTOP_ROUTE_FORBIDDEN_V2);
+   const account=(await pool.query('SELECT '+accountColumns+' FROM account_users u WHERE u.id=$1',[userId])).rows[0] as AccountV2|undefined;
+   if(!account)return json(res,401,DESKTOP_SESSION_EXPIRED_V2);
+   currentUser=async()=>account;
+   desktopAccount=account;
+  }
+  if(await handleGoogleDriveV2(req,res,pathname,pool,desktopAccount?.id??null,origin))return;
+
   const desktopSession=parseCookies(req.headers.cookie)[cookieName];
   const desktopSessionHash=desktopSession&&/^[a-f0-9]{64}$/.test(desktopSession)?hash(desktopSession):undefined;
   if(await handleDesktopUploadAuth(req,res,pathname,pool,origin,desktopSessionHash))return;
 
   if(await handleApiKeysV2(req,res,pathname,pool,sessionUser))return;
+  if(await handleDesktopSessionsV2(req,res,pathname,pool,sessionUser))return;
   if(await handleBetaInvites(req,res,pathname,pool,currentUser,{webOrigin:origin}))return;
   if(await handleInviteCodes(req,res,pathname,pool,currentUser))return;
   if(await handleThemePreferences(req,res,pathname,pool,currentUser))return;
