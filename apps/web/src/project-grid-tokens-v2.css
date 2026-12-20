@@ -168,6 +168,9 @@
 /* T121: version badge next to the beat name, and the drop target for a new version. */
 .v2-version-badge{display:inline-flex;align-items:center;flex:0 0 auto;margin-left:6px;padding:1px 6px;border-radius:999px;border:1px solid #ffffff24;background:#ffffff10;color:var(--1ce-n-d9d3e6);font-size:10.5px;font-weight:600;line-height:1.5;letter-spacing:.02em;vertical-align:middle}
 .beat-pack-caption .v2-version-badge{margin-left:6px}
+/* T167: songs with vocals carry a microphone badge in cards and track lists. */
+.v2-song-badge{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;margin-left:6px;padding:1px 6px;border-radius:999px;border:1px solid #ffffff24;background:#ffffff10;color:var(--1ce-n-d9d3e6);font-size:10.5px;font-weight:600;line-height:1.5;letter-spacing:.02em;vertical-align:middle;white-space:nowrap}
+.v2-song-badge svg{flex:0 0 auto}
 .v2-library-card.v2-version-drop{position:relative}
 .v2-library-card.v2-version-drop .beat-pack-art{outline:2px dashed var(--1ce-accent);outline-offset:6px}
 .v2-version-drop-hint{position:absolute;left:50%;top:calc(var(--onece-project-card-size) / 2);transform:translate(-50%,-50%);z-index:3;padding:6px 10px;border-radius:10px;background:#0b0a0ef0;color:var(--1ce-n-f4f1fa);font-size:12px;white-space:nowrap;pointer-events:none}.v2-submitted-badge{display:inline-block;max-width:100%;margin-top:5px;padding:1px 7px;border-radius:999px;border:1px solid color-mix(in srgb,var(--1ce-accent) 25%,transparent);background:color-mix(in srgb,var(--1ce-accent) 8%,transparent);color:var(--1ce-accent-d8ccff);font-size:10.5px;font-weight:600;line-height:1.6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box}

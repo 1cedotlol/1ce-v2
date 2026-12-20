@@ -1,10 +1,12 @@
 import React from 'react';
-import {Plus} from 'lucide-react';
+import {Plus,Mic} from 'lucide-react';
 import ProjectCoverV2 from './project-cover-v2';
 import {useProjectMergeCardV2} from './project-merge-drag-v2';
 import './project-grid-tokens-v2.css';
 
-export type ProjectCardModel={id:string;kind:'beat'|'pack';title:string;cover_file_id?:number|null;owner_id?:number|null;cover_style?:unknown;version?:number|null;submitted_by?:string|null};
+export type ProjectCardModel={id:string;kind:'beat'|'pack';title:string;cover_file_id?:number|null;owner_id?:number|null;cover_style?:unknown;version?:number|null;submitted_by?:string|null;
+ /** T167 song fields (optional; missing track_type means an ordinary beat). */
+ track_type?:'beat'|'song';base_beat_id?:string|null;artist_name?:string|null;base_beat_title?:string|null;base_beat_in_trash?:boolean;song_count?:number};
 type Props={
  id?:string;project:ProjectCardModel;ownerId?:number|null;variant:'library'|'profile';
  secondary:string;playing:boolean;spinning?:boolean;packCurrent?:boolean;mergeEnabled?:boolean;onPlay?:()=>void;onOpen?:()=>void;
@@ -26,6 +28,7 @@ export default function ProjectCardV2({id,project,ownerId,variant,secondary,play
  const fileDrag=(event:React.DragEvent)=>Boolean(onFileDrop)&&Array.from(event.dataTransfer.types).includes('Files');
  const version=Number(project.version);
  const versionBadge=project.kind==='beat'&&Number.isSafeInteger(version)&&version>1?<span className="v2-version-badge" title={'Version '+version}>v{version}</span>:null;
+ const songBadge=project.kind==='beat'&&project.track_type==='song'?<span className="v2-song-badge" title="Song with vocals"><Mic size={11} aria-hidden="true"/>Song</span>:null;
  const disc=project.kind==='beat';
  const discSpinning=disc&&(spinning??playing);
  const sleevePlaying=!disc&&playing;
@@ -49,7 +52,7 @@ export default function ProjectCardV2({id,project,ownerId,variant,secondary,play
    :<div className={'onece-profile-project-art'+(disc?' v2-project-disc':' v2-pack-sleeve')+(discSpinning?' is-spinning':'')+(sleevePlaying?' is-playing':'')+(sleeveCurrent?' is-current':'')+(onOpen?' v2-art-openable':'')} role={onOpen?'button':undefined}
     tabIndex={onOpen?0:undefined} aria-label={onOpen?'Open '+project.kind+' '+project.title:undefined}
     onClick={onOpen?()=>{if(!merge.suppressClick())onOpen()}:undefined} onKeyDown={event=>{if(onOpen&&event.target===event.currentTarget&&(event.key==='Enter'||event.key===' ')){event.preventDefault();onOpen()}}}>{merge.target&&<span className="v2-merge-overlay" aria-hidden="true"><Plus size={31} strokeWidth={2}/></span>}{!disc&&<span className="v2-pack-sleeve-record" aria-hidden="true"><span className="v2-pack-sleeve-vinyl"/></span>}{art}{play}</div>}
-  {library?<><div className="beat-pack-caption"><span className="v2-card-name">{project.title}</span>{versionBadge}</div><p>{secondary}</p>
+  {library?<><div className="beat-pack-caption"><span className="v2-card-name">{project.title}</span>{songBadge}{versionBadge}</div><p>{secondary}</p>
    {project.submitted_by&&<span className="v2-submitted-badge" title={'Sent through the folder upload link by '+project.submitted_by}>Submitted by {project.submitted_by}</span>}</>
    :<div className="onece-profile-project-info"><strong>{project.title}</strong><span>{secondary}</span></div>}
   {fileOver&&<span className="v2-version-drop-hint" role="status">Drop to add a new version</span>}

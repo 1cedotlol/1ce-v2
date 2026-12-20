@@ -64,13 +64,16 @@ export function useLibraryHomeDataV2({userId,active,onInvalidate,setActionError}
  // Folder filter for the Home grid (chips at the top of Home).
  const [activeFolder,setActiveFolder]=useState<string|null>(null);
  const [folderBusy,setFolderBusy]=useState(false);
+ // T167: All · Beats · Songs. Packs stay with beats; Songs shows only songs.
+ const [trackFilter,setTrackFilter]=useState<'all'|'beat'|'song'>('all');
+ useEffect(()=>{setTrackFilter('all')},[userId]);
  const visibleData=loadedViewerId===Number(userId)?data:{beats:[],packs:[]};
  const standaloneBeats=visibleData.beats.filter(b=>b.library_visible!==false);
  const folders=visibleData.folders??[];
  const inFolder=(item:{folder_ids?:string[]})=>!activeFolder||Boolean(item.folder_ids?.includes(activeFolder));
  // Home shows every item; a folder chip filters the grid and a second click on it shows everything again.
- const shownPacks=visibleData.packs.filter(inFolder);
- const shownBeats=standaloneBeats.filter(inFolder);
+ const shownPacks=trackFilter==='song'?[]:visibleData.packs.filter(inFolder);
+ const shownBeats=standaloneBeats.filter(inFolder).filter(beat=>trackFilter==='all'||(trackFilter==='song')===(beat.track_type==='song'));
  const shownFolders=folders;
  const activeFolderItem=activeFolder?folders.find(folder=>folder.id===activeFolder)??null:null;
  const folderSize=(folderId:string)=>[...visibleData.packs,...standaloneBeats].filter(item=>item.folder_ids?.includes(folderId)).length;
@@ -100,6 +103,7 @@ export function useLibraryHomeDataV2({userId,active,onInvalidate,setActionError}
   visibleData,standaloneBeats,folders,
   shownPacks,shownBeats,shownFolders,
   activeFolder,setActiveFolder,activeFolderItem,folderSize,empty,
+  trackFilter,setTrackFilter,
   folderBusy,deleteFolder,removeFromFolder
  };
 }

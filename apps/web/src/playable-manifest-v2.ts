@@ -5,6 +5,7 @@ import type {ProjectKindV2} from '../../../packages/shared/contracts.js';
 export type PlayableTrackV2={
  id:string;owner_id:number;title:string;audio_file_id:number;
  cover_file_id:number|null;stems_file_id:null;
+ track_type?:'beat'|'song';artist_name?:string|null;
 };
 export type PlayableProjectV2={
  id:string;owner_id:number;kind:ProjectKindV2;title:string;
@@ -40,7 +41,9 @@ export function parsePlayableProjectV2(payload:unknown,expected:ExpectedProjectV
   tracks.push({
    id:track.id,owner_id:expected.ownerId,title:track.title,
    audio_file_id:track.audio_file_id,cover_file_id:track.cover_file_id,
-   stems_file_id:null // Public playback/download never exposes stems.
+   stems_file_id:null, // Public playback/download never exposes stems.
+   track_type:track.track_type==='song'?'song':'beat',
+   artist_name:typeof track.artist_name==='string'&&track.artist_name.trim()?track.artist_name:null
   });
  }
  if(!tracks.length)throw Error('No playable tracks');

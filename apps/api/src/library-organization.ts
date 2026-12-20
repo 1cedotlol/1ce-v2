@@ -195,6 +195,20 @@ async function versionRoutes(req:IncomingMessage,res:ServerResponse,parts:string
  send(res,404,{error:'Not found'});
 }
 
+// ---------- Songs with vocals on a beat (T167) ----------
+// Owner only. Lists the live songs whose base_beat_id is this beat.
+async function songsOnBeat(req:IncomingMessage,res:ServerResponse,pool:TxPoolV2,owner:number,beatId:string):Promise<void>{
+ if(req.method!=='GET'){send(res,405,{error:'Method not allowed'});return;}
+ const beat=await pool.query('SELECT id FROM library_beats WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL',[beatId,owner]);
+ if(!beat.rowCount){send(res,404,{error:'Beat not found'});return;}
+ const q=await pool.query(`SELECT s.id,s.title,s.artist_name,s.audio_file_id,s.cover_file_id,s.cover_style,s.created_at
+  FROM library_beats s
+  JOIN library_files a ON a.id=s.audio_file_id AND a.user_id=s.user_id AND a.kind='audio' AND a.status='ready'
+  WHERE s.user_id=$1 AND s.base_beat_id=$2 AND s.track_type='song' AND s.deleted_at IS NULL
+  ORDER BY s.created_at ASC,s.id ASC LIMIT 200`,[owner,beatId]);
+ send(res,200,{beatId,songs:q.rows});
+}
+
 // ---------- Trim (T146) ----------
 // The browser cuts the original losslessly (same format) and uploads it; this
 // swaps the beat to that file in place (links, packs and the active version
@@ -375,10 +389,11 @@ export async function handleLibraryOrganization(req:IncomingMessage,res:ServerRe
  const folders=parts[1]==='library'&&parts[2]==='folders';
  const versions=parts[1]==='library'&&parts[2]==='beats'&&uuid.test(parts[3]||'')&&parts[4]==='versions';
  const trim=parts[1]==='library'&&parts[2]==='beats'&&uuid.test(parts[3]||'')&&parts[4]==='trim'&&parts.length===5;
+ const songs=parts[1]==='library'&&parts[2]==='beats'&&uuid.test(parts[3]||'')&&parts[4]==='songs'&&parts.length===5;
  const shared=parts[1]==='library'&&parts[2]==='shared-with-me'&&parts.length===3;
  const collab=parts[1]==='collab'&&parts.length===5;
  const world=parts[1]==='world';
- if(!folders&&!versions&&!trim&&!shared&&!collab&&!world)return false;
+ if(!folders&&!versions&&!trim&&!songs&&!shared&&!collab&&!world)return false;
  if(world){await worldRoutes(req,res,parts,pool,currentUser);return true;}
  const user=await currentUser(req);
  if(!user){send(res,401,{error:'Not authenticated'});return true;}
@@ -386,6 +401,7 @@ export async function handleLibraryOrganization(req:IncomingMessage,res:ServerRe
  if(folders){await folderRoutes(req,res,parts,pool,owner);return true;}
  if(versions){await versionRoutes(req,res,parts,pool,owner);return true;}
  if(trim){await trimRoute(req,res,parts[3].toLowerCase(),pool,owner,storageFactory);return true;}
+ if(songs){await songsOnBeat(req,res,pool,owner,parts[3].toLowerCase());return true;}
  if(collab){await collaboratorEdit(req,res,parts,pool,owner);return true;}
  if(req.method!=='GET'){send(res,405,{error:'Method not allowed'});return true;}
  const q=await pool.query(sharedWithMeSql,[owner]);

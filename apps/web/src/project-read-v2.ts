@@ -6,6 +6,9 @@ export type LibraryBeatV2=ProjectIdentityV2 & {
  id:string;owner_id:number;title:string;audio_file_id:number;cover_file_id:number|null;
  stems_file_id:number|null;pack_count:number;created_at:string;library_visible:boolean;
  cover_style?:unknown;version?:number|null;folder_ids?:string[];submitted_by?:string|null;
+ /** T167: a song with vocals is its own item linked to at most one beat. */
+ track_type?:'beat'|'song';base_beat_id?:string|null;artist_name?:string|null;
+ base_beat_title?:string|null;base_beat_in_trash?:boolean;song_count?:number;
 };
 export type LibraryPackV2=ProjectIdentityV2 & {
  id:string;owner_id:number;title:string;cover_file_id:number|null;track_count:number;created_at:string;
@@ -39,6 +42,9 @@ const folderIdsValue=(value:unknown)=>Array.isArray(value)?value.filter((id):id 
 const optionalVersion=(value:unknown)=>positiveInteger(value);
 // Upload portal (T123): the name a sender without an account gave.
 const submittedByValue=(value:unknown)=>typeof value==='string'&&value.trim()?value.trim().slice(0,60):null;
+const trackTypeValue=(value:unknown):'beat'|'song'=>value==='song'?'song':'beat';
+const artistNameValue=(value:unknown)=>typeof value==='string'&&value.trim()?value.trim().slice(0,80):null;
+const optionalId=(value:unknown)=>typeof value==='string'&&value?value:null;
 
 export function normalizeLibraryProjectsV2(payload:unknown,viewerId:number):LibraryProjectsV2{
  const raw=record(payload)||{};
@@ -57,7 +63,13 @@ export function normalizeLibraryProjectsV2(payload:unknown,viewerId:number):Libr
    stems_file_id:nullableFileId(row.stems_file_id),
    pack_count:zeroOrPositiveInteger(row.pack_count),
    created_at:dateString(row.created_at),
-   library_visible:row.library_visible!==false
+   library_visible:row.library_visible!==false,
+   track_type:trackTypeValue(row.track_type),
+   base_beat_id:optionalId(row.base_beat_id),
+   artist_name:artistNameValue(row.artist_name),
+   base_beat_title:optionalId(row.base_beat_title),
+   base_beat_in_trash:row.base_beat_in_trash===true,
+   song_count:zeroOrPositiveInteger(row.song_count)
   };
   if(row.cover_style!==undefined)beat.cover_style=coverStyleValue(row.cover_style);
   const version=optionalVersion(row.version);if(version!==null)beat.version=version;

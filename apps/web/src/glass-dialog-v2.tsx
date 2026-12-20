@@ -1,5 +1,5 @@
 import React,{useEffect,useId,useRef,useState} from 'react';
-import {ImagePlus,FileArchive} from 'lucide-react';
+import {ImagePlus,FileArchive,Music} from 'lucide-react';
 import './glass-dialog-v2.css';
 
 type SurfaceProps=React.HTMLAttributes<HTMLElement>&{as?:'section'|'form';onDismiss?:()=>void;busy?:boolean};
@@ -30,7 +30,7 @@ export function GlassDialogSurfaceV2({as='section',onDismiss,busy=false,onKeyDow
 export function GlassDialogOverlayV2(props:React.HTMLAttributes<HTMLDivElement>){
  return <div {...props} data-glass-overlay=""/>;
 }
-export function GlassFileInputV2({kind,file,disabled,onChange}:{kind:'cover'|'stems';file:File|null;disabled:boolean;onChange:(file:File|null)=>void}){
+export function GlassFileInputV2({kind,file,disabled,onChange}:{kind:'cover'|'stems'|'audio';file:File|null;disabled:boolean;onChange:(file:File|null)=>void}){
  const id=useId();
  const [preview,setPreview]=useState('');
  const [dragging,setDragging]=useState(false);
@@ -39,16 +39,17 @@ export function GlassFileInputV2({kind,file,disabled,onChange}:{kind:'cover'|'st
   const url=URL.createObjectURL(file);setPreview(url);
   return()=>URL.revokeObjectURL(url);
  },[file,kind]);
- const label=kind==='cover'?'New cover image':'Stems ZIP';
+ const label=kind==='cover'?'New cover image':kind==='stems'?'Stems ZIP':'Audio file';
+ const accept=kind==='cover'?'.jpg,.jpeg,.png,.webp':kind==='stems'?'.zip,application/zip':'.mp3,.wav,audio/mpeg,audio/wav';
  return <div className={'v2-glass-file'+(dragging?' is-dragging':'')} aria-disabled={disabled}
   onDragOver={event=>{event.preventDefault();if(!disabled)setDragging(true)}}
   onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setDragging(false)}}
   onDrop={event=>{event.preventDefault();setDragging(false);if(!disabled&&event.dataTransfer.files.length)onChange(event.dataTransfer.files[0]);}}>
-  <input id={id} type="file" aria-label={label} accept={kind==='cover'?'.jpg,.jpeg,.png,.webp':'.zip,application/zip'} disabled={disabled} onChange={event=>{onChange(event.target.files?.[0]||null);event.target.value='';}}/>
+  <input id={id} type="file" aria-label={label} accept={accept} disabled={disabled} onChange={event=>{onChange(event.target.files?.[0]||null);event.target.value='';}}/>
   <label htmlFor={id}>
-   {preview?<img src={preview} alt="Selected cover preview"/>:kind==='cover'?<ImagePlus size={24}/>:<FileArchive size={24}/>}
-   <strong>{file?file.name:kind==='cover'?'Drop an image or browse':'Drop a ZIP or browse'}</strong>
-   <small>{kind==='cover'?'JPG, PNG, WebP · up to 15 MB':'ZIP · up to 250 MB'}</small>
+   {preview?<img src={preview} alt="Selected cover preview"/>:kind==='cover'?<ImagePlus size={24}/>:kind==='stems'?<FileArchive size={24}/>:<Music size={24}/>}
+   <strong>{file?file.name:kind==='cover'?'Drop an image or browse':kind==='stems'?'Drop a ZIP or browse':'Drop an MP3 or WAV or browse'}</strong>
+   <small>{kind==='cover'?'JPG, PNG, WebP · up to 15 MB':kind==='stems'?'ZIP · up to 250 MB':'MP3, WAV · up to 150 MB'}</small>
   </label>
  </div>;
 }

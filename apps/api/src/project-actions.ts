@@ -7,6 +7,7 @@ import type {ProjectKindV2,QueryableV2} from '../../../packages/shared/contracts
 import {moveProjectToTrash} from './trash.js';
 import {parseCoverStyleV2} from './cover-style.js';
 import {sendJson as send,readJsonObject} from './http.js';
+import {checkBaseBeat,checkMarkAsSong,checkPublishSongs,checkSongsIntoPack,cleanArtistName,parseTrackType,trackTypeMismatch,trackTypeOf,type TrackTypeV2} from './song-tracks.js';
 
 type TxClientV2=QueryableV2&{release():void};
 type TxPoolV2=QueryableV2&{connect():Promise<TxClientV2>};
@@ -32,17 +33,26 @@ async function readyOwnedStems(db:QueryableV2,fileId:number,owner:number){
  return checked.rowCount===1;
 }
 async function readStemsBinding(db:QueryableV2,owner:number,beatId:string,lock=false){
+ const found=await readStemsBindingRow(db,owner,beatId,lock);
+ return found?found.binding:null;
+}
+async function readStemsBindingRow(db:QueryableV2,owner:number,beatId:string,lock=false){
  const row=(await db.query(`SELECT b.id,b.audio_file_id,a.sha256 AS audio_sha256,b.stems_file_id,
-  s.sha256 AS stems_sha256 FROM library_beats b
+  s.sha256 AS stems_sha256,b.track_type FROM library_beats b
   JOIN library_files a ON a.id=b.audio_file_id AND a.user_id=b.user_id AND a.kind='audio' AND a.status='ready'
   LEFT JOIN library_files s ON s.id=b.stems_file_id AND s.user_id=b.user_id AND s.kind='stems' AND s.status='ready'
   WHERE b.id=$1 AND b.user_id=$2 AND b.deleted_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM v2_public_projects p WHERE p.user_id=b.user_id AND p.kind='beat' AND p.project_id=b.id)
   ${lock?'FOR UPDATE OF b':''}`,[beatId,owner])).rows[0];
  if(!row)return null;
- return {beatId:row.id,audioFileId:String(row.audio_file_id),audioSha256:row.audio_sha256,
-  stemsFileId:row.stems_file_id==null?null:String(row.stems_file_id),stemsSha256:row.stems_sha256};
+ return {trackType:trackTypeOf(row.track_type),binding:{beatId:row.id,audioFileId:String(row.audio_file_id),audioSha256:row.audio_sha256,
+  stemsFileId:row.stems_file_id==null?null:String(row.stems_file_id),stemsSha256:row.stems_sha256}};
 }
+/** T167: stems go to a song only when the caller says it expects a song ('beat' when absent). */
+function expectedTrackType(body:Record<string,unknown>|null|undefined):TrackTypeV2|null{
+ return body?.expectedTrackType==null?'beat':parseTrackType(body.expectedTrackType);
+}
+const invalidTrackType=()=>result(400,{code:'invalid_track_type',error:'Invalid track type'});
 
 async function attachStemsBinding(pool:TxPoolV2,owner:number,beatId:string,body:Record<string,unknown>|null|undefined){
  const {audioFileId,audioSha256,stemsFileId,stemsSha256}=body||{};
@@ -50,9 +60,13 @@ async function attachStemsBinding(pool:TxPoolV2,owner:number,beatId:string,body:
  if(!validId(audioFileId)||!validId(stemsFileId)||
   typeof audioSha256!=='string'||!sha256.test(audioSha256)||typeof stemsSha256!=='string'||!sha256.test(stemsSha256))
   return result(400,{error:'Provide the expected audio and stems file IDs and SHA-256 values'});
+ const expected=expectedTrackType(body);
+ if(!expected)return invalidTrackType();
  return transaction(pool,owner,async db=>{
-  const current=await readStemsBinding(db,owner,beatId,true);
-  if(!current)return result(404,{error:'Private beat not found'});
+  const found=await readStemsBindingRow(db,owner,beatId,true);
+  if(!found)return result(404,{error:'Private beat not found'});
+  if(found.trackType!==expected)return result(409,trackTypeMismatch(found.trackType));
+  const current=found.binding;
   if(current.audioFileId!==audioFileId||current.audioSha256!==audioSha256)
    return result(409,{error:'Beat audio no longer matches the approved binding'});
   if(current.stemsFileId!==null){
@@ -70,8 +84,8 @@ async function attachStemsBinding(pool:TxPoolV2,owner:number,beatId:string,body:
  });
 }
 async function ownerProject(c:QueryableV2,kind:ProjectKindV2,id:string,owner:number):Promise<Record<string,unknown>|null>{
- const table=kind==='beat'?'library_beats':'library_packs';
- return (await c.query('SELECT id,title,cover_file_id FROM '+table+' WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR UPDATE',[id,owner])).rows[0]||null;
+ const table=kind==='beat'?'library_beats':'library_packs',columns=kind==='beat'?'id,title,cover_file_id,track_type':'id,title,cover_file_id';
+ return (await c.query('SELECT '+columns+' FROM '+table+' WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR UPDATE',[id,owner])).rows[0]||null;
 }
 async function sourceBeats(c:QueryableV2,kind:ProjectKindV2,id:string,owner:number):Promise<string[]>{
  if(kind==='beat'){
@@ -135,6 +149,8 @@ async function batchProjectAction(pool:TxPoolV2,owner:number,body:Record<string,
    return result(200,{updated:ids.length,library_visible:visible});
   }
   if(action==='publish'){
+   const blocked=await checkPublishSongs(c,owner,projects);
+   if(blocked)return result(blocked.status,blocked.data);
    for(const p of projects)await c.query('INSERT INTO v2_public_projects(user_id,kind,project_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[owner,p.kind,p.id]);
    return result(200,{published:projects.length});
   }
@@ -165,6 +181,8 @@ async function batchProjectAction(pool:TxPoolV2,owner:number,body:Record<string,
   const members=await c.query('SELECT beat_id FROM library_pack_beats WHERE pack_id=$1',[target]);
   const unique=new Set([...members.rows.map(x=>String(x.beat_id)),...beats]);
   if(unique.size>100)return result(400,{error:'A pack cannot contain more than 100 tracks'});
+  const songs=await checkSongsIntoPack(c,owner,target,[...beats]);
+  if(songs)return result(songs.status,songs.data);
   const added=await attach(c,target,[...beats]);
   return result(200,{id:target,added,track_count:unique.size});
  });
@@ -238,14 +256,19 @@ export async function handleProjectActions(req:IncomingMessage,res:ServerRespons
   if(typeof stemsFileId!=='number'||!Number.isSafeInteger(stemsFileId)||stemsFileId<1){
    send(res,400,{error:'Specify a valid stems file ID'});return true;
   }
+  const expected=expectedTrackType(body);
+  if(!expected){send(res,400,invalidTrackType().data);return true;}
   const response=await transaction(pool,owner,async db=>{
-   if(!await ownerProject(db,'beat',beatId,owner))return result(404,{error:'Project not found'});
+   const project=await ownerProject(db,'beat',beatId,owner);
+   if(!project)return result(404,{error:'Project not found'});
+   const actual=trackTypeOf(project.track_type);
+   if(actual!==expected)return result(409,trackTypeMismatch(actual));
    if(!await readyOwnedStems(db,stemsFileId,owner))return result(400,{error:'Stems must be a ready ZIP owned by you'});
    const changed=await db.query('UPDATE library_beats SET stems_file_id=$1 WHERE id=$2 AND user_id=$3 AND stems_file_id IS NULL RETURNING id',
     [stemsFileId,beatId,owner]);
    return changed.rowCount===1
     ?result(200,{stemsFileId})
-    :result(409,{error:'This beat already has stems; existing stems were kept'});
+    :result(409,{error:actual==='song'?'This song already has stems; existing stems were kept':'This beat already has stems; existing stems were kept'});
   });
   send(res,response.status,response.data);return true;
  }
@@ -344,6 +367,8 @@ export async function handleProjectActions(req:IncomingMessage,res:ServerRespons
    if(file.rowCount!==1)return result(400,{error:'Audio must be owned by you and ready'});
    const found=(await c.query('SELECT id,deleted_at FROM library_beats WHERE user_id=$1 AND audio_file_id=$2',[owner,audioId])).rows[0];
    if(found?.deleted_at)return result(409,{error:'Beat is in Trash. Restore it first.'});
+   const songs=found?await checkSongsIntoPack(c,owner,parts[4],[String(found.id)]):null;
+   if(songs)return result(songs.status,songs.data);
    if(stemsFileId!=null&&!await readyOwnedStems(c,stemsFileId as number,owner))return result(400,{error:'Stems must be a ready ZIP owned by you'});
    const existing=(await c.query('SELECT beat_id FROM library_pack_beats WHERE pack_id=$1',[parts[4]])).rows.map(row=>String(row.beat_id));
    if(existing.length>=100&&(!found||!existing.includes(String(found.id))))
@@ -370,6 +395,8 @@ export async function handleProjectActions(req:IncomingMessage,res:ServerRespons
    const members=await c.query('SELECT beat_id FROM library_pack_beats WHERE pack_id=$1',[parts[4]]);
    const unique=new Set([...members.rows.map(x=>String(x.beat_id)),...beats.map(String)]);
    if(unique.size>100)return result(400,{error:'A pack cannot contain more than 100 beats'});
+   const songs=await checkSongsIntoPack(c,owner,parts[4],beats);
+   if(songs)return result(songs.status,songs.data);
    const added=await attach(c,parts[4],beats);
    return result(200,{id:parts[4],added,track_count:unique.size});
   });
@@ -385,29 +412,67 @@ export async function handleProjectActions(req:IncomingMessage,res:ServerRespons
   const hasCover=Object.hasOwn(body||{},'coverFileId');
   const hasStems=Object.hasOwn(body||{},'stemsFileId');
   const hasStyle=Object.hasOwn(body||{},'coverStyle');
+  // T167: trackType, baseBeatId and artistName change together as one song update.
+  const hasTrackType=Object.hasOwn(body||{},'trackType'),hasBase=Object.hasOwn(body||{},'baseBeatId'),hasArtist=Object.hasOwn(body||{},'artistName');
+  const hasSong=hasTrackType||hasBase||hasArtist,hasExpected=Object.hasOwn(body||{},'expectedTrackType');
   const title=hasTitle&&typeof body?.title==='string'?body.title.trim():null;
   const cover=body?.coverFileId as number|null;
   const stems=body?.stemsFileId as number|null;
   // Coverless artwork (T121): null resets to the automatic look.
   const style=hasStyle&&body?.coverStyle!==null?parseCoverStyleV2(body?.coverStyle,kind):null;
-  // Only a beat can reference stems. Each update modifies exactly one field.
-  if(Number(hasTitle)+Number(hasCover)+Number(hasStems)+Number(hasStyle)!==1||
+  // Only a beat can reference stems. Each update modifies exactly one field;
+  // expectedTrackType only qualifies a stems update.
+  if(Number(hasTitle)+Number(hasCover)+Number(hasStems)+Number(hasStyle)+Number(hasSong)!==1||
+   (hasExpected&&!hasStems)||(hasSong&&kind!=='beat')||
    (hasTitle&&(!title||title.length>180))||
    (hasCover&&cover!==null&&(!Number.isSafeInteger(cover)||cover<1))||
    (hasStems&&(kind!=='beat'||(stems!==null&&(!Number.isSafeInteger(stems)||stems<1))))||
    (hasStyle&&body?.coverStyle!==null&&!style)){
    send(res,400,{error:'Specify one valid title, coverFileId, coverStyle or beat stemsFileId'});return true;
   }
+  const expected=expectedTrackType(body),trackType=hasTrackType?parseTrackType(body?.trackType):null;
+  if(!expected||hasTrackType&&!trackType){send(res,400,invalidTrackType().data);return true;}
+  const baseValue=body?.baseBeatId,baseBeatId=baseValue==null?null:typeof baseValue==='string'&&uuid.test(baseValue)?baseValue.toLowerCase():false;
+  const artistName=hasArtist?cleanArtistName(body?.artistName):null;
+  if(baseBeatId===false||artistName===undefined){send(res,400,{code:'invalid_song_fields',error:'Invalid song details'});return true;}
+  if(trackType==='beat'&&(baseBeatId||artistName)){
+   send(res,400,{code:'invalid_song_fields',error:'Only a song with vocals can name its beat or artist'});return true;
+  }
   const response=await transaction(pool,owner,async c=>{
-   if(!await ownerProject(c,kind,id,owner))return result(404,{error:'Project not found'});
+   const project=await ownerProject(c,kind,id,owner);
+   if(!project)return result(404,{error:'Project not found'});
+   const actual=trackTypeOf(project.track_type);
    if(hasCover&&cover!==null){
     const check=await c.query("SELECT id FROM library_files WHERE id=$1 AND user_id=$2 AND kind='cover' AND status='ready'",[cover,owner]);
     if(!check.rowCount)return result(400,{error:'Cover must be a ready image owned by you'});
    }
+   // Removing stems stays free; adding them must name the right track type.
+   if(hasStems&&stems!==null&&actual!==expected)return result(409,trackTypeMismatch(actual));
    if(hasStems&&stems!==null&&!await readyOwnedStems(c,stems,owner))return result(400,{error:'Stems must be a ready ZIP owned by you'});
+   const returning=kind==='beat'?'id,title,cover_file_id,stems_file_id,cover_style,track_type,base_beat_id,artist_name':'id,title,cover_file_id,cover_style';
+   if(hasSong){
+    const next=trackType??actual;
+    if(next==='beat'){
+     if(!hasTrackType)return result(409,trackTypeMismatch('beat'));
+     const changed=await c.query("UPDATE library_beats SET track_type='beat',base_beat_id=NULL,artist_name=NULL WHERE id=$1 AND user_id=$2 RETURNING "+returning,[id,owner]);
+     return result(200,{project:changed.rows[0],kind});
+    }
+    if(actual==='beat'){
+     const blocked=await checkMarkAsSong(c,owner,id);
+     if(blocked)return result(blocked.status,blocked.data);
+    }
+    if(baseBeatId){
+     const base=await checkBaseBeat(c,owner,baseBeatId,id);
+     if(base)return result(base.status,base.data);
+    }
+    const changed=await c.query(`UPDATE library_beats SET track_type='song',
+     base_beat_id=CASE WHEN $1::boolean THEN $2::uuid ELSE base_beat_id END,
+     artist_name=CASE WHEN $3::boolean THEN $4::text ELSE artist_name END
+     WHERE id=$5 AND user_id=$6 RETURNING `+returning,[hasBase,baseBeatId,hasArtist,artistName,id,owner]);
+    return result(200,{project:changed.rows[0],kind});
+   }
    const field=hasTitle?'title':hasCover?'cover_file_id':hasStyle?'cover_style':'stems_file_id';
    const value=hasTitle?title:hasCover?cover:hasStyle?(style?JSON.stringify(style):null):stems;
-   const returning=kind==='beat'?'id,title,cover_file_id,stems_file_id,cover_style':'id,title,cover_file_id,cover_style';
    const changed=await c.query('UPDATE '+table+' SET '+field+'=$1'+(hasStyle?'::jsonb':'')+' WHERE id=$2 AND user_id=$3 RETURNING '+returning,[value,id,owner]);
    return result(200,{project:changed.rows[0],kind});
   });

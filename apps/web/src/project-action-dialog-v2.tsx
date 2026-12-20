@@ -8,8 +8,10 @@ import ProjectCoverV2 from './project-cover-v2';
 import {Check,Plus} from 'lucide-react';
 import {apiBase,apiFetch} from './api-client-v2';
 
-export type ContextProject={kind:'beat'|'pack';id:string;title:string;cover_file_id?:number|null;cover_style?:unknown;author?:string|null};
-export type ProjectAction='add'|'folder'|'edit'|'share'|'versions'|'rename'|'cover'|'stems'|'delete';
+export type ContextProject={kind:'beat'|'pack';id:string;title:string;cover_file_id?:number|null;cover_style?:unknown;author?:string|null;track_type?:'beat'|'song';base_beat_id?:string|null;artist_name?:string|null};
+export type SongAction='song-add'|'mark-song'|'change-beat'|'mark-beat';
+export type ProjectAction='add'|'folder'|'edit'|'share'|'versions'|'rename'|'cover'|'stems'|'delete'|SongAction;
+export const isSongActionV2=(action:ProjectAction):action is SongAction=>action==='song-add'||action==='mark-song'||action==='change-beat'||action==='mark-beat';
 export type ChangedProject={action:ProjectAction;source:ContextProject;title?:string;coverFileId?:number|null;targetPackId?:string;newPackId?:string};
 type PackOption={id:string;title:string;track_count:number;cover_file_id?:number|null};
 
@@ -104,7 +106,8 @@ export default function ProjectActionDialogV2({
    }else if(action==='stems'){
     const stemsFileId=await sendStems(file!);
     try{
-     await jsonRequest(root+'beat/'+project.id+'/stems-attach','POST',{stemsFileId});
+     // T167: the server refuses stems when the item type changed meanwhile.
+     await jsonRequest(root+'beat/'+project.id+'/stems-attach','POST',{stemsFileId,expectedTrackType:project.track_type==='song'?'song':'beat'});
     }finally{
      // Recheck before allowing another upload even if the response was lost.
      setFile(null);
@@ -159,6 +162,7 @@ export default function ProjectActionDialogV2({
     </>}
     {action==='stems'&&<>
      <p className="v2-project-dialog-help">Stems are private to you.</p>
+     {project.track_type==='song'&&<p className="v2-project-dialog-help">These are the song's own stems. The beat's stems stay on the beat.</p>}
      {stems.status==='loading'&&<p className="v2-project-dialog-help" role="status">Checking stems…</p>}
      {stems.status==='error'&&<p className="v2-project-dialog-error" role="alert">{stems.message}</p>}
      {canUploadStems&&<>
