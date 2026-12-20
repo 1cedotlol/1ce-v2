@@ -1,0 +1,3 @@
+/* 1CE Desktop sign-in (T165) */
+.desktop-login-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.desktop-login-actions .is-secondary{border:1px solid #ffffff33;background:transparent;color:#bbb7cc}
