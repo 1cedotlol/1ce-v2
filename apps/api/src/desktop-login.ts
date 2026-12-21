@@ -40,6 +40,8 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UPLOAD_TOKEN=/^[A-Za-z0-9_-]{43}$/;
 /** What a Desktop access token may reach besides GET /auth/me. */
 const DESKTOP_ROUTES_V2=[/^\/api\/library(?:\/|$)/,/^\/api\/desktop\/google-drive(?:\/|$)/,/^\/api\/desktop\/(?:agent|jobs)(?:\/|$)/];
+/** T170 Pitch tab: make a share link for one beat or pack, and read whether its links were opened. POST only. */
+const DESKTOP_POSTS_V2=[/^\/api\/public\/share\/(?:beat|pack)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,/^\/api\/sharing\/links\/opens$/];
 /** Who may use 1CE Desktop (`u` is account_users): any account whose beta access was not revoked, web beta accounts included. */
 const ACCOUNT_ALLOWED='NOT EXISTS (SELECT 1 FROM v2_beta_revocations r WHERE r.user_id=u.id)';
 
@@ -72,6 +74,7 @@ export function desktopTokenOfRequestV2(req:{headers:IncomingMessage['headers']}
 /** Publishing, social connections, admin, API keys, account settings and web sessions stay on the website. */
 export function desktopRouteAllowedV2(method:string,pathname:string):boolean{
  if(pathname==='/auth/me')return method==='GET';
+ if(DESKTOP_POSTS_V2.some(route=>route.test(pathname)))return method==='POST';
  return DESKTOP_ROUTES_V2.some(route=>route.test(pathname));
 }
 
