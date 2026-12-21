@@ -97,6 +97,8 @@
  outline:2px solid var(--1ce-accent);outline-offset:3px;
 }
 .onece-account-settings button:disabled{opacity:.45;cursor:default}
+/* T177: the photo is a button only while editing; it never fades into the theme colour. */
+.onece-account-settings .onece-account-avatar:disabled{opacity:1}
 @media(max-width:700px){
  .onece-account-settings{padding:26px 20px 120px}
  .onece-account-layout{grid-template-columns:minmax(0,1fr);max-width:380px;gap:18px}
