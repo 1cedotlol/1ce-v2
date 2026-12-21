@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {ArrowLeft,Check,RotateCcw,Moon,Sun,Play,Pause,SkipBack,SkipForward,Heart,Bell,Search,Lock,Home,Globe,Upload,Share2} from 'lucide-react';
+import {ArrowLeft,Check,RotateCcw,Moon,Sun,Play,Pause,SkipBack,SkipForward,Heart,Bell,Search,Home,Globe,Upload,Share2} from 'lucide-react';
 import {THEMES_V2,themeByIdV2,themeLogoV2,type ThemeIdV2,type ThemeV2,type ThemeModeV2,themeVariantV2} from './theme-v2';
 import './customize-settings-v2.css';
 
@@ -17,7 +17,6 @@ const WAVE=[22,40,58,34,72,50,88,64,40,76,92,58,30,66,84,46,70,52,36,80,60,42,74
 
 export function ThemePreviewV2({theme}:{theme:ThemeIdV2}){
  return <div className="onece-customize-preview" aria-hidden="true">
-  <div className="ocp-chrome"><span className="ocp-dots"><i/><i/><i/></span><span className="ocp-url"><Lock size={10}/>1ce.lol/app</span></div>
   <div className="ocp-body">
    <div className="ocp-header">
     <img className="ocp-logo" src={themeLogoV2(theme)} alt=""/>
@@ -31,8 +30,8 @@ export function ThemePreviewV2({theme}:{theme:ThemeIdV2}){
     <span className="ocp-button ocp-accent"><Upload size={12}/>Upload</span>
    </div>
    <div className="ocp-folders"><span className="ocp-chip is-on">Trap 2026</span><span className="ocp-chip">Drill</span><span className="ocp-chip">Placements</span><span className="ocp-chip">Sold</span></div>
-   <div className="ocp-grid">{CARDS.map((card,index)=><div className={'ocp-card'+(index===1?' is-playing':'')} key={card.cover}>
-    <span className="ocp-art"><img src={`/landing/cover-${card.cover}.webp`} alt="" loading="lazy" decoding="async"/>{index===1&&<span className="ocp-art-play"><Pause size={14} fill="currentColor"/></span>}</span>
+   <div className="ocp-grid">{CARDS.map((card,index)=><div className={'ocp-card '+(index===2?'is-pack':'is-cd')} key={card.cover}>
+    <span className="ocp-art"><img src={`/landing/cover-${card.cover}.webp`} alt="" loading="lazy" decoding="async"/><span className="ocp-art-play">{index===1?<Pause size={13} fill="currentColor"/>:<Play size={13} fill="currentColor"/>}</span></span>
     <strong>{card.title}</strong><small>{index===1&&<span className="ocp-eq"><i/><i/><i/></span>}{card.meta}</small>
    </div>)}</div>
   </div>
@@ -59,9 +58,6 @@ function moveFocusV2(event:React.KeyboardEvent<HTMLDivElement>){
 }
 
 const MINI_WAVE=[40,64,48,82,58,92,70,46,76,54,88,62,38,72,50,66];
-const PALETTE:{token:string;label:string}[]=[
- {token:'background',label:'Background'},{token:'surface',label:'Surface'},{token:'accent',label:'Accent'},{token:'text',label:'Text'},
-];
 
 // T148: each theme is a small window painted in its own colors, so the
 // gallery reads at a glance without hovering.
@@ -101,7 +97,7 @@ export default function CustomizeSettingsV2({theme,saving,error,onBack,onChange,
  return <section className="onece-customize" aria-label="Themes">
   <header className="onece-customize-head">
    <button type="button" onClick={onBack} className="onece-trash-back" aria-label="Back to Settings"><ArrowLeft size={17}/></button>
-   <div><h2>Themes</h2><p>Hover a theme to try it on the whole app, click to apply. Public pages, shared links and cover art keep their own colors.</p></div>
+   <div><h2>Themes</h2><p>Hover to try a theme, click to keep it. Public pages and cover art keep their own colors.</p></div>
    <button type="button" className="onece-theme-reset" disabled={saving||theme==='original'} onClick={()=>void onChange('original')}><RotateCcw size={14} aria-hidden="true"/>Reset to Original</button>
   </header>
   <div className="onece-customize-body">
@@ -109,7 +105,6 @@ export default function CustomizeSettingsV2({theme,saving,error,onBack,onChange,
     <div className="onece-customize-now">
      <strong>{shownTheme.name}</strong>
      <span className={shown===theme?'is-current':''} role="status">{saving?'Saving…':shown===theme?'In use':'Previewing'}</span>
-     <span className="onece-customize-palette" aria-label={shownTheme.name+' colors'}>{PALETTE.map(item=><span key={item.token} title={item.label+' '+shownTheme.tokens[item.token]}><i style={{background:shownTheme.tokens[item.token]}}/>{item.label}</span>)}</span>
     </div>
     <ThemePreviewV2 theme={shown}/>
    </div>
