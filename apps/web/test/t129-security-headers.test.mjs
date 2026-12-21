@@ -27,10 +27,10 @@ test('T129 every page gets CSP, nosniff, frame denial and a Permissions-Policy',
 });
 
 test('T129 link pages keep no-referrer; the rest of the site sends only the origin cross-site',()=>{
- const quiet=['/app/desktop-upload','/app/desktop-login','/app/desktop-google-drive'];
+ const quiet=['/app/desktop-upload','/app/desktop-login','/app/desktop-google-drive','/app/mcp-authorize'];
  for(const source of ['/shared/(.*)','/send/(.*)',...quiet])assert.equal(header(rule(source),'Referrer-Policy'),'no-referrer',source);
  const general=vercel.headers.find(entry=>header(entry,'Referrer-Policy')==='strict-origin-when-cross-origin');
- assert.equal(general.source,'/((?!shared/|send/|app/desktop-upload|app/desktop-login|app/desktop-google-drive).*)');
+ assert.equal(general.source,'/((?!shared/|send/|app/desktop-upload|app/desktop-login|app/desktop-google-drive|app/mcp-authorize).*)');
  const pattern=new RegExp('^'+general.source+'$');
  for(const path of ['/app/upload','/app/settings','/app/library'])assert.ok(pattern.test(path),path);
  for(const path of ['/shared/abc','/send/abc',...quiet])assert.ok(!pattern.test(path),path);

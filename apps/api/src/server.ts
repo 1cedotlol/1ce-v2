@@ -31,6 +31,8 @@ import {parseGoogleAccessToken,parseVerifiedGoogleUser,type VerifiedGoogleV2} fr
 import {API_KEY_REQUESTS_PER_MINUTE_V2,apiKeyOfRequestV2,apiKeyRefusalV2,handleApiKeysV2,resolveApiKeyV2} from './api-keys.js';
 import {DESKTOP_ROUTE_FORBIDDEN_V2,DESKTOP_SESSION_EXPIRED_V2,desktopRouteAllowedV2,desktopTokenOfRequestV2,handleDesktopLoginV2,handleDesktopSessionsV2,resolveDesktopAccessV2} from './desktop-login.js';
 import {handleGoogleDriveV2} from './google-drive-connection.js';
+import {handleMcpOAuthV2} from './mcp-oauth.js';
+import {handleMcpServerV2} from './mcp-server.js';
 type AccountV2={id:number;email:string;name:string|null;picture:string|null;username?:string|null;has_avatar?:boolean;avatar_updated_at?:string|null;web_beta:boolean};
 type GoogleConfigV2={clientId:string|undefined;clientSecret:string|undefined;redirectUri:string|undefined};
 const scrypt=promisify(scryptCallback) as (password:string,salt:Buffer,size:number,options:{N:number;r:number;p:number})=>Promise<Buffer>;
@@ -96,6 +98,8 @@ async function linkGoogleUser(client:PoolClient,profile:VerifiedGoogleV2):Promis
    await client.query('DELETE FROM account_api_keys WHERE user_id=$1',[existing.id]);
    await client.query('DELETE FROM account_desktop_sessions WHERE user_id=$1',[existing.id]);
    await client.query('DELETE FROM account_desktop_login_codes WHERE user_id=$1',[existing.id]);
+   await client.query('DELETE FROM account_mcp_connections WHERE user_id=$1',[existing.id]);
+   await client.query('DELETE FROM account_mcp_authorization_codes WHERE user_id=$1',[existing.id]);
    // Additional verification/reset token tables must be cleared if introduced later.
   }
   await client.query('UPDATE account_users SET google_id=$1,password_hash=CASE WHEN email_verified THEN password_hash ELSE NULL END,email_verified=true,name=COALESCE($2,name),picture=COALESCE($3,picture),updated_at=now() WHERE id=$4',[profile.sub,profile.name||null,profile.picture||null,existing.id]);
@@ -128,6 +132,10 @@ const server=createServer(async(req,res)=>{
  if(!allowed&&!['GET','HEAD','OPTIONS'].includes(req.method||'GET')&&parseCookies(req.headers.cookie)[cookieName])
   return json(res,403,{error:'Origin not allowed'});
  try{
+  // T168: MCP connector (Claude, ChatGPT). OAuth discovery/consent/token routes
+  // and POST /mcp authenticate with their own mcp_ tokens (mcp-oauth.ts, mcp-server.ts).
+  if(await handleMcpOAuthV2(req,res,pathname,pool,origin,sessionUser))return;
+  if(await handleMcpServerV2(req,res,pathname,pool,origin))return;
   // T163: a personal API key acts as its account, only on the routes and with
   // the access it was given (api-keys.ts). currentUser is then the key's
   // account and the session cookie is not read.
