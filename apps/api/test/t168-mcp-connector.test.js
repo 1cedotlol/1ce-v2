@@ -46,10 +46,13 @@ test('discovery documents point at this server and require PKCE S256',()=>{
  finally{delete process.env.MCP_PUBLIC_URL;}
 });
 
-test('Read only shows 7 read tools; phase 1 never publishes, deletes or touches Trash',()=>{
+test('Read only shows 9 read tools; connectors never publish, delete or touch Trash',()=>{
  const read=mcpToolNamesV2('read'),all=mcpToolNamesV2('read_write');
- assert.deepEqual(read,['search','fetch','list_library','list_songs_on_beat','list_pack_tracks','list_shared_with_me','list_link_comments']);
- assert.equal(all.length,15);
- assert.deepEqual(all.slice(0,7),read);
- for(const name of all)assert.doesNotMatch(name,/publish|delete|trash|upload|empty/);
+ assert.deepEqual(read,['search','fetch','list_library','list_songs_on_beat','list_pack_tracks','list_shared_with_me','list_link_comments',
+  'list_desktop_projects','get_desktop_job']);
+ assert.equal(all.length,19);
+ assert.deepEqual(all.slice(0,9),read);
+ for(const name of all)assert.doesNotMatch(name,/publish|delete|trash|empty/);
+ // T169: the only upload goes through the 1CE Desktop hidden export, on Read and organize.
+ assert.deepEqual(all.filter(name=>/upload|export/.test(name)),['export_and_upload']);
 });

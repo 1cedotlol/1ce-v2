@@ -31,6 +31,7 @@ import {parseGoogleAccessToken,parseVerifiedGoogleUser,type VerifiedGoogleV2} fr
 import {API_KEY_REQUESTS_PER_MINUTE_V2,apiKeyOfRequestV2,apiKeyRefusalV2,handleApiKeysV2,resolveApiKeyV2} from './api-keys.js';
 import {DESKTOP_ROUTE_FORBIDDEN_V2,DESKTOP_SESSION_EXPIRED_V2,desktopRouteAllowedV2,desktopTokenOfRequestV2,handleDesktopLoginV2,handleDesktopSessionsV2,resolveDesktopAccessV2} from './desktop-login.js';
 import {handleGoogleDriveV2} from './google-drive-connection.js';
+import {handleDesktopJobsV2} from './desktop-jobs.js';
 import {handleMcpOAuthV2} from './mcp-oauth.js';
 import {handleMcpServerV2} from './mcp-server.js';
 type AccountV2={id:number;email:string;name:string|null;picture:string|null;username?:string|null;has_avatar?:boolean;avatar_updated_at?:string|null;web_beta:boolean};
@@ -170,6 +171,8 @@ const server=createServer(async(req,res)=>{
    desktopAccount=account;
   }
   if(await handleGoogleDriveV2(req,res,pathname,pool,desktopAccount?.id??null,origin))return;
+  // T169: 1CE Desktop picks up the exports a connected app asked for (desktop-jobs.ts).
+  if(await handleDesktopJobsV2(req,res,pathname,pool,desktopAccount?.id??null,desktopToken))return;
 
   const desktopSession=parseCookies(req.headers.cookie)[cookieName];
   const desktopSessionHash=desktopSession&&/^[a-f0-9]{64}$/.test(desktopSession)?hash(desktopSession):undefined;

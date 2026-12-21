@@ -119,7 +119,7 @@ export default function McpAuthorizeConsent(){
        </label>
        {canOrganize&&<label className={grant==='read_write'?'is-picked':''}>
         <input type="radio" name="grant" value="read_write" checked={grant==='read_write'} disabled={sending} onChange={()=>setGrant('read_write')}/>
-        <span><strong>Read and organize</strong><small>Also rename, create packs and folders, set song details and make share links.</small></span>
+        <span><strong>Read and organize</strong><small>Also rename, create packs and folders, set song details, make share links and ask 1CE Desktop to export and upload your projects.</small></span>
        </label>}
       </fieldset>
      </>}

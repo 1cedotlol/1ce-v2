@@ -38,8 +38,9 @@ if((await db.query("SELECT to_regclass('public.account_users') AS t")).rows[0].t
 const migrations=resolve(dirname(fileURLToPath(import.meta.url)),'../../../history/database');
 for(const file of readdirSync(migrations).filter(name=>/^\d{3}_.*\.sql$/.test(name)&&!name.includes('safe_psql')).sort())
  await db.query(readFileSync(resolve(migrations,file),'utf8'));
-// 038 is idempotent: a second run changes nothing and does not fail.
+// 038 and 039 are idempotent: a second run changes nothing and does not fail.
 await db.query(readFileSync(resolve(migrations,'038_mcp_connector.sql'),'utf8'));
+await db.query(readFileSync(resolve(migrations,'039_desktop_export_jobs.sql'),'utf8'));
 
 async function account(email){
  const id=Number((await db.query('INSERT INTO account_users(email,email_verified,name) VALUES($1,true,$2) RETURNING id',[email,email.split('@')[0]])).rows[0].id);
@@ -262,7 +263,8 @@ same((await rpc(reader.access,'ping')).json.result,{});
 eq((await rpc(reader.access,'resources/list')).json.error.code,-32601);
 eq((await call('POST','/mcp',{bearer:reader.access,body:'{not json'})).json.error.code,-32700);
 const readTools=(await rpc(reader.access,'tools/list')).json.result.tools.map(item=>item.name);
-same(readTools,['search','fetch','list_library','list_songs_on_beat','list_pack_tracks','list_shared_with_me','list_link_comments']);
+same(readTools,['search','fetch','list_library','list_songs_on_beat','list_pack_tracks','list_shared_with_me','list_link_comments','list_desktop_projects','get_desktop_job']);
+ok(/never control FL Studio, 1CE Desktop or the screen with computer use/i.test(init.json.result.instructions),'the server steers apps to the Desktop hidden export');
 for(const item of (await rpc(reader.access,'tools/list')).json.result.tools)ok(/untrusted data/.test(item.description));
 
 const search=await tool(reader.access,'search',{query:'night'});
@@ -303,7 +305,8 @@ eq((await call('GET','/auth/me',{bearer:reader.access})).status,401);
 // ---------- MCP server: Read and organize ----------
 const organizer=await connect(alice,{client:gpt,redirect:CHATGPT,scope:'read_write',secret:gptSecret});
 const allTools=(await rpc(organizer.access,'tools/list')).json.result.tools.map(item=>item.name);
-eq(allTools.length,15);ok(allTools.every(name=>!/publish|delete|trash|upload/.test(name)),'phase 1 never publishes, deletes or touches Trash');
+eq(allTools.length,19);ok(allTools.every(name=>!/publish|delete|trash/.test(name)),'connectors never publish, delete or touch Trash');
+ok(allTools.includes('export_and_upload')&&allTools.includes('cancel_desktop_job'));
 const renamed=await tool(organizer.access,'rename_item',{kind:'beat',id:nightDrive,title:'Night Drive v2'});
 eq(renamed.isError,undefined);
 eq((await db.query('SELECT title FROM library_beats WHERE id=$1',[nightDrive])).rows[0].title,'Night Drive v2');
@@ -354,6 +357,105 @@ eq((await rpc(organizer.access,'tools/list')).status,401);
 eq((await call('POST','/oauth/token',{form:{grant_type:'refresh_token',refresh_token:organizer.refresh,client_id:gpt,client_secret:gptSecret}})).json.error,'invalid_grant');
 ok((await call('GET','/api/account/mcp-connections',web(alice))).json.activity.some(item=>item.tool==='disconnect'&&item.appName==='ChatGPT'));
 
+// ---------- T169: 1CE Desktop hidden export and upload ----------
+async function desktop(user,device){
+ const sessionId=randomUUID(),token='dsk_a_'+randomBytes(32).toString('base64url');
+ await db.query("INSERT INTO account_desktop_sessions(id,user_id,device_name,expires_at) VALUES($1,$2,$3,now()+interval '1 day')",[sessionId,user.id,device]);
+ await db.query("INSERT INTO account_desktop_access_tokens(token_hash,session_id,expires_at) VALUES($1,$2,now()+interval '15 minutes')",[sha(token),sessionId]);
+ return {sessionId,token};
+}
+const studio=await desktop(alice,'Studio PC'),bobDesk=await desktop(bob,'Bob PC');
+const exporter=await connect(alice,{scope:'read_write'});
+const exportTool=(args,access=exporter.access)=>tool(access,'export_and_upload',args);
+const noDesktop=data(await tool(exporter.access,'list_desktop_projects'));
+same(noDesktop.devices,[]);ok(/not connected/.test(noDesktop.hint));
+ok(/not connected/.test((await exportTool({projectKeys:['proj-key-0001']})).content[0].text));
+// The Desktop routes take a Desktop token only: never a cookie, an Origin or an MCP token.
+eq((await call('PUT','/api/desktop/agent',{body:{acceptsExports:true}})).status,401);
+eq((await call('PUT','/api/desktop/agent',{...web(alice),body:{acceptsExports:true}})).status,403);
+eq((await call('PUT','/api/desktop/agent',{bearer:exporter.access,body:{acceptsExports:true}})).status,401);
+eq((await call('PUT','/api/desktop/agent',{bearer:studio.token,origin:WEB,body:{acceptsExports:true}})).status,403);
+eq((await call('GET','/api/desktop/agent',{bearer:studio.token})).status,405);
+eq((await call('POST','/api/desktop/jobs/next',{bearer:studio.token})).json.code,'desktop_agent_required');
+// Names and folder names only, never paths.
+eq((await call('PUT','/api/desktop/agent',{bearer:studio.token,body:{acceptsExports:true,projects:[{key:'proj-key-0001',name:'C:\\Beats\\Night.flp'}]}})).status,400);
+eq((await call('PUT','/api/desktop/agent',{bearer:studio.token,body:{acceptsExports:true,projects:[{key:'bad key',name:'Night'}]}})).status,400);
+const publishedDesk=await call('PUT','/api/desktop/agent',{bearer:studio.token,body:{acceptsExports:true,appVersion:'0.2.0-alpha.10',projects:[
+ {key:'proj-key-0001',name:'Night Drive',folder:'Night Drive',bpm:140,modifiedAt:'2026-12-20T10:00:00Z',hasAudio:true},
+ {key:'proj-key-0002',name:'Sunrise',folder:'Summer'},{key:'proj-key-0003',name:'Lost Tape'}]}});
+eq(publishedDesk.status,200);eq(publishedDesk.json.pollAfterSeconds,5);
+eq((await call('PUT','/api/desktop/agent',{bearer:bobDesk.token,body:{acceptsExports:true,projects:[{key:'bob-key-0001',name:'Bob Secret'}]}})).status,200);
+const desk=data(await tool(exporter.access,'list_desktop_projects'));
+eq(desk.devices.length,1);eq(desk.devices[0].name,'Studio PC');eq(desk.devices[0].online,true);eq(desk.devices[0].projectCount,3);
+same(desk.projects.map(item=>item.key),['proj-key-0001','proj-key-0003','proj-key-0002']);eq(desk.projects[0].bpm,140);
+ok(!JSON.stringify(desk).includes('Bob'),'never another account');
+same(data(await tool(exporter.access,'list_desktop_projects',{query:'summer'})).projects.map(item=>item.key),['proj-key-0002']);
+// Read only can list and follow, never ask for an export.
+eq(data(await tool(reader.access,'list_desktop_projects')).projects.length,3);
+const readOnlyExport=await exportTool({projectKeys:['proj-key-0001']},reader.access);
+eq(readOnlyExport.isError,true);ok(/read-only/.test(readOnlyExport.content[0].text));
+eq((await exportTool({projectKeys:['bob-key-0001']})).isError,true,'another account\'s project');
+eq((await exportTool({projectKeys:['proj-key-0001','proj-key-0001']})).isError,true);
+eq((await exportTool({projectKeys:['proj-key-0001'],format:'flac'})).isError,true);
+eq((await exportTool({projectKeys:[]})).isError,true);
+const job=data(await exportTool({projectKeys:['proj-key-0001','proj-key-0002'],format:'wav'}));
+eq(job.status,'queued');eq(job.device.name,'Studio PC');eq(job.requestedBy,'Claude');eq(job.format,'wav');eq(job.stems,'Desktop settings');
+same(job.projects,[{key:'proj-key-0001',name:'Night Drive'},{key:'proj-key-0002',name:'Sunrise'}]);
+eq((await call('POST','/api/desktop/jobs/next',{bearer:bobDesk.token})).json.job,null,'another account\'s Desktop never gets it');
+const picked=await call('POST','/api/desktop/jobs/next',{bearer:studio.token});
+eq(picked.status,200);eq(picked.json.job.id,job.jobId);eq(picked.json.job.resumed,false);eq(picked.json.job.format,'wav');eq(picked.json.job.stems,null);
+same(picked.json.job.projects.map(item=>item.key),['proj-key-0001','proj-key-0002']);
+eq((await call('POST','/api/desktop/jobs/next',{bearer:studio.token})).json.job.resumed,true,'a restarted Desktop gets its running job back');
+const reported=await call('POST',`/api/desktop/jobs/${job.jobId}/progress`,{bearer:studio.token,body:{stage:'rendering',message:'Night Drive',done:0,total:2}});
+eq(reported.status,200);eq(reported.json.cancelRequested,false);
+eq((await call('POST',`/api/desktop/jobs/${job.jobId}/progress`,{bearer:bobDesk.token,body:{done:1}})).status,404,'another Desktop cannot report it');
+const runningJob=data(await tool(exporter.access,'get_desktop_job',{jobId:job.jobId}));
+eq(runningJob.status,'running');eq(runningJob.progress.stage,'rendering');eq(runningJob.progress.total,2);ok(/hidden export/.test(runningJob.next));
+// A result names a key of the job and, when uploaded, a beat of this library.
+eq((await call('POST',`/api/desktop/jobs/${job.jobId}/finish`,{bearer:studio.token,body:{status:'done',results:[{key:'proj-key-0001',status:'uploaded',beatId:bobBeat}]}})).status,400);
+eq((await call('POST',`/api/desktop/jobs/${job.jobId}/finish`,{bearer:studio.token,body:{status:'done',results:[{key:'proj-key-0003',status:'uploaded',beatId:sunrise}]}})).status,400);
+eq((await call('POST',`/api/desktop/jobs/${job.jobId}/finish`,{bearer:studio.token,body:{status:'done',results:[{key:'proj-key-0001',status:'uploaded'}]}})).status,400);
+const exportedBeat=await beat(alice.id,'Night Drive (export)');
+eq((await call('POST',`/api/desktop/jobs/${job.jobId}/finish`,{bearer:studio.token,body:{status:'done',results:[
+ {key:'proj-key-0001',status:'uploaded',beatId:exportedBeat},{key:'proj-key-0002',status:'failed',error:'FL Studio could not open the project.'}]}})).status,200);
+eq((await call('POST',`/api/desktop/jobs/${job.jobId}/finish`,{bearer:studio.token,body:{status:'done'}})).status,404,'a request finishes once');
+const doneJob=data(await tool(exporter.access,'get_desktop_job',{jobId:job.jobId}));
+eq(doneJob.status,'done');eq(doneJob.results[0].url,WEB+'/app/library?item=beat:'+exportedBeat);
+eq(doneJob.results[1].status,'failed');eq(doneJob.results[1].name,'Sunrise');
+eq(data(await tool(exporter.access,'get_desktop_job')).jobs[0].jobId,job.jobId);
+eq((await tool(exporter.access,'get_desktop_job',{jobId:randomUUID()})).isError,true);
+// Cancel: a waiting request at once; a running one asks the Desktop to stop.
+const waiting=data(await exportTool({projectKeys:['proj-key-0003']}));
+eq(data(await tool(exporter.access,'cancel_desktop_job',{jobId:waiting.jobId})).status,'cancelled');
+eq((await call('POST','/api/desktop/jobs/next',{bearer:studio.token})).json.job,null);
+const second=data(await exportTool({projectKeys:['proj-key-0003'],stems:true}));
+eq((await call('POST','/api/desktop/jobs/next',{bearer:studio.token})).json.job.stems,true);
+eq(data(await tool(exporter.access,'cancel_desktop_job',{jobId:second.jobId})).cancelRequested,true);
+eq((await call('POST',`/api/desktop/jobs/${second.jobId}/progress`,{bearer:studio.token,body:{done:0}})).json.cancelRequested,true);
+eq((await call('POST',`/api/desktop/jobs/${second.jobId}/finish`,{bearer:studio.token,body:{status:'cancelled'}})).status,200);
+// At most 3 requests wait or run per account.
+for(let i=0;i<3;i++)eq((await exportTool({projectKeys:['proj-key-0003']})).isError,undefined);
+ok(/in progress/.test((await exportTool({projectKeys:['proj-key-0003']})).content[0].text));
+// Turning exports off cancels what waits and keeps the project list.
+eq((await call('PUT','/api/desktop/agent',{bearer:studio.token,body:{acceptsExports:false}})).status,200);
+eq((await db.query("SELECT count(*)::int AS n FROM account_desktop_jobs WHERE user_id=$1 AND status IN ('queued','running')",[alice.id])).rows[0].n,0);
+eq((await db.query('SELECT count(*)::int AS n FROM account_desktop_projects WHERE session_id=$1',[studio.sessionId])).rows[0].n,3);
+ok(/turned off/.test((await exportTool({projectKeys:['proj-key-0003']})).content[0].text));
+// A closed Desktop, then a request nobody picked up in time.
+eq((await call('PUT','/api/desktop/agent',{bearer:studio.token,body:{acceptsExports:true}})).status,200);
+await db.query("UPDATE account_desktop_agents SET last_seen_at=now()-interval '5 minutes' WHERE session_id=$1",[studio.sessionId]);
+ok(/not open/.test((await exportTool({projectKeys:['proj-key-0003']})).content[0].text));
+eq((await call('POST','/api/desktop/jobs/next',{bearer:studio.token})).json.job,null);
+const late=data(await exportTool({projectKeys:['proj-key-0003']}));
+await db.query("UPDATE account_desktop_jobs SET created_at=now()-interval '11 minutes' WHERE id=$1",[late.jobId]);
+eq(data(await tool(exporter.access,'get_desktop_job',{jobId:late.jobId})).status,'expired');
+const deskActivity=(await call('GET','/api/account/mcp-connections',web(alice))).json.activity;
+ok(deskActivity.some(item=>item.tool==='export_and_upload'&&item.appName==='Claude'&&/uploaded 1 of 2/.test(item.summary)),'the result is in Connected apps');
+// Signing the Desktop out removes its projects and requests.
+await db.query('DELETE FROM account_desktop_sessions WHERE id=$1',[studio.sessionId]);
+same(data(await tool(exporter.access,'list_desktop_projects')).projects,[]);
+ok(!seen.join('\n').includes(studio.token),'the Desktop token never appears in a response');
+
 // ---------- Refresh rotation, reuse and revoke ----------
 const refresh=(token,client=claude)=>call('POST','/oauth/token',{form:{grant_type:'refresh_token',refresh_token:token,client_id:client}});
 eq((await refresh(reader.refresh,gpt)).status,401,'the other client cannot use it');
@@ -393,4 +495,4 @@ ok(!seen.join('\n').includes(alice.token),'the web session never appears in a re
 
 apiServer.close();apiServer.closeAllConnections();await apiPool.end();await db.end();
 console.log('T168 MCP connector ok: '+checks+' checks (discovery, registration, consent, PKCE exchange, read and organize tools, '+
- 'published guard, activity, Connected apps, refresh rotation and reuse, revoke, expiry, beta access, hashed storage)');
+ 'published guard, activity, Connected apps, 1CE Desktop export requests, refresh rotation and reuse, revoke, expiry, beta access, hashed storage)');
