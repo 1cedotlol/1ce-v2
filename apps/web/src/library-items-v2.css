@@ -72,6 +72,16 @@
  inset:0;width:100%;height:100%;object-fit:contain;
  filter:none;
 }
+/* The open beat shows the logo of the current theme (dark and light share it).
+   Original and public pages (no data-theme) keep /1ce-logo.png. */
+html[data-theme^="silver"] .v2-beat-record .v2-record-brand-logo{content:url("/themes/logos/silver.webp")}
+html[data-theme^="black"] .v2-beat-record .v2-record-brand-logo{content:url("/themes/logos/black.webp")}
+html[data-theme^="ice-blue"] .v2-beat-record .v2-record-brand-logo{content:url("/themes/logos/ice-blue.webp")}
+html[data-theme^="lime"] .v2-beat-record .v2-record-brand-logo{content:url("/themes/logos/lime.webp")}
+html[data-theme^="green"] .v2-beat-record .v2-record-brand-logo{content:url("/themes/logos/green.webp")}
+html[data-theme^="gold"] .v2-beat-record .v2-record-brand-logo{content:url("/themes/logos/gold.webp")}
+html[data-theme^="red"] .v2-beat-record .v2-record-brand-logo{content:url("/themes/logos/red.webp")}
+html[data-theme^="pink"] .v2-beat-record .v2-record-brand-logo{content:url("/themes/logos/pink.webp")}
 .v2-record-art svg{width:50%;height:50%}
 .v2-record-cover.is-active .v2-record-art{transform:rotate(var(--v2-record-rotation,0deg))}
 .v2-record-cover::after{content:"";position:absolute;inset:0;margin:auto;width:16%;height:16%;border-radius:50%;background:radial-gradient(circle,var(--1ce-background) 52%,var(--1ce-player-bottom) 55%);pointer-events:none}
