@@ -50,6 +50,10 @@ export const COVER_TEMPLATE_BASE_CSS_V2=[
  '.v2-tpl .hole{background:none!important;box-shadow:none!important}',
  '.v2-tpl .cut{--hub:16%;-webkit-mask:radial-gradient(circle closest-side,#0000 calc(var(--hub) - .4%),#000 calc(var(--hub) + .3%))!important;mask:radial-gradient(circle closest-side,#0000 calc(var(--hub) - .4%),#000 calc(var(--hub) + .3%))!important}',
  '.v2-tpl[data-tpl="boss-cd-vinil-giro"] .cut{--hub:6.5%}',
+ // T174: the clear plastic hub of a real CD: a lit rim on the opening, a
+ // see-through band and a fine outer line. It sits under
+ // the logo (z-index 5). The other edu discs draw their own.
+ '.v2-tpl :is(.cut,.pv,.orb,.mt)::after{--hub-ring:var(--hub,16%);content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;z-index:4;background:radial-gradient(circle closest-side,#0000 calc(var(--hub-ring) - .4%),#ffffffc4 calc(var(--hub-ring) + .2%) calc(var(--hub-ring) + 1%),#0000004d calc(var(--hub-ring) + 1.6%) calc(var(--hub-ring) + 2.2%),#ffffff2e calc(var(--hub-ring) + 2.8%) calc(var(--hub-ring) + 8.4%),#ffffff8c calc(var(--hub-ring) + 8.8%) calc(var(--hub-ring) + 9.4%),#00000038 calc(var(--hub-ring) + 9.9%) calc(var(--hub-ring) + 10.3%),#0000 calc(var(--hub-ring) + 10.8%))}',
  // Crystal and acrylic discs: no concentric rings around the hole (their own
  // first background layer); the sheen and the tint stay.
  ...(()=>{

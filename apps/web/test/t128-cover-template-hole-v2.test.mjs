@@ -28,3 +28,7 @@ test('T128 the centre logo is printed below the hole, not around it',()=>{
  assert.match(COVER_TEMPLATE_BASE_CSS_V2,/\.cd :is\(\.logo,\.ch,\.sl\)\{translate:0 37%;scale:\.75\}/);
  assert.doesNotMatch(COVER_TEMPLATE_BASE_CSS_V2,/translate:4\.39%/);
 });
+
+test('T174 discs without their own hub get the clear plastic ring around the hole',()=>{
+ assert.match(COVER_TEMPLATE_BASE_CSS_V2,/\.v2-tpl :is\(\.cut,\.pv,\.orb,\.mt\)::after\{--hub-ring:var\(--hub,16%\);[^}]*radial-gradient\(circle closest-side/);
+});
