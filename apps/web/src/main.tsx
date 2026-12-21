@@ -1,12 +1,13 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import './styles.css';
 import './theme-v2.css';
 import './app-styles-v2';
 import {isAccountUserV2,type AccountUserV2} from './account-identity-v2';
 import {normalizeThemeV2,readStoredThemeV2,storeThemeV2,type ThemeIdV2} from './theme-v2';
 import {apiBase,apiRequest} from './api-client-v2';
+import PublicPage from './public-page';
 
 // Every page is its own chunk, so the landing never downloads the app.
 const TermsPage=lazy(()=>import('./legal').then(module=>({default:module.TermsPage})));
@@ -36,9 +37,6 @@ window.addEventListener('vite:preloadError',()=>{
 
 function UploadPortalRoute(){const {token}=useParams();return <UploadPortalPageV2 token={token}/>}
 
-function Header() { return <header className="site-header"><Link to="/" className="brand"><img src="/1ce-logo.png" alt="1CE" className="brand-logo"/></Link><nav><Link to="/">Home</Link><Link to="/login" className="button">Log in</Link></nav></header> }
-function Footer() { return <footer className="site-footer"><span>© 2026 1CE</span><nav><Link to="/terms">Terms of Service</Link><Link to="/privacy">Privacy Policy</Link></nav></footer> }
-function PublicPage({children}:{children:React.ReactNode}) { return <div className="site"><Header/><main className="main">{children}</main><Footer/></div> }
 function Landing() {
  const [enter,setEnter]=useState(false);
  useEffect(()=>{
@@ -109,5 +107,5 @@ function WorkspaceRoute(){
  return <WorkspaceV2 user={session.viewer} profileId={publicProfile?id:undefined} initialTheme={session.theme}/>;
 }
 
-function App() { return <BrowserRouter><Suspense fallback={null}><Routes><Route path="/" element={<Landing/>}/><Route path="/login" element={<LoginPage/>}/><Route path="/register" element={<RegisterPageV2/>}/><Route path="/terms" element={<TermsPage/>}/><Route path="/privacy" element={<PrivacyPage/>}/><Route path="/app" element={<LoginPage/>}/><Route path="/app/desktop-upload" element={<PublicPage><DesktopUploadConsent/></PublicPage>}/><Route path="/app/desktop-login" element={<DesktopLoginConsent/>}/><Route path="/app/mcp-authorize" element={<McpAuthorizeConsent/>}/><Route path="/app/desktop-google-drive" element={<PublicPage><DesktopGoogleDrivePage/></PublicPage>}/><Route path="/app/library" element={<WorkspaceRoute/>}/><Route path="/app/discover" element={<WorkspaceRoute/>}/><Route path="/app/upload" element={<WorkspaceRoute/>}/><Route path="/app/settings" element={<WorkspaceRoute/>}/><Route path="/app/profile" element={<WorkspaceRoute/>}/><Route path="/app/profile/edit" element={<WorkspaceRoute/>}/><Route path="/u/:id" element={<WorkspaceRoute/>}/><Route path="/shared/:token" element={<SharedProjectPageV2/>}/><Route path="/send/:token" element={<UploadPortalRoute/>}/><Route path="*" element={<Navigate to="/" replace/>}/></Routes></Suspense></BrowserRouter> }
+function App() { return <BrowserRouter><Suspense fallback={null}><Routes><Route path="/" element={<Landing/>}/><Route path="/login" element={<LoginPage/>}/><Route path="/register" element={<RegisterPageV2/>}/><Route path="/terms" element={<TermsPage/>}/><Route path="/privacy" element={<PrivacyPage/>}/><Route path="/app" element={<LoginPage/>}/><Route path="/app/desktop-upload" element={<DesktopUploadConsent/>}/><Route path="/app/desktop-login" element={<DesktopLoginConsent/>}/><Route path="/app/mcp-authorize" element={<McpAuthorizeConsent/>}/><Route path="/app/desktop-google-drive" element={<PublicPage><DesktopGoogleDrivePage/></PublicPage>}/><Route path="/app/library" element={<WorkspaceRoute/>}/><Route path="/app/discover" element={<WorkspaceRoute/>}/><Route path="/app/upload" element={<WorkspaceRoute/>}/><Route path="/app/settings" element={<WorkspaceRoute/>}/><Route path="/app/profile" element={<WorkspaceRoute/>}/><Route path="/app/profile/edit" element={<WorkspaceRoute/>}/><Route path="/u/:id" element={<WorkspaceRoute/>}/><Route path="/shared/:token" element={<SharedProjectPageV2/>}/><Route path="/send/:token" element={<UploadPortalRoute/>}/><Route path="*" element={<Navigate to="/" replace/>}/></Routes></Suspense></BrowserRouter> }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
