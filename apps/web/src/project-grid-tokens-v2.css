@@ -32,6 +32,11 @@
  background:radial-gradient(circle,var(--1ce-n-141317) 0 36%,var(--1ce-n-25242b) 38% 68%,var(--1ce-n-101015) 70% 100%);
  box-shadow:0 0 0 1px #0008;
 }
+/* T173: the spindle opening is see-through; templates cut their own. */
+.v2-project-disc .v2-project-disc-media:not(.v2-cover-template){
+ -webkit-mask-image:radial-gradient(circle closest-side,transparent 0 15.6%,#000 16.3%);
+ mask-image:radial-gradient(circle closest-side,transparent 0 15.6%,#000 16.3%);
+}
 /* The original 1CE disc fallback was a large transparent PNG, not a
    small logo painted over a purple disc. Leave the spindle hole in place. */
 .onece-v2-library .beat-pack-art.v2-project-disc{background:transparent}

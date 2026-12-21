@@ -625,3 +625,9 @@ html[data-theme$="-light"] .onece-v2-workspace-main .beat-profile.library-page{b
 /* Avatar initials are faded on purpose in dark mode; on the pale light-mode
    gradient they need full strength and a deeper accent (large text, >= 3:1). */
 html[data-theme$="-light"] .onece-account-avatar-initials{opacity:1;color:var(--1ce-accent-hover);}
+/* T173: play buttons stay dark graphite with a white glyph, as on the Library
+   cards; the themed surface is white here and hid the glyph. */
+html[data-theme$="-light"] .onece-v2-library .v2-pack-detail .library-pack-play-controls .library-pack-play{background:rgba(39,39,42,.94);}
+html[data-theme$="-light"] .onece-v2-library .v2-pack-detail .library-pack-play-controls .library-pack-play:hover,
+html[data-theme$="-light"] .onece-v2-library .beat-pack-art .v2-card-play:hover,
+html[data-theme$="-light"] .onece-profile-project-art .v2-card-play.onece-profile-project-play:hover{background:#3a3a3a;}

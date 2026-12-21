@@ -4,8 +4,9 @@ import {readFileSync} from 'node:fs';
 import {COVER_TEMPLATE_BASE_CSS_V2,COVER_TEMPLATE_HUB_LOGO_IDS_V2} from '../src/cover-templates-v2.ts';
 
 
-test('T128 the hole is one dark circle without rings',()=>{
- assert.ok(COVER_TEMPLATE_BASE_CSS_V2.includes('.v2-tpl .hole{background:#111114!important;box-shadow:0 0 0 1px #0008!important}'));
+test('T128/T173 the hole is one see-through opening without rings',()=>{
+ assert.ok(COVER_TEMPLATE_BASE_CSS_V2.includes('.v2-tpl .hole{background:none!important;box-shadow:none!important}'));
+ assert.match(COVER_TEMPLATE_BASE_CSS_V2,/\.v2-tpl \.cut\{--hub:16%;[^}]*mask:radial-gradient\(circle closest-side,#0000 [^}]*!important\}/);
  const crystal=COVER_TEMPLATE_BASE_CSS_V2.match(/\[data-tpl="boss-cd-cristal-giro"\] \.crystal\{background:([^}]*)\}/);
  assert.ok(crystal);
  assert.doesNotMatch(crystal[1],/#ffffff30 17\.5%/);
