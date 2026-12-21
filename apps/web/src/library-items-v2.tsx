@@ -255,7 +255,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
      setOpenedBeat(tracks[0]);
     }else{
      setOpenedPack({ownerId,projectId:id,kind:'pack',id,owner_id:ownerId,title:project.title,
-      cover_file_id:project.cover_file_id,track_count:tracks.length,created_at:''});
+      cover_file_id:project.cover_file_id,cover_style:project.cover_style,track_count:tracks.length,created_at:''});
      setOpenedTracks(tracks);
      if(own)ownPackCache.current.put(userId,ownerId,id,tracks,generation);
     }
