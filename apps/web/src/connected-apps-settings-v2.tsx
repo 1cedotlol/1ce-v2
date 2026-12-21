@@ -23,10 +23,12 @@ export default function ConnectedAppsSettingsV2({onBack}:{onBack:()=>void}){
  const [confirming,setConfirming]=useState<string|null>(null);
  const [removing,setRemoving]=useState<string|null>(null);
  const [copied,setCopied]=useState(false);
- const serverUrl=apiBase.replace(/\/+$/,'')+'/mcp';
+ // The API names the address (its public MCP domain); until it answers, the API host is the fallback.
+ const [serverUrl,setServerUrl]=useState(apiBase.replace(/\/+$/,'')+'/mcp');
  async function load(signal?:AbortSignal){
-  const body=await apiFetch<{connections:ConnectedAppV2[];activity:ConnectedAppActivityV2[]}>(CONNECTIONS,{cache:'no-store',signal,error:'Unable to load your connected apps.'});
+  const body=await apiFetch<{serverUrl?:string;connections:ConnectedAppV2[];activity:ConnectedAppActivityV2[]}>(CONNECTIONS,{cache:'no-store',signal,error:'Unable to load your connected apps.'});
   if(signal?.aborted)return;
+  if(typeof body.serverUrl==='string'&&/^https?:\/\/[^\s]+\/mcp$/.test(body.serverUrl))setServerUrl(body.serverUrl);
   setApps(Array.isArray(body.connections)?body.connections:[]);
   setActivity(Array.isArray(body.activity)?body.activity:[]);
  }

@@ -456,6 +456,8 @@ async function settingsConnections(req:IncomingMessage,res:ServerResponse,pathna
   const activity=await pool.query(`SELECT a.id,a.app_name,a.tool,a.summary,a.item_count,a.created_at
    FROM account_mcp_activity a WHERE a.user_id=$1 ORDER BY a.created_at DESC,a.id DESC LIMIT $2`,[owner,MCP_ACTIVITY_SHOWN_V2]);
   send(res,200,{
+   // The address to paste in Claude or ChatGPT: it must match the issuer (MCP_PUBLIC_URL when set).
+   serverUrl:mcpResourceV2(mcpIssuerV2(req)),
    connections:rows.rows.map(row=>({
     id:String(row.id),appName:String(row.app_name),scope:row.scope==='read_write'?'read_write':'read',
     createdAt:iso(row.created_at),lastUsedAt:iso(row.last_used_at)

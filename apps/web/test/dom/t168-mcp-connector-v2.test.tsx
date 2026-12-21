@@ -114,7 +114,7 @@ describe('Connect an app (MCP consent)',()=>{
 });
 
 describe('Settings > Connected apps',()=>{
- const appsApi=(remove:()=>Response=()=>reply({ok:true}),list:()=>Response=()=>reply({connections:[CLAUDE,CHATGPT],
+ const appsApi=(remove:()=>Response=()=>reply({ok:true}),list:()=>Response=()=>reply({serverUrl:'https://mcp.example.test/mcp',connections:[CLAUDE,CHATGPT],
   activity:[{id:'1',appName:'Claude',tool:'create_pack',summary:'Created pack “Summer”',itemCount:1,createdAt:'2026-12-18T10:00:00.000Z'}]}))=>
   api((url,method)=>url===CONNECTIONS&&method==='GET'?list():url.startsWith(CONNECTIONS+'/')&&method==='DELETE'?remove():undefined);
 
@@ -124,7 +124,7 @@ describe('Settings > Connected apps',()=>{
   expect(await screen.findByText('Read and organize · Connected Dec 01, 2026 · Last used Dec 18, 2026')).toBeTruthy();
   expect(screen.getByText('Read only · Connected Dec 01, 2026 · Last used Dec 18, 2026')).toBeTruthy();
   expect(screen.getByText('Claude · Created pack “Summer”')).toBeTruthy();
-  expect(screen.getByText('https://api.test/mcp')).toBeTruthy();
+  expect(screen.getByText('https://mcp.example.test/mcp')).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'Disconnect Claude'}));
   expect(screen.getByText('Disconnect Claude? It loses access to your library at once.')).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
@@ -154,6 +154,7 @@ describe('Settings > Connected apps',()=>{
   render(<ConnectedAppsSettingsV2 onBack={()=>{}}/>);
   expect(await screen.findByText('No apps are connected to your library.')).toBeTruthy();
   expect(screen.getByText('Nothing yet. Changes made by connected apps show up here.')).toBeTruthy();
+  expect(screen.getByText('https://api.test/mcp')).toBeTruthy();
  });
 
  it('opens from Settings and from a ?section=connected-apps link',async()=>{

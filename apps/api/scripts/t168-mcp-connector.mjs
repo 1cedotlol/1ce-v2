@@ -335,6 +335,7 @@ eq((await tool(organizer.access,'create_share_link',{kind:'beat',id:bobBeat})).i
 // ---------- Settings > Connected apps ----------
 const settings=await call('GET','/api/account/mcp-connections',web(alice));
 eq(settings.status,200);
+eq(settings.json.serverUrl,RESOURCE,'Settings shows the same address the OAuth metadata names');
 same(settings.json.connections.map(item=>item.appName).sort(),['ChatGPT','Claude']);
 same(settings.json.connections.map(item=>item.scope).sort(),['read','read_write']);
 const tools=settings.json.activity.map(item=>item.tool);
