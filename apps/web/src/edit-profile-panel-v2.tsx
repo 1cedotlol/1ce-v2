@@ -251,7 +251,7 @@ export default function EditProfilePanelV2({user,profile,catalog,onClose,onIdent
      <div className="onece-edit-section-heading"><h2>Published</h2><span>{flagsStatus==='ready'?published.size:catalog.length} projects</span></div>
      <div className="onece-edit-published-grid">{slots.map((project,index)=>
       <button type="button" key={project?projectKey(project):'slot-'+index} className="onece-edit-published-slot" aria-label={project?'Manage '+project.title:'Add published project'} onClick={openProjectPicker}>
-       {project?<ProjectCoverV2 ownerId={viewer} fileId={project.cover_file_id} title={project.title} className="onece-edit-published-cover" fallbackPackLogo={project.kind==='pack'}/>:<Plus size={23}/>}
+       {project?<ProjectCoverV2 ownerId={viewer} fileId={project.cover_file_id} title={project.title} className="onece-edit-published-cover" fallbackPackLogo={project.kind==='pack'} coverStyle={project.cover_style} kind={project.kind} projectId={project.id}/>:<Plus size={23}/>}
       </button>)}</div>
      <button type="button" className="onece-edit-view-all" onClick={openProjectPicker}>Manage published projects <ChevronRight size={16}/></button>
     </section>
@@ -271,7 +271,7 @@ export default function EditProfilePanelV2({user,profile,catalog,onClose,onIdent
       const active=published.has(projectKey(project)),busy=busyKey===projectKey(project);
       return <button type="button" className="onece-edit-picker-project" key={projectKey(project)} onClick={()=>void toggleProject(project)}
        disabled={flagsStatus!=='ready'||!!busyKey} aria-label={(active?'Unpublish ':'Publish ')+project.title} aria-pressed={active}>
-       <ProjectCoverV2 ownerId={viewer} fileId={project.cover_file_id} title={project.title} className="onece-edit-picker-cover" fallbackPackLogo={project.kind==='pack'}/>
+       <ProjectCoverV2 ownerId={viewer} fileId={project.cover_file_id} title={project.title} className="onece-edit-picker-cover" fallbackPackLogo={project.kind==='pack'} coverStyle={project.cover_style} kind={project.kind} projectId={project.id}/>
        <span className="onece-edit-picker-description"><strong>{project.title}</strong><small>{project.kind==='pack'?('track_count' in project?project.track_count:0)+' tracks':'Beat'}</small></span>
        <span className={'onece-edit-picker-check'+(active?' is-published':'')} aria-hidden="true">{busy?'…':active?<Check size={17}/>:<Plus size={17}/>}</span>
       </button>;
