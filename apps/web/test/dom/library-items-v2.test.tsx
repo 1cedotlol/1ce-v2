@@ -355,6 +355,30 @@ describe('Library Home: play',()=>{
  });
 });
 
+describe('Project opened from a Profile',()=>{
+ const packStyle={template:'boss-pack-acrilico-brilho',color:'moss'};
+ const discStyle={template:'edu-cd-ponto-vermelho',color:'wine'};
+ const styled=(kind:'beat'|'pack',id:string,title:string,tracks:{id:string;title:string;audio_file_id:number}[],style:unknown)=>{
+  const body=manifest(kind,id,title,tracks);
+  return {project:{...body.project,cover_style:style,tracks:body.project.tracks.map(track=>({...track,cover_style:discStyle}))}};
+ };
+ const template=(selector:string)=>document.querySelector(selector+' [data-tpl]')?.getAttribute('data-tpl');
+
+ it('keeps the chosen pack cover',async()=>{
+  serveApi({['GET /api/public/play/'+OWNER+'/pack/'+PACK_ID]:{body:styled('pack',PACK_ID,'Summer Pack',packTracks,packStyle)}});
+  const {update}=renderLibrary({profileRouteKey:'owner'});
+  update({openRequest:{ownerId:OWNER,kind:'pack',id:PACK_ID,nonce:1}});
+  await waitFor(()=>expect(template('.library-pack-cover')).toBe(packStyle.template));
+ });
+
+ it('keeps the chosen beat disc',async()=>{
+  serveApi({['GET /api/public/play/'+OWNER+'/beat/'+BEAT_ID]:{body:styled('beat',BEAT_ID,'Night Drive',[{id:BEAT_ID,title:'Night Drive',audio_file_id:101}],discStyle)}});
+  const {update}=renderLibrary({profileRouteKey:'owner'});
+  update({openRequest:{ownerId:OWNER,kind:'beat',id:BEAT_ID,nonce:1}});
+  await waitFor(()=>expect(template('.v2-beat-template')).toBe(discStyle.template));
+ });
+});
+
 describe('Library Home: select',()=>{
  it('selects cards with Ctrl+click and clears the selection with Escape',async()=>{
   const api=serveApi();
