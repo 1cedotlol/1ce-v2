@@ -39,7 +39,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A desktop upload token (desktop-upload-auth.ts) is never read as a session token, whatever it starts with. */
 const UPLOAD_TOKEN=/^[A-Za-z0-9_-]{43}$/;
 /** What a Desktop access token may reach besides GET /auth/me. */
-const DESKTOP_ROUTES_V2=[/^\/api\/library(?:\/|$)/,/^\/api\/desktop\/google-drive(?:\/|$)/];
+const DESKTOP_ROUTES_V2=[/^\/api\/library(?:\/|$)/,/^\/api\/desktop\/google-drive(?:\/|$)/,/^\/api\/desktop\/(?:agent|jobs)(?:\/|$)/];
 /** Who may use 1CE Desktop (`u` is account_users): any account whose beta access was not revoked, web beta accounts included. */
 const ACCOUNT_ALLOWED='NOT EXISTS (SELECT 1 FROM v2_beta_revocations r WHERE r.user_id=u.id)';
 
