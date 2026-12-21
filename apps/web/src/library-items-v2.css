@@ -971,7 +971,7 @@
 
 /* The shared sleeve disc already contains its own transparent spindle hole. */
 .v2-record-cover.is-colored-disc{background:transparent}
-.v2-record-cover.is-colored-disc::after{content:none}
+.v2-record-cover:is(.is-colored-disc,.is-brand-fallback)::after{content:none}
 .onece-player-cover:has(.is-colored-disc){border-color:#ffffff12;background:var(--1ce-background)}
 
 /* Keep the recipient's optional Save next to the existing Copy control. */
@@ -995,6 +995,9 @@
 /* The chosen CD template is the player cover when a beat has no image. */
 .v2-beat-template{position:relative;width:100%;height:100%;border-radius:50%;overflow:hidden}
 .v2-beat-template .v2-tpl{position:absolute;inset:0}
+/* T176: turns with the real audio time, like the cover image and the cards. */
+.v2-beat-template.is-active{transform:rotate(var(--v2-record-rotation,0deg))}
+@media(prefers-reduced-motion:reduce){.v2-beat-template.is-active{transform:none}}
 .onece-player-cover{position:relative}
 .onece-player-cover>.v2-tpl{position:absolute;inset:0;border-radius:50%;overflow:hidden}
 
