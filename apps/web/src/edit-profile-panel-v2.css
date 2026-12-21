@@ -99,3 +99,6 @@
 .onece-edit-picker[data-glass-dialog] .onece-edit-picker-search input{height:36px;padding:0;border:0;background:transparent;font-size:13px}
 .onece-edit-picker[data-glass-dialog] .onece-edit-picker-done{flex:0 0 34px;width:100%}
 .onece-edit-picker[data-glass-dialog] .onece-edit-picker-results{padding:0;}
+.onece-edit-picker-cover.v2-cover-template,.onece-edit-published-cover.v2-cover-template{background:transparent}
+html[data-theme$="-light"] .onece-edit-picker-search{background:var(--1ce-input)}
+html[data-theme$="-light"] .onece-edit-picker-project:hover:not(:disabled),html[data-theme$="-light"] .onece-edit-picker-check:not(.is-published){background:var(--1ce-accent-soft)}

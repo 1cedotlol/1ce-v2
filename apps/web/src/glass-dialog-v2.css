@@ -41,3 +41,17 @@
 @keyframes v2-glass-enter{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:scale(1)}}
 @media(prefers-reduced-motion:reduce){[data-glass-dialog]{animation:none}}
 @media(max-width:480px){[data-glass-overlay]{padding:12px}[data-glass-dialog]{max-height:calc(100dvh - 24px);padding:16px}[data-glass-dialog] input:not([type=radio]):not([type=checkbox]):not([type=file]),[data-glass-dialog] select{font-size:16px}[data-glass-dialog] footer button{min-height:40px}}
+/* Light themes: the text tokens turn dark, so the glass must turn light too. */
+html[data-theme$="-light"] [data-glass-dialog]{background:linear-gradient(145deg,var(--1ce-surface-top),var(--1ce-surface));border-color:var(--1ce-border)}
+html[data-theme$="-light"] [data-glass-dialog] :is(input:not([type=radio]):not([type=checkbox]):not([type=file]),select){border-color:var(--1ce-border);background:var(--1ce-input)}
+html[data-theme$="-light"] [data-glass-dialog]>header button:hover:not(:disabled){color:var(--1ce-text)}
+html[data-theme$="-light"] [data-glass-dialog] .v2-glass-file{border-color:var(--1ce-border-strong);background:var(--1ce-input)}
+html[data-theme$="-light"] [data-glass-dialog] footer button:not(:first-child):not([type=submit]):not([data-primary]):not(.danger):not(.is-primary),
+html[data-theme$="-light"] [data-glass-dialog] .v2-glass-pack-list button:is(:hover:not(:disabled),[aria-pressed=true]),
+html[data-theme$="-light"] [data-glass-dialog] .v2-glass-pack-cover{background:var(--1ce-accent-soft)}
+html[data-theme$="-light"] [data-glass-dialog] :is(footer button[type=submit],footer button[data-primary],button.is-primary,.v2-folder-new button,.onece-edit-picker-done){background:var(--1ce-button-primary)}
+/* Same for the dark trays, active tabs and hover states inside these dialogs. */
+html[data-theme$="-light"] [data-glass-dialog] :is(.v2-share-tabs,.v2-share-seg,.v2-share-link,.v2-edit-seg){border-color:var(--1ce-border);background:var(--1ce-input)}
+html[data-theme$="-light"] [data-glass-dialog] :is(.v2-share-tabs button.is-on,.v2-share-seg button.is-on,.v2-edit-seg button.is-on,.v2-edit-tabs button.is-on,.v2-folder-item:hover,.v2-project-dialog-new:hover:not(:disabled),.v2-project-dialog-back:hover:not(:disabled),.onece-profile-download-tracks button:hover:not(:disabled)){background:var(--1ce-accent-soft)}
+html[data-theme$="-light"] [data-glass-dialog] :is(.v2-project-dialog-new,.v2-project-dialog-back){color:var(--1ce-text)}
+html[data-theme$="-light"] [data-glass-dialog] :is(.v2-share-error,.v2-share-remove:hover,.v2-versions-error,.v2-folder-error,.v2-edit-error,.v2-project-dialog-error){color:var(--1ce-danger)}

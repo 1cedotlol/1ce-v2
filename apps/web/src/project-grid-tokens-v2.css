@@ -144,6 +144,8 @@
 
 /* A chosen cover template replaces the fallback logo and the app's spindle
    overlay (the template draws its own). */
+/* The art is absolute: every cover must hold it, or it fills the nearest dialog. */
+:where(.v2-cover-template){position:relative}
 .v2-cover-template>.v2-tpl{position:absolute;inset:0}
 /* T164: a pack template's own disc (silver, crystal, item colour…) replaces
    the plain vinyl that slides out of the sleeve; it brings its own hole. */
