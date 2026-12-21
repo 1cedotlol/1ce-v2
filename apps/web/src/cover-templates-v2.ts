@@ -45,8 +45,11 @@ export const COVER_TEMPLATE_BASE_CSS_V2=[
  // so the disc's own cut-out showed as a second hole circling the real one.
  '.v2-tpl .spin{width:auto;height:auto}',
  '.v2-tpl .bar{margin:0}',
- // The hole is a single dark circle: no lighter hub ring inside it and no rings around it.
- '.v2-tpl .hole{background:#111114!important;box-shadow:0 0 0 1px #0008!important}',
+ // T173: the hole is a real opening, so any page background (light themes too)
+ // shows through it. Same size as the edu discs; the vinyl keeps its small one.
+ '.v2-tpl .hole{background:none!important;box-shadow:none!important}',
+ '.v2-tpl .cut{--hub:16%;-webkit-mask:radial-gradient(circle closest-side,#0000 calc(var(--hub) - .4%),#000 calc(var(--hub) + .3%))!important;mask:radial-gradient(circle closest-side,#0000 calc(var(--hub) - .4%),#000 calc(var(--hub) + .3%))!important}',
+ '.v2-tpl[data-tpl="boss-cd-vinil-giro"] .cut{--hub:6.5%}',
  // Crystal and acrylic discs: no concentric rings around the hole (their own
  // first background layer); the sheen and the tint stay.
  ...(()=>{
