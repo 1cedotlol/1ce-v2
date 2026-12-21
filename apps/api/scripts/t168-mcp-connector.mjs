@@ -38,9 +38,9 @@ if((await db.query("SELECT to_regclass('public.account_users') AS t")).rows[0].t
 const migrations=resolve(dirname(fileURLToPath(import.meta.url)),'../../../history/database');
 for(const file of readdirSync(migrations).filter(name=>/^\d{3}_.*\.sql$/.test(name)&&!name.includes('safe_psql')).sort())
  await db.query(readFileSync(resolve(migrations,file),'utf8'));
-// 038 and 039 are idempotent: a second run changes nothing and does not fail.
-await db.query(readFileSync(resolve(migrations,'038_mcp_connector.sql'),'utf8'));
-await db.query(readFileSync(resolve(migrations,'039_desktop_export_jobs.sql'),'utf8'));
+// 038, 039 and 040 are idempotent: a second run changes nothing and does not fail.
+for(const file of ['038_mcp_connector.sql','039_desktop_export_jobs.sql','040_share_event_links.sql'])
+ await db.query(readFileSync(resolve(migrations,file),'utf8'));
 
 async function account(email){
  const id=Number((await db.query('INSERT INTO account_users(email,email_verified,name) VALUES($1,true,$2) RETURNING id',[email,email.split('@')[0]])).rows[0].id);
@@ -456,6 +456,47 @@ await db.query('DELETE FROM account_desktop_sessions WHERE id=$1',[studio.sessio
 same(data(await tool(exporter.access,'list_desktop_projects')).projects,[]);
 ok(!seen.join('\n').includes(studio.token),'the Desktop token never appears in a response');
 
+// ---------- T170: 1CE Desktop Pitch tab: one share link per person, and whether it was opened ----------
+const pitch=await desktop(alice,'Pitch PC'),bobPitch=await desktop(bob,'Bob Pitch PC');
+const shareBy=(desk,kind,id,extra={})=>call('POST',`/api/public/share/${kind}/${id}`,{bearer:desk.token,...extra});
+const firstShare=await shareBy(pitch,'beat',nightDrive);
+eq(firstShare.status,200);ok(/^[A-Za-z0-9_-]{43}$/.test(firstShare.json.token));
+const forBen=firstShare.json.token,forZoe=(await shareBy(pitch,'beat',nightDrive)).json.token;
+ok(forBen!==forZoe,'every request makes a new link');
+eq((await shareBy(pitch,'beat',bobBeat)).status,404,'never another account\'s beat');
+eq((await shareBy(pitch,'beat',nightDrive,{origin:WEB})).status,403,'a browser never sends a Desktop token');
+eq((await call('GET',`/api/public/share/beat/${nightDrive}`,{bearer:pitch.token})).status,403);
+eq((await call('GET',`/api/sharing/beat/${nightDrive}`,{bearer:pitch.token})).status,403,'share settings stay on the website');
+eq((await call('POST',`/api/public/redeem/${forBen}`,{bearer:pitch.token})).status,403);
+const opens=(desk,tokens,extra={})=>call('POST','/api/sharing/links/opens',{bearer:desk.token,body:{tokens},...extra});
+const fresh=await opens(pitch,[forBen,forZoe,'z'.repeat(43)]);
+eq(fresh.status,200);
+same(fresh.json.links[0],{token:forBen,found:true,active:true,opens:0,lastOpenedAt:null,plays:0,lastPlayedAt:null,downloads:0});
+eq(fresh.json.links[2].found,false);eq(fresh.json.links[2].active,false);
+// Someone opens and plays Ben's link; the owner's own visit is not counted.
+eq((await call('GET',`/api/public/shared/${forBen}`)).status,200);
+eq((await call('GET',`/api/public/shared/${forBen}`,web(alice))).status,200);
+eq((await call('POST',`/api/public/shared/${forBen}/play`,{body:{beatId:nightDrive,playId:randomUUID(),seconds:12,duration:120}})).status,200);
+const afterVisit=(await opens(pitch,[forBen,forZoe])).json.links;
+eq(afterVisit[0].opens,1);ok(afterVisit[0].lastOpenedAt);eq(afterVisit[0].plays,1);ok(afterVisit[0].lastPlayedAt);
+eq(afterVisit[1].opens,0,'each link counts its own opens');eq(afterVisit[1].plays,0);
+eq((await call('POST','/api/sharing/links/opens',{...web(alice),body:{tokens:[forBen]}})).json.links[0].opens,1,'the website reads it too');
+// Another account learns nothing about these links.
+same((await opens(bobPitch,[forBen])).json.links[0],{token:forBen,found:false,active:false,opens:0,lastOpenedAt:null,plays:0,lastPlayedAt:null,downloads:0});
+// The project's link switch turns every link off.
+await db.query("INSERT INTO v2_project_share_settings(owner_id,kind,project_id,link_active) VALUES($1,'beat',$2,false)",[alice.id,nightDrive]);
+eq((await opens(pitch,[forBen])).json.links[0].active,false);
+eq((await call('GET',`/api/public/shared/${forBen}`)).status,404);
+await db.query("DELETE FROM v2_project_share_settings WHERE owner_id=$1 AND kind='beat' AND project_id=$2",[alice.id,nightDrive]);
+for(const tokens of [[],[forBen,forBen],['short'],[42],Array.from({length:101},(_,i)=>String(i).padStart(43,'a'))])
+ eq((await opens(pitch,tokens)).status,400,JSON.stringify(tokens).slice(0,40));
+eq((await call('POST','/api/sharing/links/opens',{bearer:pitch.token,body:{}})).status,400);
+eq((await call('POST','/api/sharing/links/opens',{bearer:pitch.token,origin:WEB,body:{tokens:[forBen]}})).status,403);
+eq((await call('POST','/api/sharing/links/opens',{body:{tokens:[forBen]}})).status,401);
+eq((await opens(pitch,Array.from({length:100},(_,i)=>String(i).padStart(43,'b')))).json.links.length,100,'100 links in one request');
+eq((await db.query('SELECT count(*)::int AS n FROM v2_share_events WHERE owner_id=$1 AND token_hash=$2',[alice.id,sha(forBen)])).rows[0].n,2,'only the link hash is stored');
+ok(!seen.join('\n').includes(pitch.token),'the Desktop token never appears in a response');
+
 // ---------- Refresh rotation, reuse and revoke ----------
 const refresh=(token,client=claude)=>call('POST','/oauth/token',{form:{grant_type:'refresh_token',refresh_token:token,client_id:client}});
 eq((await refresh(reader.refresh,gpt)).status,401,'the other client cannot use it');
@@ -495,4 +536,4 @@ ok(!seen.join('\n').includes(alice.token),'the web session never appears in a re
 
 apiServer.close();apiServer.closeAllConnections();await apiPool.end();await db.end();
 console.log('T168 MCP connector ok: '+checks+' checks (discovery, registration, consent, PKCE exchange, read and organize tools, '+
- 'published guard, activity, Connected apps, 1CE Desktop export requests, refresh rotation and reuse, revoke, expiry, beta access, hashed storage)');
+ 'published guard, activity, Connected apps, 1CE Desktop export requests, Pitch share links and opens, refresh rotation and reuse, revoke, expiry, beta access, hashed storage)');

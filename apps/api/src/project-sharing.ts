@@ -2,6 +2,7 @@
 // server: a disabled link, a missing password unlock or a listen-only track
 // never reaches R2, whatever the web page shows.
 // Owner routes:   /api/sharing/:kind/:id[...]      (session, owner only)
+//                 POST /api/sharing/links/opens    (session or 1CE Desktop: opens, plays, downloads per link)
 // Viewer routes:  /api/notifications, /api/activity/*  (session)
 // Link routes:    /api/public/shared/:token/(unlock|download|play|comments)
 import {randomBytes,createHash,scrypt as scryptCallback,timingSafeEqual} from 'node:crypto';
@@ -106,16 +107,16 @@ export async function downloadableTracksV2(db:QueryableV2,access:Pick<ShareAcces
  return allowed;
 }
 
-async function recordEvent(db:QueryableV2,event:{ownerId:number;kind:ProjectKindV2;projectId:string;viewerId:number|null;event:'open'|'play'|'download'|'comment';beatId?:string|null}){
+async function recordEvent(db:QueryableV2,event:{ownerId:number;kind:ProjectKindV2;projectId:string;viewerId:number|null;event:'open'|'play'|'download'|'comment';beatId?:string|null;tokenHash?:string|null}){
  if(event.viewerId===event.ownerId)return;
- await db.query('INSERT INTO v2_share_events(owner_id,kind,project_id,viewer_id,event,beat_id) VALUES($1,$2,$3,$4,$5,$6)',
-  [event.ownerId,event.kind,event.projectId,event.viewerId,event.event,event.beatId??null]);
+ await db.query('INSERT INTO v2_share_events(owner_id,kind,project_id,viewer_id,event,beat_id,token_hash) VALUES($1,$2,$3,$4,$5,$6,$7)',
+  [event.ownerId,event.kind,event.projectId,event.viewerId,event.event,event.beatId??null,event.tokenHash??null]);
 }
 export async function recordShareOpenV2(db:QueryableV2,access:ShareAccessV2,viewerId:number|null):Promise<void>{
  if(viewerId===access.ownerId)return;
  // Bounded growth: at most 300 recorded opens per link per hour.
  if(await rateLimitExceeded(db,'share-open',access.tokenHash,300,60))return;
- await recordEvent(db,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId,event:'open'});
+ await recordEvent(db,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId,event:'open',tokenHash:access.tokenHash});
 }
 
 const readBody=(req:IncomingMessage)=>readJsonObject(req,4096);
@@ -295,7 +296,7 @@ async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:stri
   const file=await resolveAuthorizedMediaFile(pool,{ownerId:access.ownerId,viewerId:viewer?.id??null,fileId:beat.audio_file_id,kind:'audio',shareTokenHash:access.tokenHash});
   if(!file){send(res,404,{error:'Track not found'});return true;}
   if(await rateLimitExceeded(pool,'share-download',access.tokenHash,200,60)){send(res,429,{error:'Too many downloads. Try again later.'});return true;}
-  await recordEvent(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId:viewer?.id??null,event:'download',beatId:beat.id});
+  await recordEvent(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId:viewer?.id??null,event:'download',beatId:beat.id,tokenHash:access.tokenHash});
   await sendAttachment(res,storage(),file,beat.title);return true;
  }
  if(action==='play'&&parts.length===5&&req.method==='POST'){
@@ -309,11 +310,11 @@ async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:stri
   if(!await sharedBeat(pool,access,beatId)){send(res,404,{error:'Track not found'});return true;}
   if(viewer?.id===access.ownerId){send(res,200,{ok:true});return true;}
   if(await rateLimitExceeded(pool,'share-play',access.tokenHash,600,60)){send(res,429,{error:'Too many updates'});return true;}
-  await pool.query(`INSERT INTO v2_share_events(owner_id,kind,project_id,viewer_id,event,beat_id,play_id,seconds,duration)
-   VALUES($1,$2,$3,$4,'play',$5,$6,$7,$8)
+  await pool.query(`INSERT INTO v2_share_events(owner_id,kind,project_id,viewer_id,event,beat_id,play_id,seconds,duration,token_hash)
+   VALUES($1,$2,$3,$4,'play',$5,$6,$7,$8,$9)
    ON CONFLICT (play_id) WHERE play_id IS NOT NULL DO UPDATE SET seconds=GREATEST(v2_share_events.seconds,EXCLUDED.seconds),duration=EXCLUDED.duration
    WHERE v2_share_events.owner_id=EXCLUDED.owner_id AND v2_share_events.beat_id=EXCLUDED.beat_id AND v2_share_events.event='play'`,
-   [access.ownerId,access.kind,access.projectId,viewer?.id??null,beatId,playId,Math.round(seconds),Math.round(duration)]);
+   [access.ownerId,access.kind,access.projectId,viewer?.id??null,beatId,playId,Math.round(seconds),Math.round(duration),access.tokenHash]);
   send(res,200,{ok:true});return true;
  }
  if(action==='comments'&&parts.length===6){
@@ -439,6 +440,37 @@ export async function handleProjectSharing(req:IncomingMessage,res:ServerRespons
    send(res,removed.rowCount?200:404,removed.rowCount?{ok:true}:{error:'Comment not found'});return true;
   }
   send(res,404,{error:'Not found'});return true;
+ }
+
+ // T170: what happened on the owner's own links (the 1CE Desktop Pitch tab sends one per person).
+ // A link of another account reads exactly like an unknown one.
+ if(parts.length===4&&parts[2]==='links'&&parts[3]==='opens'){
+  if(req.method!=='POST'){send(res,405,{error:'Method not allowed'});return true;}
+  const body=await readJsonObject(req,8192);
+  const tokens:unknown[]|null=Array.isArray(body?.tokens)?body.tokens:null;
+  if(!tokens||tokens.length<1||tokens.length>100||!tokens.every(token=>typeof token==='string'&&shareToken.test(token))||new Set(tokens).size!==tokens.length){
+   send(res,400,{error:'Send 1 to 100 different share link tokens.'});return true;
+  }
+  if(await rateLimitExceeded(pool,'share-link-opens',owner,120,1)){send(res,429,{error:'Too many requests. Wait a minute.'});return true;}
+  const hashes=(tokens as string[]).map(sha);
+  const q=await pool.query(`SELECT l.token_hash,
+    COALESCE(s.link_active,true) AND CASE WHEN l.kind='beat'
+     THEN EXISTS(SELECT 1 FROM library_beats b WHERE b.id=l.project_id AND b.user_id=l.owner_id AND b.deleted_at IS NULL)
+     ELSE EXISTS(SELECT 1 FROM library_packs p WHERE p.id=l.project_id AND p.user_id=l.owner_id AND p.deleted_at IS NULL) END AS active,
+    count(e.id) FILTER (WHERE e.event='open')::int AS opens,max(e.created_at) FILTER (WHERE e.event='open') AS last_opened_at,
+    count(e.id) FILTER (WHERE e.event='play')::int AS plays,max(e.created_at) FILTER (WHERE e.event='play') AS last_played_at,
+    count(e.id) FILTER (WHERE e.event='download')::int AS downloads
+   FROM v2_project_share_links l
+   LEFT JOIN v2_project_share_settings s ON s.owner_id=l.owner_id AND s.kind=l.kind AND s.project_id=l.project_id
+   LEFT JOIN v2_share_events e ON e.owner_id=l.owner_id AND e.token_hash=l.token_hash
+   WHERE l.owner_id=$1 AND l.token_hash=ANY($2::text[])
+   GROUP BY l.token_hash,l.owner_id,l.kind,l.project_id,s.link_active`,[owner,hashes]);
+  const rows=new Map(q.rows.map(row=>[String(row.token_hash),row]));
+  send(res,200,{links:(tokens as string[]).map((token,index)=>{
+   const row=rows.get(hashes[index]);
+   return {token,found:Boolean(row),active:row?.active===true,opens:Number(row?.opens??0),lastOpenedAt:row?.last_opened_at??null,
+    plays:Number(row?.plays??0),lastPlayedAt:row?.last_played_at??null,downloads:Number(row?.downloads??0)};
+  })});return true;
  }
 
  if(parts.length<4||(parts[2]!=='beat'&&parts[2]!=='pack')||!uuid.test(parts[3])){send(res,404,{error:'Not found'});return true;}
