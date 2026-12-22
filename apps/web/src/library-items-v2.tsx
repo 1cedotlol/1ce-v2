@@ -393,7 +393,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
  {portalFolder&&<FolderPortalDialogV2 folder={portalFolder} onClose={()=>{setPortalFolder(null);notifyV2DataChanged(['library'],userId);}}/>}
  {versionBeat&&<BeatVersionsV2 beat={versionBeat} onClose={()=>setVersionBeat(null)} onChanged={()=>{setOpenedBeat(null);notifyV2DataChanged(['library'],userId);reload();}}/>}
  {(openedBeat||current)&&createPortal(<div ref={playerSurfaces}>
- {openedBeat&&renderSingleBeat(openedBeat)}
+ {openedBeat&&(active||profileRouteKey!==null)&&renderSingleBeat(openedBeat)}
  {current&&<div className="onece-player-dock v2-active-player" ref={playerDock} aria-label="Audio player">
   <PlayerDockV2 current={current} coverUrl={coverUrl} discColor={dockDiscColor} waveBars={waveBars} viewerId={userId} elapsed={elapsed} duration={duration} playing={playing} queue={queue} setQueue={setQueue} repeat={repeat} shuffle={shuffle} preview={preview} togglePreview={togglePreview} popup={popup} muted={muted} volume={volume} playerError={playerError} audioRef={audioRef} previous={previous} toggle={toggle} next={next} setShuffle={setShuffle} setRepeat={setRepeat} setPopup={setPopup} setMuted={setMuted} setVolume={setVolume} setCurrent={setCurrent} setActivePackId={setActivePackId} setElapsed={setElapsed} formatTime={formatTime} SkipBackIcon={V1SkipBack} SkipForwardIcon={V1SkipForward}/>
  </div>}
