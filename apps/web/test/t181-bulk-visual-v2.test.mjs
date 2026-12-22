@@ -47,3 +47,8 @@ test('the selection menu offers it only when every project is a beat',()=>{
  assert.match(source,/action:'visual',group:1,label:'Edit',Icon:Pencil/);
  assert.match(source,/<BulkVisualDialogV2 beats=\{visualBeats\}/);
 });
+test('light themes keep a readable dark menu and a visible selection',()=>{
+ const css=read('home-multi-selection-v2.css');
+ assert.match(css,/html\[data-theme\$="-light"\] :is\(\.v2-multi-menu,\.v2-multi-count\)\{[^}]*--1ce-n-ededee:#ededee/);
+ assert.match(css,/html\[data-theme\$="-light"\][^{]*\.v2-multi-selected::before\{[^}]*var\(--1ce-selection\)/);
+});

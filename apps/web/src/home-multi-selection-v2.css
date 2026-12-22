@@ -53,3 +53,21 @@
 .v2-multi-drag-image>span{position:absolute;right:0;top:0;border-radius:999px;padding:4px 8px;background:#eee;color:var(--1ce-button-primary-text);font:600 12px sans-serif}
 
 @media(pointer:coarse){.v2-library-card[data-v2-home-project]{-webkit-touch-callout:none;user-select:none}}
+
+/* T181 light themes: the menu and the counter keep their dark glass, so they
+   keep the dark-theme text too; the selection takes the theme colour, since a
+   white tint disappears on a light page. Dark themes are unchanged. */
+html[data-theme$="-light"] :is(.v2-multi-menu,.v2-multi-count){
+ color-scheme:dark;
+ --1ce-n-ededee:#ededee;--1ce-n-d6d6db:#d6d6db;--1ce-n-b9b9bf:#b9b9bf;--1ce-n-b4b4ba:#b4b4ba;
+ --1ce-text-muted:#a1a1a6;--1ce-danger-e58b90:#e58b90;
+}
+html[data-theme$="-light"] .onece-v2-library .v2-library-card.v2-multi-selected::before{
+ background:color-mix(in srgb,var(--1ce-selection) 24%,transparent);
+}
+html[data-theme$="-light"] .v2-multi-marquee{
+ border-color:var(--1ce-selection);
+ background:color-mix(in srgb,var(--1ce-selection) 12%,transparent);
+ box-shadow:none;
+}
+html[data-theme$="-light"] .v2-library-card.v2-multi-drop-target .beat-pack-art{outline-color:var(--1ce-selection)}
