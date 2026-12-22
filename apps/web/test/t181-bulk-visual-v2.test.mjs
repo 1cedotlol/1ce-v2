@@ -44,5 +44,6 @@ test('stops when the window is gone',async()=>{
 test('the selection menu offers it only when every project is a beat',()=>{
  const source=read('home-multi-selection-v2.tsx');
  assert.match(source,/item\.action==='visual'\?menu\.projects\.every\(p=>p\.kind==='beat'\)/);
+ assert.match(source,/action:'visual',group:1,label:'Edit',Icon:Pencil/);
  assert.match(source,/<BulkVisualDialogV2 beats=\{visualBeats\}/);
 });

@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {FolderPlus,FolderInput,ListPlus,Eye,EyeOff,Download,Trash2,ChevronRight,Check,ArrowLeft,Palette} from 'lucide-react';
+import {FolderPlus,FolderInput,ListPlus,Eye,EyeOff,Download,Trash2,ChevronRight,Check,ArrowLeft,Pencil} from 'lucide-react';
 import BulkVisualDialogV2 from './bulk-visual-dialog-v2';
 import type {BulkVisualItemV2} from './bulk-visual-v2';
 import {GlassDialogOverlayV2,GlassDialogSurfaceV2} from './glass-dialog-v2';
@@ -265,7 +265,7 @@ export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTra
  const handlers={onClickCapture,onContextMenuCapture,onPointerDownCapture,onDragStartCapture,onDragOverCapture,onDropCapture,onDragEndCapture,
   onDragLeaveCapture:(event:React.DragEvent)=>{if(drag.current&&!event.currentTarget.contains(event.relatedTarget as Node|null))setDropTarget(null)},
   onTouchStartCapture:(event:React.TouchEvent)=>{if(enabled&&cardKey(event.target))event.stopPropagation()}};
- const menuItems=[{action:'create',group:0,label:'Create pack',Icon:FolderPlus},{action:'add',group:0,label:'Add to...',Icon:FolderInput},{action:'queue',group:0,label:'Add to queue',Icon:ListPlus},{action:'visual',group:1,label:'Edit visual',Icon:Palette},{action:'publish',group:1,label:'Publish',Icon:Eye},{action:'download',group:1,label:'Download',Icon:Download},{action:'hide-home',group:2,label:'Remove from Home',Icon:EyeOff},{action:'delete',group:2,label:'Delete',Icon:Trash2}] as const;
+ const menuItems=[{action:'create',group:0,label:'Create pack',Icon:FolderPlus},{action:'add',group:0,label:'Add to...',Icon:FolderInput},{action:'queue',group:0,label:'Add to queue',Icon:ListPlus},{action:'visual',group:1,label:'Edit',Icon:Pencil},{action:'publish',group:1,label:'Publish',Icon:Eye},{action:'download',group:1,label:'Download',Icon:Download},{action:'hide-home',group:2,label:'Remove from Home',Icon:EyeOff},{action:'delete',group:2,label:'Delete',Icon:Trash2}] as const;
  const editVisual=(items:HomeSelectionProjectV2[])=>{setMenu(null);setSubmenu(false);setVisualBeats(items.flatMap(p=>p.kind==='beat'?[p]:[]))};
  const available=menu?packs.filter(p=>!menu.projects.some(q=>q.kind==='pack'&&q.id===p.id)):[];
  const ui=enabled&&createPortal(<>

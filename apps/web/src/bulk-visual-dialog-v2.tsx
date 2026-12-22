@@ -68,7 +68,7 @@ export default function BulkVisualDialogV2({beats,userId,onClose,onSaved,onDone}
  return createPortal(<GlassDialogOverlayV2 className="v2-edit-overlay" role="presentation"
   style={{'--v2-edit-dock':dockSpace+'px'} as React.CSSProperties} onMouseDown={event=>{if(event.target===event.currentTarget&&!busy)onClose()}}>
   <GlassDialogSurfaceV2 onDismiss={onClose} busy={busy} className="v2-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="v2-bulk-visual-title">
-   <header className="v2-edit-header"><div><h2 id="v2-bulk-visual-title">Edit visual</h2><p>{beats.length} beats selected</p></div><button type="button" aria-label="Close" disabled={busy} onClick={onClose}>×</button></header>
+   <header className="v2-edit-header"><div><h2 id="v2-bulk-visual-title">Edit</h2><p>{beats.length} beats selected</p></div><button type="button" aria-label="Close" disabled={busy} onClick={onClose}>×</button></header>
    <form className="v2-edit-body" onSubmit={event=>void save(event)}>
     <div className="v2-edit-columns v2-edit-scroll">
     <div className="v2-edit-left v2-edit-scroll">
