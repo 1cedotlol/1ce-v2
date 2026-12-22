@@ -129,7 +129,7 @@ export default function UploadPortalPageV2({token}:{token:string|undefined}){
        {phase==='sending'?<><LoaderCircle className="v2-portal-spin" size={15} aria-hidden="true"/>Sending {progress} of {tracks.length}</>:<><Upload size={15} aria-hidden="true"/>Send</>}
       </button>
      </div>
-     <p className="v2-portal-note">Your name{email.trim()?' and e-mail':''} go only to the folder owner. ZIP files are opened on this device; only the MP3/WAV inside are sent.</p>
+     <p className="v2-portal-note">Your name{email.trim()?' and e-mail go':' goes'} only to the folder owner. ZIP files are opened on this device; only the MP3/WAV inside are sent.</p>
     </form>}
   </section>
  </main>;
