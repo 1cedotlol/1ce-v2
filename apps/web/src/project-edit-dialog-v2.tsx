@@ -29,7 +29,7 @@ const styleKey=(style:CoverStyleV2)=>JSON.stringify(style);
  * window fits above it with Save visible. Follows the dock as it appears, hides
  * or changes size.
  */
-function useDockSpace(){
+export function useDockSpace(){
  const [space,setSpace]=useState(0);
  useLayoutEffect(()=>{
   let frame=0,observed:Element|null=null;
