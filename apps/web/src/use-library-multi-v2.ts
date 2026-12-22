@@ -1,6 +1,7 @@
 // Multi-selection glue for the Home grid: turns the visible cards into the
 // selection hook's projects, loads pack tracks and runs queue/download/batch.
 import {useRef,type Dispatch,type MutableRefObject,type SetStateAction} from 'react';
+import type {BulkVisualItemV2} from './bulk-visual-v2';
 import {apiBase,apiFetch} from './api-client-v2';
 import {notifyV2DataChanged} from './data-refresh-v2';
 import {useHomeMultiSelectionV2,homeProjectKeyV2,type HomeSelectionProjectV2,type MultiActionV2} from './home-multi-selection-v2';
@@ -81,6 +82,15 @@ export function useLibraryMultiV2({userId,active,openedPack,openedBeat,loadedVie
    }
   }
  };
- const multi=useHomeMultiSelectionV2({enabled:Boolean(active&&userId&&!openedPack&&!openedBeat&&loadedViewerId===Number(userId)),viewerId:userId,projects:multiProjects,packs:allPacks,loadTracks:loadMultiTracks,run:runMulti,canPublish:flagsReady});
+ // Bulk visual edit (T181): the grid, the player and the queue change at once.
+ const onVisualSaved=(items:BulkVisualItemV2[])=>{
+  const saved=new Map(items.map(item=>[item.id,{cover_file_id:item.coverFileId,cover_style:item.style}]));
+  const restyle=<T extends {id:string;owner_id:number}>(beat:T):T=>beat.owner_id===userId&&saved.has(beat.id)?{...beat,...saved.get(beat.id)}:beat;
+  setData(previous=>({...previous,beats:previous.beats.map(restyle)}));
+  setOpenedTracks(previous=>previous.map(restyle));
+  player.setCurrent(previous=>previous&&restyle(previous));
+  player.setQueue(previous=>previous.map(restyle));
+ };
+ const multi=useHomeMultiSelectionV2({enabled:Boolean(active&&userId&&!openedPack&&!openedBeat&&loadedViewerId===Number(userId)),viewerId:userId,projects:multiProjects,packs:allPacks,loadTracks:loadMultiTracks,run:runMulti,canPublish:flagsReady,onVisualSaved});
  return {multi,multiProjects,loadMultiTracks,runMulti};
 }

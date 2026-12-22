@@ -53,3 +53,26 @@
 .v2-multi-drag-image>span{position:absolute;right:0;top:0;border-radius:999px;padding:4px 8px;background:#eee;color:var(--1ce-button-primary-text);font:600 12px sans-serif}
 
 @media(pointer:coarse){.v2-library-card[data-v2-home-project]{-webkit-touch-callout:none;user-select:none}}
+
+/* T181 light themes: the menu and the counter use the same light surface as the
+   single-project menu; the selection takes the theme colour, since a white tint
+   disappears on a light page. Dark themes are unchanged. */
+html[data-theme$="-light"] :is(.v2-multi-menu,.v2-multi-count){
+ background:var(--1ce-n-18171b);border-color:var(--1ce-n-302d34);color:var(--1ce-n-f3f0f5);
+}
+html[data-theme$="-light"] .v2-multi-count strong,
+html[data-theme$="-light"] .v2-multi-menu button:not(.danger) svg{color:inherit}
+html[data-theme$="-light"] .v2-multi-stack{background:var(--1ce-n-302c35);border-color:var(--1ce-n-343038)}
+html[data-theme$="-light"] .v2-multi-menu hr{border-top-color:var(--1ce-n-343038)}
+html[data-theme$="-light"] .v2-multi-menu button:is(:hover,:focus-visible):not(:disabled){background:var(--1ce-n-302c35)}
+html[data-theme$="-light"] .v2-multi-menu button.danger,
+html[data-theme$="-light"] .v2-multi-menu button.danger svg{color:var(--1ce-danger-b77885)}
+html[data-theme$="-light"] .onece-v2-library .v2-library-card.v2-multi-selected::before{
+ background:color-mix(in srgb,var(--1ce-selection) 24%,transparent);
+}
+html[data-theme$="-light"] .v2-multi-marquee{
+ border-color:var(--1ce-selection);
+ background:color-mix(in srgb,var(--1ce-selection) 12%,transparent);
+ box-shadow:none;
+}
+html[data-theme$="-light"] .v2-library-card.v2-multi-drop-target .beat-pack-art{outline-color:var(--1ce-selection)}

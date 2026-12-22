@@ -1,0 +1,6 @@
+/* Bulk visual edit (T181): the Edit window with a small wall of the selected CDs. */
+.v2-bulk-visual-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,96px));justify-content:center;gap:12px;width:100%}
+.v2-bulk-visual-grid figure{min-width:0;margin:0;display:flex;flex-direction:column;align-items:center;gap:6px}
+.v2-bulk-visual-grid .v2-edit-art{width:100%}
+.v2-bulk-visual-grid figcaption{max-width:100%;overflow:hidden;color:var(--1ce-text-muted);font-size:11px;text-overflow:ellipsis;white-space:nowrap}
+.v2-bulk-visual-status{flex:none;margin:0}

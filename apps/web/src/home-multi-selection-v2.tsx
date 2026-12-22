@@ -1,6 +1,8 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {FolderPlus,FolderInput,ListPlus,Eye,EyeOff,Download,Trash2,ChevronRight,Check,ArrowLeft} from 'lucide-react';
+import {FolderPlus,FolderInput,ListPlus,Eye,EyeOff,Download,Trash2,ChevronRight,Check,ArrowLeft,Pencil} from 'lucide-react';
+import BulkVisualDialogV2 from './bulk-visual-dialog-v2';
+import type {BulkVisualItemV2} from './bulk-visual-v2';
 import {GlassDialogOverlayV2,GlassDialogSurfaceV2} from './glass-dialog-v2';
 import ProjectCoverV2 from './project-cover-v2';
 import type {LibraryBeatV2,LibraryPackV2} from './project-read-v2';
@@ -48,13 +50,13 @@ function marqueeViewport(root:HTMLElement){
 const isControl=(target:EventTarget|null)=>target instanceof Element&&!!target.closest('input,textarea,select,button,a,[contenteditable=true]');
 const cardKey=(target:EventTarget|null)=>target instanceof Element?target.closest<HTMLElement>('[data-v2-home-project]')?.dataset.v2HomeProject:undefined;
 
-export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTracks,run,canPublish}:{enabled:boolean;viewerId?:number;projects:HomeSelectionProjectV2[];packs:LibraryPackV2[];loadTracks:(projects:HomeSelectionProjectV2[],signal:AbortSignal)=>Promise<LibraryBeatV2[]>;run:(action:MultiActionV2,projects:HomeSelectionProjectV2[],options:{title:string;target?:string;signal:AbortSignal;progress:(value:string)=>void})=>Promise<void>;canPublish:boolean}){
+export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTracks,run,canPublish,onVisualSaved}:{enabled:boolean;viewerId?:number;projects:HomeSelectionProjectV2[];packs:LibraryPackV2[];loadTracks:(projects:HomeSelectionProjectV2[],signal:AbortSignal)=>Promise<LibraryBeatV2[]>;run:(action:MultiActionV2,projects:HomeSelectionProjectV2[],options:{title:string;target?:string;signal:AbortSignal;progress:(value:string)=>void})=>Promise<void>;canPublish:boolean;onVisualSaved:(items:BulkVisualItemV2[])=>void}){
  const [selected,setSelected]=useState<string[]>([]);
  const anchor=useRef<string|null>(null),grid=useRef<HTMLDivElement|null>(null);
  const [menu,setMenu]=useState<Menu|null>(null),[submenu,setSubmenu]=useState(false),[dialog,setDialog]=useState<Dialog|null>(null);
  const [title,setTitle]=useState('New pack'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[progress,setProgress]=useState('');
  const [trackCount,setTrackCount]=useState<number|null>(null),[marquee,setMarquee]=useState<Rect|null>(null),[dropTarget,setDropTarget]=useState<string|null>(null);
- const [notice,setNotice]=useState('');
+ const [notice,setNotice]=useState(''),[visualBeats,setVisualBeats]=useState<LibraryBeatV2[]|null>(null);
  const running=useRef<AbortController|null>(null),drag=useRef<HomeSelectionProjectV2[]|null>(null),dragImage=useRef<HTMLElement|null>(null);
  const pointerCleanup=useRef<(()=>void)|null>(null),touchCleanup=useRef<(()=>void)|null>(null),ignoreClick=useRef(0);
  const menuRef=useRef<HTMLDivElement|null>(null);
@@ -66,7 +68,7 @@ export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTra
  const toggle=(key:string)=>{setSelected(prev=>prev.includes(key)?prev.filter(k=>k!==key):[...prev,key]);anchor.current=key;setMenu(null)};
  const openMenu=(items:HomeSelectionProjectV2[],x:number,y:number)=>{setMenu({projects:items,x,y});setSubmenu(false);setNotice('')};
  useEffect(()=>{
-  clear();setDialog(null);setBusy(false);setError('');setProgress('');setNotice('');setMarquee(null);resetDrag();
+  clear();setDialog(null);setVisualBeats(null);setBusy(false);setError('');setProgress('');setNotice('');setMarquee(null);resetDrag();
   return()=>{running.current?.abort();running.current=null;pointerCleanup.current?.();touchCleanup.current?.();dragImage.current?.remove();};
  },[enabled,viewerId]);
  useEffect(()=>{
@@ -263,15 +265,16 @@ export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTra
  const handlers={onClickCapture,onContextMenuCapture,onPointerDownCapture,onDragStartCapture,onDragOverCapture,onDropCapture,onDragEndCapture,
   onDragLeaveCapture:(event:React.DragEvent)=>{if(drag.current&&!event.currentTarget.contains(event.relatedTarget as Node|null))setDropTarget(null)},
   onTouchStartCapture:(event:React.TouchEvent)=>{if(enabled&&cardKey(event.target))event.stopPropagation()}};
- const menuItems=[{action:'create',label:'Create pack',Icon:FolderPlus},{action:'add',label:'Add to...',Icon:FolderInput},{action:'queue',label:'Add to queue',Icon:ListPlus},{action:'publish',label:'Publish',Icon:Eye},{action:'download',label:'Download',Icon:Download},{action:'hide-home',label:'Remove from Home',Icon:EyeOff},{action:'delete',label:'Delete',Icon:Trash2}] as const;
+ const menuItems=[{action:'create',group:0,label:'Create pack',Icon:FolderPlus},{action:'add',group:0,label:'Add to...',Icon:FolderInput},{action:'queue',group:0,label:'Add to queue',Icon:ListPlus},{action:'visual',group:1,label:'Edit',Icon:Pencil},{action:'publish',group:1,label:'Publish',Icon:Eye},{action:'download',group:1,label:'Download',Icon:Download},{action:'hide-home',group:2,label:'Remove from Home',Icon:EyeOff},{action:'delete',group:2,label:'Delete',Icon:Trash2}] as const;
+ const editVisual=(items:HomeSelectionProjectV2[])=>{setMenu(null);setSubmenu(false);setVisualBeats(items.flatMap(p=>p.kind==='beat'?[p]:[]))};
  const available=menu?packs.filter(p=>!menu.projects.some(q=>q.kind==='pack'&&q.id===p.id)):[];
  const ui=enabled&&createPortal(<>
   {marquee&&<div className="v2-multi-marquee" style={marquee} aria-hidden="true"/>}
-  {menu&&<div ref={menuRef} className="v2-multi-menu" role="menu" aria-label="Selected project actions" style={{left:Math.max(8,Math.min(menu.x,window.innerWidth-250)),top:Math.max(8,Math.min(menu.y,window.innerHeight-310))}} onContextMenu={consume} onKeyDown={e=>{if(e.key==='Escape'){consume(e);setMenu(null)}if(e.key==='ArrowDown'||e.key==='ArrowUp'){consume(e);const nodes=Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')||[]),i=nodes.indexOf(document.activeElement as HTMLButtonElement);nodes[(i+(e.key==='ArrowDown'?1:-1)+nodes.length)%nodes.length]?.focus()}}}>
+  {menu&&<div ref={menuRef} className="v2-multi-menu" role="menu" aria-label="Selected project actions" style={{left:Math.max(8,Math.min(menu.x,window.innerWidth-250)),top:Math.max(8,Math.min(menu.y,window.innerHeight-345))}} onContextMenu={consume} onKeyDown={e=>{if(e.key==='Escape'){consume(e);setMenu(null)}if(e.key==='ArrowDown'||e.key==='ArrowUp'){consume(e);const nodes=Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')||[]),i=nodes.indexOf(document.activeElement as HTMLButtonElement);nodes[(i+(e.key==='ArrowDown'?1:-1)+nodes.length)%nodes.length]?.focus()}}}>
    <div className="v2-multi-menu-summary"><span className="v2-multi-stack"><Check size={14}/></span><div><strong>{menu.projects.length} projects</strong><small>{trackCount===null?'Selected projects':trackCount+' tracks selected'}</small></div></div>
    {submenu?<><button role="menuitem" type="button" onClick={()=>setSubmenu(false)}><ArrowLeft size={16}/> Existing packs</button><div className="v2-multi-pack-options">{available.map(p=><button key={p.id} role="menuitem" type="button" onClick={()=>begin('add',menu.projects,p.id)}><ProjectCoverV2 ownerId={viewerId} fileId={p.cover_file_id} title={p.title} className="v2-glass-pack-cover" fallbackPackLogo/><span className="v2-glass-pack-meta"><strong>{p.title}</strong><small>{p.track_count} tracks</small></span></button>)}
    {!available.length&&<small>No other packs yet.</small>}</div></>:
-   menuItems.filter(item=>item.action!=='hide-home'||menu.projects.every(p=>p.kind==='beat'&&p.pack_count>0)).map(({action,label,Icon},i)=><React.Fragment key={action}>{[0,3,5].includes(i)&&<hr/>}<button type="button" role="menuitem" className={action==='delete'?'danger':''} disabled={action==='publish'&&!canPublish} onClick={()=>action==='add'?setSubmenu(true):begin(action,menu.projects)}><Icon size={16}/><span>{label}</span>{action==='add'&&<ChevronRight size={14}/>}</button></React.Fragment>)}
+   menuItems.filter(item=>item.action==='visual'?menu.projects.every(p=>p.kind==='beat'):item.action!=='hide-home'||menu.projects.every(p=>p.kind==='beat'&&p.pack_count>0)).map(({action,group,label,Icon},i,shown)=><React.Fragment key={action}>{group!==shown[i-1]?.group&&<hr/>}<button type="button" role="menuitem" className={action==='delete'?'danger':''} disabled={action==='publish'&&!canPublish} onClick={()=>action==='add'?setSubmenu(true):action==='visual'?editVisual(menu.projects):begin(action,menu.projects)}><Icon size={16}/><span>{label}</span>{action==='add'&&<ChevronRight size={14}/>}</button></React.Fragment>)}
   </div>}
   {dialog&&<GlassDialogOverlayV2 className="v2-multi-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}><GlassDialogSurfaceV2 as="form" busy={busy} onDismiss={close} role="dialog" aria-modal="true" aria-label={menuItems.find(i=>i.action===dialog.action)?.label} onSubmit={e=>{e.preventDefault();void submit()}}>
    <header><h2>{menuItems.find(i=>i.action===dialog.action)?.label}</h2><button type="button" disabled={busy} onClick={close} aria-label="Close">×</button></header>
@@ -286,6 +289,8 @@ export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTra
    {error&&<p role="alert" className="v2-project-dialog-error">{error}</p>}
    <footer><button type="button" disabled={busy} onClick={close}>Cancel</button><button type="submit" className={dialog.action==='delete'?'danger':''} disabled={busy||dialog.action==='create'&&!title.trim()||dialog.action==='publish'&&!canPublish}>{busy?'Working…':dialog.action==='delete'?'Move to Trash':dialog.action==='create'?'Create':dialog.action==='add'?'Add':dialog.action==='queue'?'Add to queue':dialog.action==='publish'?'Publish':dialog.action==='hide-home'?'Remove':'Download'}</button></footer>
   </GlassDialogSurfaceV2></GlassDialogOverlayV2>}
+  {visualBeats&&<BulkVisualDialogV2 beats={visualBeats} userId={viewerId} onClose={()=>setVisualBeats(null)} onSaved={onVisualSaved}
+   onDone={()=>{setVisualBeats(null);clear();setNotice('Visuals updated')}}/>}
   {notice&&<div className="v2-merge-feedback" role="status"><span>{notice}</span><button type="button" aria-label="Dismiss" onClick={()=>setNotice('')}>×</button></div>}
  </>,document.body);
  // "Select" in a card's touch menu starts a selection with that project.
