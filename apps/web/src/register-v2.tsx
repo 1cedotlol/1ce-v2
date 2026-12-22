@@ -53,7 +53,7 @@ export default function RegisterPageV2(){
     <h1 className="lp-cond">Join the beta.</h1>
     <p>1CE is invite-only for now. Tell us who you are and what you make — every request is read by a person.</p>
     <ul className="rg-points">
-     <li>Packs, folders and 40 cover templates</li>
+     <li>Packs, folders and 50 cover templates</li>
      <li>Password links with per-track downloads</li>
      <li>An upload portal and 9:16 videos for every beat</li>
     </ul>

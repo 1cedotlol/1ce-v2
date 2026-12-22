@@ -47,10 +47,14 @@ test('T164 dock: queue tracks carry the pack style and the dock renders the temp
  assert.match(dock,/<CoverTemplateV2 kind="pack-frame"[^>]*spin=\{false\} fit="record"\/><\/RecordCoverV2>/);
 });
 
-test('T164 landing wall keeps its 40 pictures aligned by template id, not catalog position',()=>{
+test('T182 landing discs and covers are found by template id, not catalog position',()=>{
  const landing=readFileSync(new URL('../src/landing-v2.tsx',import.meta.url),'utf8');
+ const catalog=readFileSync(new URL('../src/cover-templates-catalog-v2.ts',import.meta.url),'utf8');
  assert.doesNotMatch(landing,/COVER_TEMPLATE_CATALOG_V2\[index\]/);
- const ids=[...landing.match(/const WALL_TEMPLATE_IDS=\[([\s\S]*?)\]/)[1].matchAll(/'([\w-]+)'/g)].map(m=>m[1]);
- assert.equal(ids.length,40);
- assert.deepEqual(ids,[...ids].sort(),'the source (sorted) order the pictures were rendered in');
+ for(const [name,count] of [['heroDiscs',8],['stripCovers',10]]){
+  const list=landing.match(new RegExp(`const ${name}=\\[([\\s\\S]*?)\\] as const`))[1];
+  const ids=[...list.matchAll(/\['[\w-]+','([\w-]+)'\]/g)].map(match=>match[1]);
+  assert.equal(ids.length,count);
+  for(const id of ids)assert.ok(catalog.includes(`'${id}'`)||catalog.includes(`"${id}"`),id);
+ }
 });

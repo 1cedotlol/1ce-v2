@@ -7,6 +7,8 @@ const landing=read('src/landing-v2.tsx');
 const css=read('src/landing-v2.css');
 const main=read('src/main.tsx');
 const html=read('index.html');
+// ['file','template-id'] pairs of a const list in the landing source.
+const pairs=(source,name)=>[...source.match(new RegExp(`const ${name}=\\[([\\s\\S]*?)\\] as const`))[1].matchAll(/\['([\w-]+)','([\w-]+)'\]/g)].map(match=>[match[1],match[2]]);
 const publicFile=path=>new URL('../public'+path,import.meta.url);
 
 test('T131 landing CTAs, legal links and copy rules',()=>{
@@ -16,9 +18,12 @@ test('T131 landing CTAs, legal links and copy rules',()=>{
  assert.match(landing,/to="\/privacy">Privacy Policy</);
  // No sales, payments or Studio OS: they are not live.
  assert.doesNotMatch(landing,/studio os|checkout|payment|pricing|\bsell\b|\bsale/i);
+ // 1CE Desktop is not out: it is announced without a price or a date.
+ assert.match(landing,/>Coming soon</);
+ assert.doesNotMatch(landing,/[$€£]\s?\d|R\$|per month|\/mo\b/i);
  // No track codes (A1, B3·B4…) anywhere, as asked by Ygor.
  assert.doesNotMatch(landing,/\b[AB]\d\b/);
- for(const title of ['Loop it. Talk on it.','Lock it. Send it.','Let them drop it.','Turn it vertical.','1CE Desktop'])assert.ok(landing.includes(title),title);
+ for(const title of ['Loop it. Talk on it.','Lock it. Send it.','Let them drop it.','Keep every take.','Turn it vertical.','1CE Desktop'])assert.ok(landing.includes(title),title);
 });
 
 test('T131 images are local WebP, sized and lazy below the fold',()=>{
@@ -28,10 +33,16 @@ test('T131 images are local WebP, sized and lazy below the fold',()=>{
  assert.doesNotMatch(landing,/dangerouslySetInnerHTML|<script/);
  assert.match(landing,/srcSet=\{screen\.sizes/);
  assert.match(landing,/loading="lazy" decoding="async"/);
- for(let index=0;index<40;index++){const file=publicFile(`/landing/cover-${String(index).padStart(2,'0')}.webp`);assert.ok(existsSync(file));assert.ok(statSync(file).size<30_000)}
- for(const name of ['home-640','home-1260','beat-630','edit-640','edit-1060','portal-568','video-640','video-1420','desktop-640','desktop-1280','phone-lock-390','phone-shared-390','logo-450','logo-900']){
+ const small=[...pairs(landing,'heroDiscs').map(([file])=>`disc-${file}`),...pairs(landing,'stripCovers').map(([file])=>`cover-${file}`)];
+ assert.equal(small.length,18);
+ for(const name of small){const file=publicFile(`/landing/${name}.webp`);assert.ok(existsSync(file),name);assert.ok(statSync(file).size<30_000,name)}
+ const shots=[...landing.matchAll(/\{name:'([\w-]+)',w:\d+,h:\d+,sizes:\[([\d,]+)\]\}/g)].flatMap(match=>match[2].split(',').map(size=>`${match[1]}-${size}`));
+ assert.equal(shots.length,24);
+ for(const name of [...shots,'logo-450','logo-900']){
   const file=publicFile(`/landing/${name}.webp`);assert.ok(existsSync(file),name);assert.ok(statSync(file).size<200_000,name);
  }
+ // Pictures the settings page borrows from this folder.
+ for(const name of ['cover-01','cover-07','cover-12','cover-19'])assert.ok(existsSync(publicFile(`/landing/${name}.webp`)),name);
  assert.match(css,/url\(\/fonts\/BarlowCondensed-Bold-latin\.woff2\)/);
  assert.ok(existsSync(publicFile('/fonts/BarlowCondensed-Bold-latin.woff2')));
  assert.match(css,/overflow-x:clip/,'no sideways scroll');
