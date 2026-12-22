@@ -7,6 +7,8 @@ import './landing-v2.css';
 
 // Public landing (direction "Pressed", T130/T131; use cases, T182). Every picture is a
 // real capture of the app or a cover template, served as WebP from /landing.
+// Browsers keep these files for hours: raise ART whenever a picture changes under the same name.
+const ART='?v=2';
 type Screen={name:string;w:number;h:number;sizes:number[]};
 const screens={
  home:{name:'home',w:1260,h:640,sizes:[640,1260,2520]},
@@ -27,7 +29,7 @@ const screens={
 // about twice the drawn width: tilted captures with small text look soft at 1x.
 function Shot({screen,alt,sizes}:{screen:Screen;alt:string;sizes:string}){
  const largest=screen.sizes[screen.sizes.length-1];
- return <img src={`/landing/${screen.name}-${largest}.webp`} srcSet={screen.sizes.map(size=>`/landing/${screen.name}-${size}.webp ${size}w`).join(', ')} sizes={sizes} width={screen.w} height={screen.h} alt={alt} loading="lazy" decoding="async"/>;
+ return <img src={`/landing/${screen.name}-${largest}.webp${ART}`} srcSet={screen.sizes.map(size=>`/landing/${screen.name}-${size}.webp${ART} ${size}w`).join(', ')} sizes={sizes} width={screen.w} height={screen.h} alt={alt} loading="lazy" decoding="async"/>;
 }
 
 const sideA=[['Packs & folders','Home'],['Versions — v1, v2, v3','Beat page'],['Comments on the waveform','Beat page'],['Private link with password','Link'],['Opens, plays and downloads','Link'],['Download per track or all','Link']];
@@ -77,7 +79,7 @@ export default function LandingPageV2(){
 
   <section className="lp-hero">
    {heroDiscs.map(([file,id],index)=>{
-    const src=`/landing/disc-${file}.webp`;
+    const src=`/landing/disc-${file}.webp${ART}`;
     return isAnimated(id)
      ?<span key={id} className={`lp-disc lp-disc-${index+1} lp-live lp-live-disc`} aria-hidden="true"><img src={src} width={202} height={202} alt="" decoding="async"/><span className="lp-live-art"><LiveCover id={id} fit="disc"/></span></span>
      :<img key={id} className={`lp-disc lp-disc-${index+1}`} src={src} width={202} height={202} alt="" aria-hidden="true" decoding="async"/>;
