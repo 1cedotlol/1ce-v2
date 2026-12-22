@@ -37,10 +37,12 @@ test('T131 images are local WebP, sized and lazy below the fold',()=>{
  assert.equal(small.length,18);
  for(const name of small){const file=publicFile(`/landing/${name}.webp`);assert.ok(existsSync(file),name);assert.ok(statSync(file).size<30_000,name)}
  const shots=[...landing.matchAll(/\{name:'([\w-]+)',w:\d+,h:\d+,sizes:\[([\d,]+)\]\}/g)].flatMap(match=>match[2].split(',').map(size=>`${match[1]}-${size}`));
- assert.equal(shots.length,24);
+ assert.equal(shots.length,26);
  for(const name of [...shots,'logo-450','logo-900']){
   const file=publicFile(`/landing/${name}.webp`);assert.ok(existsSync(file),name);assert.ok(statSync(file).size<200_000,name);
  }
+ // The use case captures are drawn about 815px wide on a 1920px screen (T184): keep 2x files.
+ for(const name of ['portal','versions','beat','video','home','desktop'])assert.ok(shots.some(shot=>shot.startsWith(name+'-')&&Number(shot.split('-').pop())>=1600),name);
  // Pictures the settings page borrows from this folder.
  for(const name of ['cover-01','cover-07','cover-12','cover-19'])assert.ok(existsSync(publicFile(`/landing/${name}.webp`)),name);
  assert.match(css,/url\(\/fonts\/BarlowCondensed-Bold-latin\.woff2\)/);
