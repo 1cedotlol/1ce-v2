@@ -10,7 +10,7 @@ export type CoverTemplateCatalogEntryV2={
  readonly box:readonly [number,number,number,number];
 };
 export type CoverTemplateAssetV2={readonly markup:string;readonly css:string};
-export const COVER_TEMPLATES_SOURCE_V2={repo:'tofdidthat/1ce-templates',commit:"5bd277f"} as const;
+export const COVER_TEMPLATES_SOURCE_V2={repo:'tofdidthat/1ce-templates',commit:"0f15d0a"} as const;
 /** Rules shared by all templates (and by all edu-* templates), scoped to .v2-tpl. */
 export const COVER_TEMPLATE_SHARED_CSS_V2:string=".v2-tpl{--h:268;--s:24%;--l:26%;--spin-duration:8s;container-type:size}.v2-tpl .disc-color{background:radial-gradient(circle at 35% 30%,hsl(var(--h) var(--s) calc(var(--l) + 12%)),hsl(var(--h) var(--s) var(--l)) 55%,hsl(var(--h) var(--s) calc(var(--l) - 10%)))}.v2-tpl .sq-color{background:linear-gradient(150deg,hsl(var(--h) var(--s) calc(var(--l) + 12%)),hsl(var(--h) var(--s) var(--l)) 55%,hsl(var(--h) var(--s) calc(var(--l) - 10%)))}.v2-tpl .cd{position:absolute;border-radius:50%;overflow:hidden}.v2-tpl .logo{position:absolute;inset:0;margin:auto;object-fit:contain;filter:grayscale(1) brightness(3);opacity:.62;z-index:5}.v2-tpl .sheen{position:absolute;inset:0;border-radius:inherit;background:conic-gradient(from 30deg,#fff0 0deg,#ffffff1c 50deg,#fff0 110deg,#fff0 200deg,#ffffff14 240deg,#fff0 300deg);z-index:4}.v2-tpl .spin{animation:v2tpl-spin var(--spin-duration) linear infinite;animation-play-state:var(--spin-play,var(--play))}@keyframes v2tpl-spin{to{transform:rotate(1turn)}}.v2-tpl[data-tpl^=\"edu-\"]{--accent:#c6f432;--red:#ff3b30;--title-display:block;color:#f2f2ef;line-height:1}.v2-tpl[data-tpl^=\"edu-\"] .cut16{-webkit-mask:radial-gradient(circle closest-side,#0000 15.6%,#000 16.3%);mask:radial-gradient(circle closest-side,#0000 15.6%,#000 16.3%)}.v2-tpl[data-tpl^=\"edu-\"] .cd>svg,.v2-tpl[data-tpl^=\"edu-\"] .fr>svg{position:absolute;inset:0;width:100%;height:100%}.v2-tpl[data-tpl^=\"edu-\"] .fr{position:absolute;left:4%;top:10%;width:80%;height:80%;z-index:2}.v2-tpl[data-tpl^=\"edu-\"] .rec{position:absolute;left:6%;top:12%;width:76%;height:76%;z-index:1;transform:translateX(var(--peek,18%))}.v2-tpl[data-tpl^=\"edu-\"] .rec .cd{inset:0}.v2-tpl[data-tpl^=\"edu-\"] .ttl{display:var(--title-display)}";
 /** Still templates merged into their animated twin: saved id -> kept id. */
@@ -26,20 +26,32 @@ export const COVER_TEMPLATE_CATALOG_V2:readonly CoverTemplateCatalogEntryV2[]=[
  {"id":"boss-pack-mecanico-giro","name":"Mechanical","kind":"pack-frame","animated":true,"title":"none","loopSeconds":8,"author":"boss","fields":[],"urlIds":[],"box":[6,6,88,88]},
  {"id":"boss-pack-sai-gira","name":"Matte","kind":"pack-frame","animated":true,"title":"none","loopSeconds":4,"author":"boss","fields":[],"urlIds":[],"box":[4,10,80,80]},
  {"id":"edu-cd-codigo-barras","name":"Barcode","kind":"cd","animated":false,"title":"both","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
+ {"id":"edu-cd-contour","name":"Contour","kind":"cd","animated":false,"title":"none","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
  {"id":"edu-cd-cromo","name":"Chrome","kind":"cd","animated":false,"title":"none","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
  {"id":"edu-cd-cromo-brilho","name":"Chrome sparkle","kind":"cd","animated":true,"title":"none","loopSeconds":8,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
+ {"id":"edu-cd-echo","name":"Echo","kind":"cd","animated":false,"title":"with","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
+ {"id":"edu-cd-eclipse","name":"Eclipse","kind":"cd","animated":true,"title":"none","loopSeconds":4,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
  {"id":"edu-cd-ficha","name":"Spec sheet","kind":"cd","animated":false,"title":"with","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
  {"id":"edu-cd-flip","name":"3D flip","kind":"cd","animated":true,"title":"with","loopSeconds":8,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
  {"id":"edu-cd-glitch","name":"Glitch","kind":"cd","animated":true,"title":"none","loopSeconds":8,"author":"edu","fields":[],"urlIds":["tint-a","tint-b"],"box":[4,4,92,92]},
  {"id":"edu-cd-gota","name":"Drop","kind":"cd","animated":false,"title":"with","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
+ {"id":"edu-cd-liquid","name":"Liquid chrome","kind":"cd","animated":false,"title":"none","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
  {"id":"edu-cd-meio-tom","name":"Halftone","kind":"cd","animated":false,"title":"none","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
  {"id":"edu-cd-nanquim","name":"Ink","kind":"cd","animated":false,"title":"both","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
+ {"id":"edu-cd-op-art","name":"Op art","kind":"cd","animated":false,"title":"none","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
  {"id":"edu-cd-ponto-vermelho","name":"Red dot","kind":"cd","animated":false,"title":"none","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
+ {"id":"edu-cd-radar","name":"Radar","kind":"cd","animated":true,"title":"none","loopSeconds":2,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
+ {"id":"edu-cd-shattered","name":"Shattered","kind":"cd","animated":false,"title":"none","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
  {"id":"edu-cd-texto-orbita","name":"Orbit text","kind":"cd","animated":true,"title":"with","loopSeconds":8,"author":"edu","fields":["orbit"],"urlIds":[],"box":[4,4,92,92]},
  {"id":"edu-cd-tribal","name":"Tribal","kind":"cd","animated":false,"title":"none","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
+ {"id":"edu-cd-waveform","name":"Waveform","kind":"cd","animated":false,"title":"none","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,4,92,92]},
+ {"id":"edu-pack-cartridge","name":"Cartridge","kind":"pack-frame","animated":false,"title":"both","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,10,80,80]},
+ {"id":"edu-pack-cassette","name":"Cassette","kind":"pack-frame","animated":true,"title":"both","loopSeconds":4,"author":"edu","fields":[],"urlIds":[],"box":[4,10,80,80]},
  {"id":"edu-pack-cromo","name":"Chrome frame","kind":"pack-frame","animated":false,"title":"none","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,10,80,80]},
  {"id":"edu-pack-envelope","name":"Envelope","kind":"pack-frame","animated":false,"title":"both","loopSeconds":null,"author":"edu","fields":["side-count"],"urlIds":[],"box":[4,10,80,80]},
+ {"id":"edu-pack-equalizer","name":"Equalizer","kind":"pack-frame","animated":true,"title":"both","loopSeconds":3.2,"author":"edu","fields":[],"urlIds":[],"box":[4,10,80,80]},
  {"id":"edu-pack-espinhos","name":"Chrome thorns","kind":"pack-frame","animated":false,"title":"none","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,10,80,80]},
+ {"id":"edu-pack-floppy","name":"Floppy","kind":"pack-frame","animated":false,"title":"both","loopSeconds":null,"author":"edu","fields":["count-beats"],"urlIds":[],"box":[4,10,80,80]},
  {"id":"edu-pack-fume","name":"Smoked","kind":"pack-frame","animated":false,"title":"none","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,10,80,80]},
  {"id":"edu-pack-gelo","name":"Ice","kind":"pack-frame","animated":false,"title":"none","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,10,80,80]},
  {"id":"edu-pack-grade","name":"Tech grid","kind":"pack-frame","animated":false,"title":"both","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,10,80,80]},
@@ -49,5 +61,9 @@ export const COVER_TEMPLATE_CATALOG_V2:readonly CoverTemplateCatalogEntryV2[]=[
  {"id":"edu-pack-letreiro","name":"Ticker","kind":"pack-frame","animated":true,"title":"with","loopSeconds":8,"author":"edu","fields":["count-fraction"],"urlIds":[],"box":[4,10,80,80]},
  {"id":"edu-pack-malha","name":"Ripstop","kind":"pack-frame","animated":false,"title":"with","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,10,80,80]},
  {"id":"edu-pack-obi","name":"Obi","kind":"pack-frame","animated":false,"title":"with","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,10,80,80]},
- {"id":"edu-pack-scanner","name":"Scanner","kind":"pack-frame","animated":true,"title":"with","loopSeconds":8,"author":"edu","fields":["bpm-label","count-beats","count-fraction"],"urlIds":[],"box":[4,10,80,80]}
+ {"id":"edu-pack-parcel","name":"Parcel","kind":"pack-frame","animated":false,"title":"both","loopSeconds":null,"author":"edu","fields":["bpm-label","count-beats"],"urlIds":[],"box":[4,10,80,80]},
+ {"id":"edu-pack-postage","name":"Postage","kind":"pack-frame","animated":false,"title":"both","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,10,80,80]},
+ {"id":"edu-pack-sampler","name":"Sampler","kind":"pack-frame","animated":true,"title":"both","loopSeconds":2,"author":"edu","fields":[],"urlIds":[],"box":[4,10,80,80]},
+ {"id":"edu-pack-scanner","name":"Scanner","kind":"pack-frame","animated":true,"title":"with","loopSeconds":8,"author":"edu","fields":["bpm-label","count-beats","count-fraction"],"urlIds":[],"box":[4,10,80,80]},
+ {"id":"edu-pack-zip-bag","name":"Zip bag","kind":"pack-frame","animated":false,"title":"both","loopSeconds":null,"author":"edu","fields":[],"urlIds":[],"box":[4,10,80,80]}
 ];

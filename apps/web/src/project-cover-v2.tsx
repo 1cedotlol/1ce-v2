@@ -119,7 +119,7 @@ function coverColorBackground(color:CoverColorV2,kind:'beat'|'pack'):string{
 
 // One cover component across Library, Catalog, Saves and pack/beat details.
 // A missing or unauthorized image has the same fallback in every view: the
-// item's fixed palette colour, optionally with one of the 40 cover templates.
+// item's fixed palette colour, optionally with one of the 50 cover templates.
 export default function ProjectCoverV2({ownerId,fileId,title,className,alt,fallbackLogo=false,fallbackPackLogo=false,
  coverStyle,kind,projectId,author,playing=false,animateOnHover=false,fields}:{
  ownerId?:number|null;fileId?:number|null;title:string;className:string;alt?:string;

@@ -73,7 +73,7 @@ const organizationRoute=(db,path,options)=>call(handleLibraryOrganization,db,pat
 test('server cover style vocabulary matches the web catalog and palette',async()=>{
  const catalog=await readFile(new URL('../../web/src/cover-templates-catalog-v2.ts',import.meta.url),'utf8');
  const entries=[...catalog.matchAll(/\{"id":"([^"]+)","name":"[^"]*","kind":"(cd|pack-frame)"/g)];
- assert.equal(entries.length,34);
+ assert.equal(entries.length,50);
  // Merged still twins left the picker but stay valid on the server for saved covers.
  const merged=JSON.parse(catalog.match(/COVER_TEMPLATE_MERGED_IDS_V2:[^=]+=(\{[^}]*\})/)[1]);
  assert.equal(Object.keys(merged).length,6);

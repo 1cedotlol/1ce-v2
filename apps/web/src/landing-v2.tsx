@@ -5,18 +5,22 @@ import { COVER_TEMPLATE_CATALOG_V2 } from './cover-templates-catalog-v2';
 import { COVER_PALETTE_V2, type CoverTemplateFitV2 } from './cover-templates-v2';
 import './landing-v2.css';
 
-// Public landing (direction "Pressed", T130/T131). Every picture is a real capture of
-// the app or one of the 40 cover templates, served as WebP from /landing.
+// Public landing (direction "Pressed", T130/T131; use cases, T182). Every picture is a
+// real capture of the app or a cover template, served as WebP from /landing.
 type Screen={name:string;w:number;h:number;sizes:number[]};
 const screens={
  home:{name:'home',w:1260,h:640,sizes:[640,1260]},
- beat:{name:'beat',w:630,h:550,sizes:[630]},
- edit:{name:'edit',w:1060,h:778,sizes:[640,1060]},
- portal:{name:'portal',w:568,h:566,sizes:[568]},
- video:{name:'video',w:1420,h:887,sizes:[640,1420]},
- desktop:{name:'desktop',w:1280,h:800,sizes:[640,1280]},
- phoneLock:{name:'phone-lock',w:390,h:844,sizes:[390]},
- phoneShared:{name:'phone-shared',w:390,h:844,sizes:[390]},
+ phoneLock:{name:'phone-lock',w:390,h:844,sizes:[390,780]},
+ phoneShared:{name:'phone-shared',w:390,h:844,sizes:[390,780]},
+ activity:{name:'activity',w:520,h:606,sizes:[520,1040]},
+ portal:{name:'portal',w:568,h:600,sizes:[568,1136]},
+ versions:{name:'versions',w:420,h:393,sizes:[420,840]},
+ beat:{name:'beat',w:630,h:560,sizes:[630,1260]},
+ video:{name:'video',w:1280,h:915,sizes:[640,1280]},
+ desktop:{name:'desktop',w:1600,h:890,sizes:[640,1600]},
+ naming:{name:'naming',w:553,h:352,sizes:[553,1106]},
+ pitch:{name:'pitch',w:635,h:458,sizes:[635,1270]},
+ connected:{name:'connected',w:539,h:123,sizes:[539,1078]},
 } satisfies Record<string,Screen>;
 
 function Shot({screen,alt,sizes}:{screen:Screen;alt:string;sizes:string}){
@@ -24,34 +28,22 @@ function Shot({screen,alt,sizes}:{screen:Screen;alt:string;sizes:string}){
  return <img src={`/landing/${screen.name}-${largest}.webp`} srcSet={screen.sizes.map(size=>`/landing/${screen.name}-${size}.webp ${size}w`).join(', ')} sizes={sizes} width={screen.w} height={screen.h} alt={alt} loading="lazy" decoding="async"/>;
 }
 
-const discs=[16,25,4,20,18,26,22,6];
-const covers=Array.from({length:40},(_,index)=>String(index).padStart(2,'0'));
-const sideA=[['Packs & folders','Home'],['Versions — v1, v2, v3','Beat page'],['Comments on the waveform','Beat page'],['Shared link with password','Link'],['Download per track or all','Link']];
-const sideB=[['Upload portal per folder','Portal'],['40 cover templates','Edit'],['9:16 video editor','Upload'],['Publish to YouTube, Instagram, TikTok','Upload'],['1CE Desktop — alpha, Windows','Bonus']];
+const sideA=[['Packs & folders','Home'],['Versions — v1, v2, v3','Beat page'],['Comments on the waveform','Beat page'],['Private link with password','Link'],['Opens, plays and downloads','Link'],['Download per track or all','Link']];
+const sideB=[['Upload portal per folder','Portal'],['Cut a loop, save it as a copy','Beat page'],['9:16 video editor','Upload'],['Publish to YouTube, Instagram, TikTok','Upload'],['50 cover templates','Edit'],['1CE Desktop — Windows','Coming soon']];
 
-// Covers and discs whose template moves in the app (spin, glint, slide...) play
-// here too: the real template runs over its still picture, which stays visible
-// until the template has loaded. cover-NN and disc-NN follow this order (the
-// 40 source templates), rendered with the same demo item (plum, "markdown 140 b"
-// / "Night Pack"). T164: the six still twins are no longer in the app catalog,
-// so their pictures stay still.
-const WALL_TEMPLATE_IDS=[
- 'boss-cd-anel-luz','boss-cd-cristal','boss-cd-cristal-giro','boss-cd-fosco','boss-cd-impresso','boss-cd-impresso-giro',
- 'boss-cd-vinil-giro','boss-cd-vinil-gravado','boss-pack-acrilico','boss-pack-acrilico-brilho','boss-pack-etiqueta',
- 'boss-pack-fosco','boss-pack-mecanico','boss-pack-mecanico-giro','boss-pack-sai-gira','edu-cd-codigo-barras','edu-cd-cromo',
- 'edu-cd-cromo-brilho','edu-cd-ficha','edu-cd-flip','edu-cd-glitch','edu-cd-gota','edu-cd-meio-tom','edu-cd-nanquim',
- 'edu-cd-ponto-vermelho','edu-cd-texto-orbita','edu-cd-tribal','edu-pack-cromo','edu-pack-envelope','edu-pack-espinhos',
- 'edu-pack-fume','edu-pack-gelo','edu-pack-grade','edu-pack-holo','edu-pack-jewel','edu-pack-jewel-3d','edu-pack-letreiro',
- 'edu-pack-malha','edu-pack-obi','edu-pack-scanner'
-] as const;
-const wallEntry=(index:number)=>COVER_TEMPLATE_CATALOG_V2.find(entry=>entry.id===WALL_TEMPLATE_IDS[index]);
-const isAnimated=(index:number)=>wallEntry(index)?.animated===true;
-function LiveCover({index,fit}:{index:number;fit:CoverTemplateFitV2}){
- const entry=wallEntry(index)!;
+// Hero discs and the covers strip: a still picture of each template, with the real
+// template running over it when it moves in the app (spin, glint, slide...). The
+// still stays visible until the template has loaded.
+const heroDiscs=[['16','edu-cd-cromo'],['25','edu-cd-texto-orbita'],['04','boss-cd-impresso'],['20','edu-cd-glitch'],['18','edu-cd-ficha'],['26','edu-cd-tribal'],['22','edu-cd-meio-tom'],['06','boss-cd-vinil-giro']] as const;
+const stripCovers=[['cassette','edu-pack-cassette'],['eclipse','edu-cd-eclipse'],['sampler','edu-pack-sampler'],['radar','edu-cd-radar'],['cartridge','edu-pack-cartridge'],['waveform','edu-cd-waveform'],['floppy','edu-pack-floppy'],['liquid','edu-cd-liquid'],['equalizer','edu-pack-equalizer'],['contour','edu-cd-contour']] as const;
+const templateEntry=(id:string)=>COVER_TEMPLATE_CATALOG_V2.find(entry=>entry.id===id);
+const isAnimated=(id:string)=>templateEntry(id)?.animated===true;
+function LiveCover({id,fit}:{id:string;fit:CoverTemplateFitV2}){
+ const entry=templateEntry(id)!;
  return <CoverTemplateV2 kind={entry.kind} templateId={entry.id} color={COVER_PALETTE_V2[0]} title={entry.kind==='cd'?'markdown 140 b':'Night Pack'}
   author="tofdidthat" fields={{bpm:140,key:'B',count:3}} fit={fit} playing/>;
 }
-// Template chunks load only when the wall comes near the screen.
+// Template chunks load only when the strip comes near the screen.
 function useNear<T extends Element>(){
  const ref=useRef<T|null>(null);
  const [near,setNear]=useState(false);
@@ -74,7 +66,7 @@ export default function LandingPageV2(){
   document.title='1CE — Press every beat';
   return()=>{document.title=previous;};
  },[]);
- const [wall,wallNear]=useNear<HTMLDivElement>();
+ const [strip,stripNear]=useNear<HTMLDivElement>();
  return <div className="lp">
   <header className="lp-header">
    <span className="lp-pill"><i/>Invite-only beta</span>
@@ -82,30 +74,36 @@ export default function LandingPageV2(){
   </header>
 
   <section className="lp-hero">
-   {discs.map((id,index)=>{
-    const src=`/landing/disc-${String(id).padStart(2,'0')}.webp`;
+   {heroDiscs.map(([file,id],index)=>{
+    const src=`/landing/disc-${file}.webp`;
     return isAnimated(id)
-     ?<span key={id} className={`lp-disc lp-disc-${index+1} lp-live lp-live-disc`} aria-hidden="true"><img src={src} width={202} height={202} alt="" decoding="async"/><span className="lp-live-art"><LiveCover index={id} fit="disc"/></span></span>
+     ?<span key={id} className={`lp-disc lp-disc-${index+1} lp-live lp-live-disc`} aria-hidden="true"><img src={src} width={202} height={202} alt="" decoding="async"/><span className="lp-live-art"><LiveCover id={id} fit="disc"/></span></span>
      :<img key={id} className={`lp-disc lp-disc-${index+1}`} src={src} width={202} height={202} alt="" aria-hidden="true" decoding="async"/>;
    })}
    <div className="lp-hero-flow">
     <img className="lp-logo" src="/landing/logo-900.webp" srcSet="/landing/logo-450.webp 450w, /landing/logo-900.webp 900w, /landing/logo-1800.webp 1800w" sizes="(max-width: 600px) 330px, (max-width: 1100px) 560px, 820px" width={1005} height={520} alt="1CE" fetchPriority="high"/>
     <h1 className="lp-cond">Press every beat.<span>Cover it. Link it. Post it.</span></h1>
-    <p className="lp-sub">1CE turns your beats and packs into objects: 40 covers, password links with per-track downloads, a drop-box portal and a 9:16 video for every release.</p>
+    <p className="lp-sub">Keep every version of a beat in one place, send it on a private link, see who played it, receive files back and post it as a 9:16 video.</p>
     <Ctas/>
    </div>
   </section>
 
-  <div className="lp-marquee lp-cond" aria-hidden="true">Join the beta ✦ 40 covers ✦ one link ✦ no account for listeners ✦ YouTube · Instagram · TikTok ✦ Join the beta ✦ 40 covers ✦</div>
+  <div className="lp-marquee lp-cond" aria-hidden="true">Join the beta ✦ private links ✦ see who played it ✦ no account for listeners ✦ upload portal ✦ YouTube · Instagram · TikTok ✦ Join the beta ✦</div>
 
-  <section className="lp-wall">
-   <div className="lp-wall-top"><h2 className="lp-cond lp-chrome">The wall.<br/>40 covers.</h2><p>Twenty discs, twenty packs. Chrome, crystal, vinyl, barcode, obi, jewel case. Every beat on 1CE wears one — on Home, in the player and on the shared link.</p></div>
-   <div className="lp-grid" role="img" aria-label="The 40 cover templates of 1CE" ref={wall}>
-    {covers.map((id,index)=>isAnimated(index)
-     ?<span key={id} className="lp-live lp-live-tile"><img src={`/landing/cover-${id}.webp`} width={222} height={222} alt="" loading="lazy" decoding="async"/>{wallNear&&<span className="lp-live-art"><LiveCover index={index} fit="full"/></span>}</span>
-     :<img key={id} src={`/landing/cover-${id}.webp`} width={222} height={222} alt="" loading="lazy" decoding="async"/>)}
+  <section className="lp-send">
+   <div className="lp-send-text"><h2 className="lp-cond lp-chrome">Lock it. Send it.</h2>
+    <p>One link for a beat, a pack or a folder. Artists play, comment and download without an account.</p>
+    <ul>
+     <li><b>Password</b> if you want one.</li>
+     <li><b>Downloads</b> for all tracks, some, or none.</li>
+     <li><b>Activity</b> with every open, play and download.</li>
+     <li><b>Bell alert</b> when someone opens or plays it.</li>
+    </ul>
    </div>
-   <div className="lp-edit"><Shot screen={screens.edit} alt="The Edit window with the cover templates" sizes="(max-width: 1100px) 92vw, 720px"/><div><h3 className="lp-cond lp-chrome">One click<br/>in the Edit window.</h3><p>Pick a template, keep the title or hide it, or drop your own JPG, PNG or WebP. The preview turns while you choose.</p></div></div>
+   <div className="lp-send-art">
+    <div className="lp-phones"><Shot screen={screens.phoneLock} alt="A shared link asking for its password" sizes="(max-width: 1100px) 42vw, 250px"/><Shot screen={screens.phoneShared} alt="A shared pack with comments and per-track downloads" sizes="(max-width: 1100px) 42vw, 250px"/></div>
+    <div className="lp-send-activity"><Shot screen={screens.activity} alt="The Activity tab of a link with its opens, plays and downloads" sizes="(max-width: 1100px) 92vw, 400px"/></div>
+   </div>
   </section>
 
   <section className="lp-back">
@@ -118,17 +116,36 @@ export default function LandingPageV2(){
   </section>
 
   <section className="lp-cases">
-   <article className="lp-case"><h3 className="lp-cond">Loop it. Talk on it.</h3><div className="lp-jewel"><Shot screen={screens.beat} alt="A beat page with its version, a looped region and comments on the waveform" sizes="(max-width: 1100px) 92vw, 620px"/></div><p>Every beat page shows its version, lets you loop a region and save the cut as a copy, and keeps comments pinned to the second.</p></article>
-   <article className="lp-case"><h3 className="lp-cond">Lock it. Send it.</h3><div className="lp-jewel"><div className="lp-phones"><Shot screen={screens.phoneLock} alt="A shared link asking for its password" sizes="(max-width: 600px) 40vw, 270px"/><Shot screen={screens.phoneShared} alt="A shared pack with comments and per-track downloads" sizes="(max-width: 600px) 40vw, 270px"/></div></div><p>Share a pack as a link, with a password if you want. Listeners play, comment and download — one track or all — without an account.</p></article>
-   <article className="lp-case"><h3 className="lp-cond">Let them drop it.</h3><div className="lp-jewel"><Shot screen={screens.portal} alt="The upload portal page of a folder" sizes="(max-width: 1100px) 92vw, 620px"/></div><p>One link per folder. Artists drop MP3, WAV or a ZIP, and the files land in your folder with their name on it.</p></article>
+   <article className="lp-case"><h3 className="lp-cond">Let them drop it.</h3><div className="lp-jewel"><Shot screen={screens.portal} alt="The upload portal page of a folder" sizes="(max-width: 1100px) 92vw, 520px"/></div><p>Need vocals or stems back? Send the folder’s portal link. Artists drop MP3, WAV or a ZIP, and the files land in your folder with their name on it.</p></article>
+   <article className="lp-case"><h3 className="lp-cond">Keep every take.</h3><div className="lp-jewel"><Shot screen={screens.versions} alt="The versions of a beat, from v1 to v3" sizes="(max-width: 1100px) 92vw, 520px"/></div><p>New mix? Add it as v3 on the same beat. Go back to any version whenever you want, and the link you already sent stays the same.</p></article>
+   <article className="lp-case"><h3 className="lp-cond">Loop it. Talk on it.</h3><div className="lp-jewel"><Shot screen={screens.beat} alt="A beat page with its version, a looped region and comments on the waveform" sizes="(max-width: 1100px) 92vw, 620px"/></div><p>Loop the part you are working on, save the cut as a copy, and read comments pinned to the second they talk about.</p></article>
    <article className="lp-case"><h3 className="lp-cond">Turn it vertical.</h3><div className="lp-jewel"><Shot screen={screens.video} alt="The 9:16 video editor in Upload" sizes="(max-width: 1100px) 92vw, 620px"/></div><p>Cover, name, BPM, key, waveform and credits on a 9:16 video, then publish to YouTube, Instagram and TikTok from the same page.</p></article>
   </section>
 
+  <section className="lp-strip">
+   <div className="lp-strip-top"><h2 className="lp-cond">50 covers. One click.</h2><p>No artwork yet? Pick a disc or a pack template, or use your own image.</p></div>
+   <div className="lp-grid" role="img" aria-label="Ten of the 50 cover templates of 1CE" ref={strip}>
+    {stripCovers.map(([file,id])=>isAnimated(id)
+     ?<span key={id} className="lp-live lp-live-tile"><img src={`/landing/cover-${file}.webp`} width={300} height={300} alt="" loading="lazy" decoding="async"/>{stripNear&&<span className="lp-live-art"><LiveCover id={id} fit="full"/></span>}</span>
+     :<img key={id} src={`/landing/cover-${file}.webp`} width={300} height={300} alt="" loading="lazy" decoding="async"/>)}
+   </div>
+  </section>
+
   <section className="lp-bonus">
-   <div className="lp-obi lp-cond" aria-hidden="true">Bonus · Alpha</div>
-   <div className="lp-bonus-text"><h2 className="lp-cond lp-chrome">1CE Desktop</h2><p>An early alpha for Windows. It renders the queue, finds the key while the next beat renders, renames, and exports WAV, MP3 and stems as a ZIP.</p>
-    <div className="lp-tags"><span>Windows</span><span>Alpha</span><span>Find Key</span><span>WAV · MP3 · Stems ZIP</span></div></div>
-   <div className="lp-bonus-img"><Shot screen={screens.desktop} alt="The 1CE Desktop render queue" sizes="(max-width: 1100px) 88vw, 700px"/></div>
+   <div className="lp-obi lp-cond" aria-hidden="true"><span>Coming soon</span><span>Coming soon</span><span>Coming soon</span></div>
+   <div className="lp-bonus-body">
+    <div className="lp-bonus-text"><div><h2 className="lp-cond lp-chrome">1CE Desktop</h2><div className="lp-tags"><span className="is-soon">Coming soon</span><span>Windows</span><span>Private alpha</span><span>Part of the paid plan</span></div></div>
+     <p>The studio half of 1CE. It opens your FL Studio projects, exports them one after the other and uploads the result to your 1CE.</p></div>
+    <div className="lp-bonus-img"><Shot screen={screens.desktop} alt="1CE Desktop exporting a queue of beats to MP3, WAV and stems" sizes="(max-width: 600px) 150vw, (max-width: 1100px) 84vw, 1160px"/></div>
+    <h3 className="lp-cond lp-chrome">Export the whole queue.</h3>
+    <p className="lp-bonus-lead">Line up your projects, choose MP3, WAV and stems, and press export once. Each format goes to the folder you picked.</p>
+    <div className="lp-bonus-cases">
+     <article><h4 className="lp-cond">Name it right.</h4><p>One pattern names every file with its BPM, key and producer. Key detection is experimental.</p><Shot screen={screens.naming} alt="The naming pattern and export folders" sizes="(max-width: 1100px) 84vw, 370px"/></article>
+     <article><h4 className="lp-cond">Pitch it.</h4><p>A private link for each artist, so you know who opened and who played. You always send the message yourself.</p><Shot screen={screens.pitch} alt="A pitch contact with its private link and activity" sizes="(max-width: 1100px) 84vw, 370px"/></article>
+     <article><h4 className="lp-cond">Ask Claude.</h4><p>Type what you need. 1CE Desktop exports on your computer and uploads it. Works with ChatGPT too, only if you turn it on.</p><blockquote>“Export Midnight Drive and put it on my 1CE.”</blockquote><Shot screen={screens.connected} alt="The setting that lets Claude or ChatGPT ask for an export" sizes="(max-width: 1100px) 84vw, 370px"/></article>
+    </div>
+    <div className="lp-bonus-cta"><Link to="/register" className="lp-btn lp-join">Join the beta</Link><span>Start with 1CE on the web.</span></div>
+   </div>
   </section>
 
   <section className="lp-final">

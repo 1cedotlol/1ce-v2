@@ -45,7 +45,12 @@ const NAMES={
  'edu-pack-cromo':'Chrome frame','edu-pack-envelope':'Envelope','edu-pack-espinhos':'Chrome thorns',
  'edu-pack-fume':'Smoked','edu-pack-gelo':'Ice','edu-pack-grade':'Tech grid','edu-pack-holo':'Holo seal',
  'edu-pack-jewel':'Jewel case','edu-pack-jewel-3d':'Jewel case 3D','edu-pack-letreiro':'Ticker',
- 'edu-pack-malha':'Ripstop','edu-pack-obi':'Obi','edu-pack-scanner':'Scanner'
+ 'edu-pack-malha':'Ripstop','edu-pack-obi':'Obi','edu-pack-scanner':'Scanner',
+ // T182
+ 'edu-cd-contour':'Contour','edu-cd-echo':'Echo','edu-cd-eclipse':'Eclipse','edu-cd-liquid':'Liquid chrome',
+ 'edu-cd-op-art':'Op art','edu-cd-radar':'Radar','edu-cd-shattered':'Shattered','edu-cd-waveform':'Waveform',
+ 'edu-pack-cartridge':'Cartridge','edu-pack-cassette':'Cassette','edu-pack-equalizer':'Equalizer','edu-pack-floppy':'Floppy',
+ 'edu-pack-parcel':'Parcel','edu-pack-postage':'Postage','edu-pack-sampler':'Sampler','edu-pack-zip-bag':'Zip bag'
 };
 
 // Sample texts baked into the source previews become fields the component fills
