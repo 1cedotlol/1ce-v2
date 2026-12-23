@@ -9,6 +9,9 @@
 @media(max-width:600px){
  .onece-v2-library .v2-library-card.v2-multi-selected::before{inset:-5px;border-radius:16px}
 }
+/* T190: a selected track of the open pack uses the same tint on its whole row. */
+.onece-v2-library .beat-track-list>li.v2-multi-selected{background:#ffffff14}
+.v2-pack-selected strong{color:var(--1ce-text);font-weight:650;font-variant-numeric:tabular-nums}
 /* Avoid hover zoom shifting the hit-test bounds while the rectangle moves. */
 .onece-v2-library .v2-multi-selecting .v2-library-card{transform:none;transition:none}
 
@@ -68,6 +71,9 @@ html[data-theme$="-light"] .v2-multi-menu button:is(:hover,:focus-visible):not(:
 html[data-theme$="-light"] .v2-multi-menu button.danger,
 html[data-theme$="-light"] .v2-multi-menu button.danger svg{color:var(--1ce-danger-b77885)}
 html[data-theme$="-light"] .onece-v2-library .v2-library-card.v2-multi-selected::before{
+ background:color-mix(in srgb,var(--1ce-selection) 24%,transparent);
+}
+html[data-theme$="-light"] .onece-v2-library .beat-track-list>li.v2-multi-selected{
  background:color-mix(in srgb,var(--1ce-selection) 24%,transparent);
 }
 html[data-theme$="-light"] .v2-multi-marquee{

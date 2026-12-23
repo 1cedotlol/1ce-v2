@@ -8,15 +8,17 @@ import ProjectCoverV2 from './project-cover-v2';
 import {savedProjectKeyV2} from './project-identity-v2';
 import type {LibraryBeatV2,LibraryPackV2} from './project-read-v2';
 import {isAudioFileDrag} from './pack-drop-upload-v2';
+import type {useHomeMultiSelectionV2} from './home-multi-selection-v2';
 import type {useLibraryPackV2} from './use-library-pack-v2';
 import type {useLibraryPlayerV2} from './use-library-player-v2';
 
 type BeatItem=LibraryBeatV2;
 type PackItem=LibraryPackV2;
 
-export default function LibraryPackDetailV2({pack,player,detailOrigin,userId,flagsStatus,saved,onBack,onEdit,onShare,onSave,onOpenTrack,onTrackMenu}:{
+export default function LibraryPackDetailV2({pack,player,multi,detailOrigin,userId,flagsStatus,saved,onBack,onEdit,onShare,onSave,onOpenTrack,onTrackMenu}:{
  pack:ReturnType<typeof useLibraryPackV2>;
  player:ReturnType<typeof useLibraryPlayerV2>;
+ multi:ReturnType<typeof useHomeMultiSelectionV2>;
  detailOrigin:'home'|'profile'|null;
  userId?:number;
  flagsStatus:'loading'|'ready'|'error';
@@ -35,7 +37,7 @@ export default function LibraryPackDetailV2({pack,player,detailOrigin,userId,fla
  if(!openedPack)return null;
  const savedPack=saved.has(savedProjectKeyV2(openedPack.owner_id,'pack',openedPack.id));
  const {current,playing,activePackId}=player;
- return <div className={"library-pack-detail v2-pack-detail"+(packDragging?" v2-pack-dragging":"")}
+ return <div className={"library-pack-detail v2-pack-detail"+(packDragging?" v2-pack-dragging":"")} {...multi.handlers}
   onDragEnter={event=>{if(canEditOpenedPack&&!packBusy&&isAudioFileDrag(event)){event.preventDefault();setPackDragging(true)}}}
   onDragOver={event=>{if(isAudioFileDrag(event)){event.preventDefault();event.dataTransfer.dropEffect=canEditOpenedPack&&!packBusy?'copy':'none'}}}
   onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node))setPackDragging(false)}}
@@ -52,7 +54,7 @@ export default function LibraryPackDetailV2({pack,player,detailOrigin,userId,fla
         {canEditOpenedPack&&<button type="button" className="v2-pack-cover-edit" aria-label={'Edit pack: '+openedPack.title} title="Edit pack" onClick={()=>onEdit(openedPack)}/>}
        </div>
        <div className="v2-pack-right" role="region" aria-label="Pack tracks" tabIndex={0}>
-       <header className="library-pack-info"><div className="library-pack-title-row"><div className="library-pack-title-block"><h2>{canEditOpenedPack?<button type="button" className="v2-pack-title-edit" aria-label={'Edit pack: '+openedPack.title} title="Edit pack" onClick={()=>onEdit(openedPack)}>{openedPack.title}</button>:openedPack.title}</h2><p className="v2-pack-metadata">{pack.packMetadata.author&&<><span>{pack.packMetadata.author}</span><span aria-hidden="true"> · </span></>}<span>{pack.packLoading?openedPack.track_count:pack.openedTracks.length} {(pack.packLoading?openedPack.track_count:pack.openedTracks.length)===1?'track':'tracks'}</span><span aria-hidden="true"> · </span><span title={pack.packMetadata.duration===null?'Total duration unavailable':'Total duration'}>{pack.packMetadata.duration??'—:—'}</span></p></div><div className="library-pack-play-controls"><button type="button" className="library-pack-shuffle" aria-label="Shuffle pack" onClick={()=>{if(pack.openedTracks.length){const mixed=[...pack.openedTracks].sort(()=>Math.random()-.5);player.choose(mixed[0],mixed,openedPack.id,openedPack.cover_file_id)}}}><Shuffle size={19}/></button><button type="button" className="library-pack-play" aria-label={(activePackId===openedPack.id&&playing?'Pause ':'Play ')+openedPack.title} onClick={()=>player.playPack(openedPack)}>{activePackId===openedPack.id&&playing?<Pause/>:<Play/>}</button></div></div><button type="button" className="library-pack-add" aria-label="Add tracks to pack" disabled={!canEditOpenedPack||Boolean(packBusy)} onClick={()=>pack.packFileInput.current?.click()}><span>+</span><span>Add tracks</span></button>
+       <header className="library-pack-info"><div className="library-pack-title-row"><div className="library-pack-title-block"><h2>{canEditOpenedPack?<button type="button" className="v2-pack-title-edit" aria-label={'Edit pack: '+openedPack.title} title="Edit pack" onClick={()=>onEdit(openedPack)}>{openedPack.title}</button>:openedPack.title}</h2><p className="v2-pack-metadata">{pack.packMetadata.author&&<><span>{pack.packMetadata.author}</span><span aria-hidden="true"> · </span></>}<span>{pack.packLoading?openedPack.track_count:pack.openedTracks.length} {(pack.packLoading?openedPack.track_count:pack.openedTracks.length)===1?'track':'tracks'}</span><span aria-hidden="true"> · </span><span title={pack.packMetadata.duration===null?'Total duration unavailable':'Total duration'}>{pack.packMetadata.duration??'—:—'}</span>{multi.count>0&&<span className="v2-pack-selected" role="status"> · <strong>{multi.count}</strong> <span>selected</span></span>}</p></div><div className="library-pack-play-controls"><button type="button" className="library-pack-shuffle" aria-label="Shuffle pack" onClick={()=>{if(pack.openedTracks.length){const mixed=[...pack.openedTracks].sort(()=>Math.random()-.5);player.choose(mixed[0],mixed,openedPack.id,openedPack.cover_file_id)}}}><Shuffle size={19}/></button><button type="button" className="library-pack-play" aria-label={(activePackId===openedPack.id&&playing?'Pause ':'Play ')+openedPack.title} onClick={()=>player.playPack(openedPack)}>{activePackId===openedPack.id&&playing?<Pause/>:<Play/>}</button></div></div><button type="button" className="library-pack-add" aria-label="Add tracks to pack" disabled={!canEditOpenedPack||Boolean(packBusy)} onClick={()=>pack.packFileInput.current?.click()}><span>+</span><span>Add tracks</span></button>
         {pack.packOrderPending&&<p className="v2-library-status" role="status">Saving track order…</p>}
         {pack.packOrderError?.packId===openedPack.id&&<p className="v2-library-status" role="alert">{pack.packOrderError.message}</p>}
         {pack.packRemoveError?.packId===openedPack.id&&<p className="v2-library-status" role="alert">{pack.packRemoveError.message}</p>}
@@ -68,7 +70,9 @@ export default function LibraryPackDetailV2({pack,player,detailOrigin,userId,fla
        {pack.packLoading?<p className="v2-library-status">Loading beats…</p>:pack.packError?<p role="alert">{pack.packError}</p>:
         <PackTrackListV2 key={openedPack.id} tracks={pack.openedTracks} current={current} playing={playing}
          reorderDisabled={Boolean(packBusy)} onReorder={canEditOpenedPack?pack.reorderOpenedPack:undefined}
-         onPlay={beat=>player.choose(beat,pack.openedTracks,openedPack.id,openedPack.cover_file_id,openedPack.cover_style)} onOpen={onOpenTrack} onMenu={(event,beat)=>onTrackMenu(event,beat,openedPack.id)}/>}
+         onPlay={beat=>player.choose(beat,pack.openedTracks,openedPack.id,openedPack.cover_file_id,openedPack.cover_style)} onOpen={onOpenTrack}
+         selected={multi.selected} onSelect={canEditOpenedPack?(event,beat)=>multi.pressRow(event,'beat:'+beat.id):undefined}
+         onMenu={(event,beat)=>{if(!multi.menuRow(event,'beat:'+beat.id))onTrackMenu(event,beat,openedPack.id)}}/>}
        </div>
       </div>;
 }

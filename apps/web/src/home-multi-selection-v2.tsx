@@ -47,10 +47,13 @@ function marqueeViewport(root:HTMLElement){
  if(dock&&dock.getClientRects().length){const box=dock.getBoundingClientRect();if(box.top>top&&box.top<bottom)bottom=box.top;}
  return {top,bottom:Math.max(top,bottom)};
 }
-const isControl=(target:EventTarget|null)=>target instanceof Element&&!!target.closest('input,textarea,select,button,a,[contenteditable=true]');
+const isControl=(target:EventTarget|null)=>target instanceof Element&&!!target.closest('input,textarea,select,button:not(.beat-track-play),a,[contenteditable=true]');
+// T190: a row of the open pack. The track list owns its tap, hold and drag, and
+// asks pressRow and menuRow whether the gesture belongs to the selection.
+const isTrackRow=(target:EventTarget|null)=>target instanceof Element&&!!target.closest('.beat-track-list');
 const cardKey=(target:EventTarget|null)=>target instanceof Element?target.closest<HTMLElement>('[data-v2-home-project]')?.dataset.v2HomeProject:undefined;
 
-export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTracks,run,canPublish,onVisualSaved}:{enabled:boolean;viewerId?:number;projects:HomeSelectionProjectV2[];packs:LibraryPackV2[];loadTracks:(projects:HomeSelectionProjectV2[],signal:AbortSignal)=>Promise<LibraryBeatV2[]>;run:(action:MultiActionV2,projects:HomeSelectionProjectV2[],options:{title:string;target?:string;signal:AbortSignal;progress:(value:string)=>void})=>Promise<void>;canPublish:boolean;onVisualSaved:(items:BulkVisualItemV2[])=>void}){
+export function useHomeMultiSelectionV2({enabled,packId=null,viewerId,projects,packs,loadTracks,run,canPublish,onVisualSaved}:{enabled:boolean;/** The open pack when its tracks are the projects; null on Home. */packId?:string|null;viewerId?:number;projects:HomeSelectionProjectV2[];packs:LibraryPackV2[];loadTracks:(projects:HomeSelectionProjectV2[],signal:AbortSignal)=>Promise<LibraryBeatV2[]>;run:(action:MultiActionV2,projects:HomeSelectionProjectV2[],options:{title:string;target?:string;signal:AbortSignal;progress:(value:string)=>void})=>Promise<void>;canPublish:boolean;onVisualSaved:(items:BulkVisualItemV2[])=>void}){
  const [selected,setSelected]=useState<string[]>([]);
  const anchor=useRef<string|null>(null),grid=useRef<HTMLDivElement|null>(null);
  const [menu,setMenu]=useState<Menu|null>(null),[submenu,setSubmenu]=useState(false),[dialog,setDialog]=useState<Dialog|null>(null);
@@ -70,7 +73,7 @@ export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTra
  useEffect(()=>{
   clear();setDialog(null);setVisualBeats(null);setBusy(false);setError('');setProgress('');setNotice('');setMarquee(null);resetDrag();
   return()=>{running.current?.abort();running.current=null;pointerCleanup.current?.();touchCleanup.current?.();dragImage.current?.remove();};
- },[enabled,viewerId]);
+ },[enabled,packId,viewerId]);
  useEffect(()=>{
   if(!enabled)return;
   const keydown=(event:KeyboardEvent)=>{
@@ -115,18 +118,31 @@ export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTra
   finally{if(running.current===controller){running.current=null;setBusy(false)}}
  };
  const consume=(event:React.SyntheticEvent)=>{event.preventDefault();event.stopPropagation()};
+ // True when the click changed the selection instead of opening the project.
+ const press=(event:React.MouseEvent,key:string)=>{
+  if(event.shiftKey){setSelected(selectionRangeV2(keys,anchor.current,key));setMenu(null);return true;}
+  if(event.ctrlKey||event.metaKey){toggle(key);return true;}
+  // A touch selection persists between taps; an ordinary desktop click
+  // returns to the normal single-project open behavior.
+  if(touchMode.current&&chosen.length){toggle(key);return true;}
+  clear();return false;
+ };
  const onClickCapture=(event:React.MouseEvent)=>{
   if(!enabled)return;
   if(Date.now()<ignoreClick.current){consume(event);return;}
   const key=cardKey(event.target);
   if(!key){if(!isControl(event.target))clear();return;}
-  if(isControl(event.target))return;
-  if(event.shiftKey){consume(event);setSelected(selectionRangeV2(keys,anchor.current,key));setMenu(null);return;}
-  if(event.ctrlKey||event.metaKey){consume(event);toggle(key);return;}
-  // A touch selection persists between taps; an ordinary desktop click
-  // returns to the normal single-project open behavior.
-  if(touchMode.current&&chosen.length){consume(event);toggle(key);return;}
-  clear();
+  if(isControl(event.target)||isTrackRow(event.target))return;
+  if(press(event,key))consume(event);
+ };
+ const pressRow=(event:React.MouseEvent,key:string)=>enabled&&keySet.has(key)&&press(event,key);
+ // True when the selection answered a right click or a long press on a row.
+ const menuRow=(event:React.MouseEvent,key:string)=>{
+  if(!enabled||!keySet.has(key))return false;
+  if(chosen.length>1&&chosen.includes(key)){consume(event);openMenu(snapshot(chosen),event.clientX,event.clientY);return true;}
+  if(!touchMode.current)clear();
+  else if(chosen.length&&!chosen.includes(key)){consume(event);toggle(key);return true;}
+  return false;
  };
  const touchMode=useRef(false),ownContextMenu=useRef(false),longPressNow=useRef<(()=>void)|null>(null);
  // Touch long press with nothing selected opens the card's own menu (the same
@@ -137,7 +153,7 @@ export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTra
   finally{ownContextMenu.current=false;}
  };
  const onContextMenuCapture=(event:React.MouseEvent)=>{
-  if(!enabled)return;
+  if(!enabled||isTrackRow(event.target))return;
   const key=cardKey(event.target);
   if(touchMode.current&&key){
    if(ownContextMenu.current)return; // Our own long press: let the card open its menu.
@@ -152,6 +168,7 @@ export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTra
   if(!enabled||isControl(event.target))return;
   const key=cardKey(event.target);
   touchMode.current=event.pointerType==='touch';
+  if(isTrackRow(event.target))return;
   if(event.pointerType==='touch'&&key){
    touchCleanup.current?.();
    const start={x:event.clientX,y:event.clientY},pid=event.pointerId;
@@ -172,8 +189,8 @@ export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTra
    return;
   }
   if(event.button!==0||event.pointerType==='touch'||key||event.target instanceof Element&&event.target.closest('[role=dialog]'))return;
-  const content=grid.current;
-  if(!content)return;
+  // In a pack the rectangle starts around the track list and scrolls with it.
+  const surface=event.currentTarget,content=surface.querySelector<HTMLElement>('.beat-track-list')??surface;
   pointerCleanup.current?.();
   const start={x:event.clientX,y:event.clientY},pid=event.pointerId;
   const bounds=content.getBoundingClientRect();
@@ -211,7 +228,7 @@ export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTra
    cancelAnimationFrame(frame);
    window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',end);window.removeEventListener('pointercancel',end);
    window.removeEventListener('blur',cancel);window.removeEventListener('keydown',escape,true);
-   content.classList.remove('v2-multi-selecting');
+   surface.classList.remove('v2-multi-selecting');
    pointerCleanup.current=null;setMarquee(null);
   };
   const move=(e:PointerEvent)=>{
@@ -219,7 +236,7 @@ export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTra
    latest={x:e.clientX,y:e.clientY};
    if(!moved&&Math.hypot(latest.x-start.x,latest.y-start.y)<5)return;
    e.preventDefault();
-   if(!moved){moved=true;content.classList.add('v2-multi-selecting');frame=requestAnimationFrame(tick);}
+   if(!moved){moved=true;surface.classList.add('v2-multi-selecting');frame=requestAnimationFrame(tick);}
    refresh();
   };
   const cancel=()=>{if(moved)ignoreClick.current=Date.now()+250;clean()};
@@ -264,17 +281,17 @@ export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTra
  const onDragEndCapture=(event:React.DragEvent)=>{if(drag.current){event.stopPropagation();resetDrag()}};
  const handlers={onClickCapture,onContextMenuCapture,onPointerDownCapture,onDragStartCapture,onDragOverCapture,onDropCapture,onDragEndCapture,
   onDragLeaveCapture:(event:React.DragEvent)=>{if(drag.current&&!event.currentTarget.contains(event.relatedTarget as Node|null))setDropTarget(null)},
-  onTouchStartCapture:(event:React.TouchEvent)=>{if(enabled&&cardKey(event.target))event.stopPropagation()}};
+  onTouchStartCapture:(event:React.TouchEvent)=>{if(enabled&&cardKey(event.target)&&!isTrackRow(event.target))event.stopPropagation()}};
  const menuItems=[{action:'create',group:0,label:'Create pack',Icon:FolderPlus},{action:'add',group:0,label:'Add to...',Icon:FolderInput},{action:'queue',group:0,label:'Add to queue',Icon:ListPlus},{action:'visual',group:1,label:'Edit',Icon:Pencil},{action:'publish',group:1,label:'Publish',Icon:Eye},{action:'download',group:1,label:'Download',Icon:Download},{action:'hide-home',group:2,label:'Remove from Home',Icon:EyeOff},{action:'delete',group:2,label:'Delete',Icon:Trash2}] as const;
  const editVisual=(items:HomeSelectionProjectV2[])=>{setMenu(null);setSubmenu(false);setVisualBeats(items.flatMap(p=>p.kind==='beat'?[p]:[]))};
- const available=menu?packs.filter(p=>!menu.projects.some(q=>q.kind==='pack'&&q.id===p.id)):[];
+ const available=menu?packs.filter(p=>p.id!==packId&&!menu.projects.some(q=>q.kind==='pack'&&q.id===p.id)):[];
  const ui=enabled&&createPortal(<>
   {marquee&&<div className="v2-multi-marquee" style={marquee} aria-hidden="true"/>}
   {menu&&<div ref={menuRef} className="v2-multi-menu" role="menu" aria-label="Selected project actions" style={{left:Math.max(8,Math.min(menu.x,window.innerWidth-250)),top:Math.max(8,Math.min(menu.y,window.innerHeight-345))}} onContextMenu={consume} onKeyDown={e=>{if(e.key==='Escape'){consume(e);setMenu(null)}if(e.key==='ArrowDown'||e.key==='ArrowUp'){consume(e);const nodes=Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')||[]),i=nodes.indexOf(document.activeElement as HTMLButtonElement);nodes[(i+(e.key==='ArrowDown'?1:-1)+nodes.length)%nodes.length]?.focus()}}}>
    <div className="v2-multi-menu-summary"><span className="v2-multi-stack"><Check size={14}/></span><div><strong>{menu.projects.length} projects</strong><small>{trackCount===null?'Selected projects':trackCount+' tracks selected'}</small></div></div>
    {submenu?<><button role="menuitem" type="button" onClick={()=>setSubmenu(false)}><ArrowLeft size={16}/> Existing packs</button><div className="v2-multi-pack-options">{available.map(p=><button key={p.id} role="menuitem" type="button" onClick={()=>begin('add',menu.projects,p.id)}><ProjectCoverV2 ownerId={viewerId} fileId={p.cover_file_id} title={p.title} className="v2-glass-pack-cover" fallbackPackLogo coverStyle={p.cover_style} kind="pack" projectId={p.id}/><span className="v2-glass-pack-meta"><strong>{p.title}</strong><small>{p.track_count} tracks</small></span></button>)}
    {!available.length&&<small>No other packs yet.</small>}</div></>:
-   menuItems.filter(item=>item.action==='visual'?menu.projects.every(p=>p.kind==='beat'):item.action!=='hide-home'||menu.projects.every(p=>p.kind==='beat'&&p.pack_count>0)).map(({action,group,label,Icon},i,shown)=><React.Fragment key={action}>{group!==shown[i-1]?.group&&<hr/>}<button type="button" role="menuitem" className={action==='delete'?'danger':''} disabled={action==='publish'&&!canPublish} onClick={()=>action==='add'?setSubmenu(true):action==='visual'?editVisual(menu.projects):begin(action,menu.projects)}><Icon size={16}/><span>{label}</span>{action==='add'&&<ChevronRight size={14}/>}</button></React.Fragment>)}
+   menuItems.filter(item=>item.action==='visual'?menu.projects.every(p=>p.kind==='beat'):item.action!=='hide-home'||!packId&&menu.projects.every(p=>p.kind==='beat'&&p.pack_count>0)).map(({action,group,label,Icon},i,shown)=><React.Fragment key={action}>{group!==shown[i-1]?.group&&<hr/>}<button type="button" role="menuitem" className={action==='delete'?'danger':''} disabled={action==='publish'&&!canPublish} onClick={()=>action==='add'?setSubmenu(true):action==='visual'?editVisual(menu.projects):begin(action,menu.projects)}><Icon size={16}/><span>{label}</span>{action==='add'&&<ChevronRight size={14}/>}</button></React.Fragment>)}
   </div>}
   {dialog&&<GlassDialogOverlayV2 className="v2-multi-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}><GlassDialogSurfaceV2 as="form" busy={busy} onDismiss={close} role="dialog" aria-modal="true" aria-label={menuItems.find(i=>i.action===dialog.action)?.label} onSubmit={e=>{e.preventDefault();void submit()}}>
    <header><h2>{menuItems.find(i=>i.action===dialog.action)?.label}</h2><button type="button" disabled={busy} onClick={close} aria-label="Close">×</button></header>
@@ -296,5 +313,5 @@ export function useHomeMultiSelectionV2({enabled,viewerId,projects,packs,loadTra
  // "Select" in a card's touch menu starts a selection with that project.
  const select=(key:string)=>{if(enabled&&keySet.has(key)&&!chosen.includes(key))toggle(key)};
  const touchActive=()=>enabled&&touchMode.current;
- return {grid,handlers,selected:new Set(chosen),dropTarget,count:chosen.length,ui,select,touchActive};
+ return {grid,handlers,selected:new Set(chosen),dropTarget,count:chosen.length,ui,select,touchActive,pressRow,menuRow};
 }

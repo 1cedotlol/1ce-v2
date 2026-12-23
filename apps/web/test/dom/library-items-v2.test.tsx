@@ -504,3 +504,122 @@ describe('Library Home: select',()=>{
   expect(selection()).toBe('3 selected');
  });
 });
+
+describe('Open pack: select',()=>{
+ const row=(title:string)=>button('Play '+title).closest('li');
+ const packSelection=()=>document.querySelector('.v2-pack-selected strong')?.textContent??null;
+ const openSummerPack=async()=>{
+  fireEvent.click(await findButton('Open pack Summer Pack'));
+  await findButton('Play Track One');
+ };
+ const hiddenTracks=packTracks.map(track=>({...track,library_visible:false}));
+
+ it('selects tracks with Ctrl+click, without playing, also the ones that are not on Home',async()=>{
+  serveApi({['GET /api/library/files/pack-tracks/'+PACK_ID]:{body:{beats:hiddenTracks}}});
+  const {onPlaybackChange}=renderLibrary();
+  await openSummerPack();
+  onPlaybackChange.mockClear();
+  fireEvent.click(button('Play Track One'),{ctrlKey:true});
+  expect(packSelection()).toBe('1');
+  fireEvent.click(button('Play Track Two'),{shiftKey:true});
+  expect(packSelection()).toBe('2');
+  expect(row('Track One')?.getAttribute('data-v2-selected')).toBe('true');
+  expect(row('Track Two')?.getAttribute('data-v2-selected')).toBe('true');
+  expect(audio()?.getAttribute('src')??null).toBeNull();
+  fireEvent.keyDown(button('Play Track Two'),{key:'Escape'});
+  expect(packSelection()).toBeNull();
+  fireEvent.keyDown(button('Play Track Two'),{key:'a',ctrlKey:true});
+  expect(packSelection()).toBe('2');
+ });
+
+ it('plays on a plain click and clears the selection',async()=>{
+  serveApi();
+  renderLibrary();
+  await openSummerPack();
+  fireEvent.click(button('Play Track One'),{ctrlKey:true});
+  fireEvent.click(button('Play Track Two'));
+  expect(packSelection()).toBeNull();
+  await waitFor(()=>expect(audio()?.getAttribute('src')).toBe(audioSource(202)));
+ });
+
+ it('never carries a selection between Home and a pack',async()=>{
+  serveApi();
+  renderLibrary();
+  fireEvent.click(await findButton('Open beat Night Drive'),{ctrlKey:true});
+  await openSummerPack();
+  expect(packSelection()).toBeNull();
+  fireEvent.click(button('Play Track One'),{ctrlKey:true});
+  fireEvent.click(button('Back to Home'));
+  await findButton('Open pack Summer Pack');
+  expect(selection()).toBeNull();
+  await openSummerPack();
+  expect(packSelection()).toBeNull();
+ });
+
+ it('edits the selected tracks together and updates the open list',async()=>{
+  const color='moss';
+  let saved=false;
+  const patch:Route=()=>{saved=true;return {body:{ok:true}};};
+  const api=serveApi({
+   ['GET /api/library/files/pack-tracks/'+PACK_ID]:()=>({body:{beats:hiddenTracks.map(track=>({...track,cover_style:saved?{color,template:null,showTitle:true}:null}))}}),
+   ['PATCH /api/library/projects/beat/'+TRACK1_ID]:patch,
+   ['PATCH /api/library/projects/beat/'+TRACK2_ID]:patch
+  });
+  renderLibrary();
+  await openSummerPack();
+  fireEvent.click(button('Play Track One'),{ctrlKey:true});
+  fireEvent.click(button('Play Track Two'),{ctrlKey:true});
+  fireEvent.contextMenu(button('Play Track Two'));
+  const menu=await screen.findByRole('menu',{name:'Selected project actions'});
+  expect(within(menu).getAllByRole('menuitem').map(item=>item.textContent)).toEqual(['Create pack','Add to...','Add to queue','Edit','Publish','Download','Delete']);
+  fireEvent.click(within(menu).getByRole('menuitem',{name:'Edit'}));
+  const dialog=await screen.findByRole('dialog',{name:'Edit'});
+  expect(within(dialog).getByText('2 beats selected')).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button',{name:'Moss'}));
+  fireEvent.click(within(dialog).getByRole('button',{name:'Apply to 2 beats'}));
+  await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Edit'})).toBeNull());
+  for(const id of [TRACK1_ID,TRACK2_ID]){
+   const calls=api.calls('PATCH','/api/library/projects/beat/'+id);
+   expect(calls).toHaveLength(1);
+   expect(JSON.stringify(calls[0].body)).toContain(color);
+  }
+  expect(packSelection()).toBeNull();
+  expect(trackOrder()).toEqual(['Play Track One','Play Track Two']);
+  // The next Edit starts from what was just saved.
+  fireEvent.keyDown(button('Play Track Two'),{key:'a',ctrlKey:true});
+  fireEvent.contextMenu(button('Play Track One'));
+  fireEvent.click(await screen.findByRole('menuitem',{name:'Edit'}));
+  expect(within(await screen.findByRole('dialog',{name:'Edit'})).getByRole('button',{name:'Moss'}).getAttribute('aria-pressed')).toBe('true');
+ });
+
+ it('keeps the menu of one track for a right click outside the selection',async()=>{
+  serveApi();
+  renderLibrary();
+  await openSummerPack();
+  fireEvent.click(button('Play Track One'),{ctrlKey:true});
+  fireEvent.contextMenu(button('Play Track Two'));
+  expect(screen.queryByRole('menu',{name:'Selected project actions'})).toBeNull();
+  expect(await screen.findByRole('menuitem',{name:/^Remove from pack/i})).toBeTruthy();
+  expect(packSelection()).toBeNull();
+ });
+
+ it('starts a touch selection from the track menu and then taps toggle tracks',async()=>{
+  serveApi();
+  renderLibrary();
+  await openSummerPack();
+  const touch=(target:Element)=>{
+   for(const type of ['pointerdown','pointerup'])fireEvent(target,new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:1,pointerType:'touch',isPrimary:true,button:0}));
+  };
+  touch(button('Play Track One'));
+  fireEvent.contextMenu(button('Play Track One'));
+  fireEvent.click(await screen.findByRole('menuitem',{name:'Select'}));
+  expect(packSelection()).toBe('1');
+  touch(button('Play Track Two'));
+  fireEvent.click(button('Play Track Two'),{detail:1});
+  expect(packSelection()).toBe('2');
+  touch(button('Play Track One'));
+  fireEvent.click(button('Play Track One'),{detail:1});
+  expect(packSelection()).toBe('1');
+  expect(audio()?.getAttribute('src')??null).toBeNull();
+ });
+});

@@ -153,3 +153,33 @@ describe('Pack track list: mouse and read-only lists',()=>{
   expect(reordering()).toBe(false);
  });
 });
+
+describe('Pack track list: selection',()=>{
+ it('gives the click to the selection before playing',()=>{
+  const onSelect=vi.fn(()=>true);
+  const list=renderList({onSelect,selected:new Set(['beat:t2'])});
+  fireEvent.click(play('One'),{detail:1});
+  expect(onSelect).toHaveBeenCalledTimes(1);
+  expect(list.onPlay).not.toHaveBeenCalled();
+  expect(play('Two').closest('li')?.getAttribute('data-v2-selected')).toBe('true');
+  expect(play('One').closest('li')?.getAttribute('data-v2-selected')).toBeNull();
+ });
+
+ it('reorders with the mouse without touching the selection',()=>{
+  const onSelect=vi.fn(()=>true);
+  const list=renderList({onSelect,selected:new Set(['beat:t1','beat:t2'])});
+  const one=play('One');
+  send(one,'pointerdown',{pointerType:'mouse'});
+  send(one,'pointermove',{pointerType:'mouse',y:85});
+  send(one,'pointerup',{pointerType:'mouse',y:85});
+  fireEvent.click(one,{detail:1});
+  expect(list.onReorder).toHaveBeenCalledWith('t1','t2');
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(list.onPlay).not.toHaveBeenCalled();
+ });
+
+ it('stays a plain list when nobody can select (share link page)',()=>{
+  renderList();
+  expect(document.querySelector('[data-v2-home-project]')).toBeNull();
+ });
+});

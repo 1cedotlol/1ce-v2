@@ -73,7 +73,8 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
  const player=useLibraryPlayerV2({userId,openedBeat,setOpenedBeat,detailOrigin,openRequest,playRequest,queueRequest,detailRequest,setDetailPending,setDetailError,setActionError,onPlayerVisibility,onPlaybackChange});
  const pack=useLibraryPackV2({userId,viewerName,active,packImport,profileRouteKey,ownPackCache,detailOrigin,detailRequest,setDetailOrigin,setOpenedBeat,setDetailPending,setDetailError,setQueue:player.setQueue,copyProjectLink});
  const {published,saved,status:flagsStatus,error:flagsError,refresh:retryFlags,toggleSaved,togglePublished}=useProjectFlagsV2();
- const {multi}=useLibraryMultiV2({userId,active,openedPack:pack.openedPack,openedBeat,loadedViewerId:home.loadedViewerId,shownPacks:home.shownPacks,shownBeats:home.shownBeats,allPacks:home.visibleData.packs,flagsReady:flagsStatus==='ready',player,setOpenedTracks:pack.setOpenedTracks,setOpenedBeat,setOpenedPack:pack.setOpenedPack,setData:home.setData});
+ const packShown=Boolean(pack.openedPack&&(detailOrigin==='home'?active:detailOrigin==='profile'&&profileRouteKey!==null));
+ const {multi}=useLibraryMultiV2({userId,active,openedPack:pack.openedPack,packShown,openedTracks:pack.openedTracks,openedBeat,loadedViewerId:home.loadedViewerId,shownPacks:home.shownPacks,shownBeats:home.shownBeats,allBeats:home.visibleData.beats,allPacks:home.visibleData.packs,flagsReady:flagsStatus==='ready',player,setOpenedTracks:pack.setOpenedTracks,setOpenedBeat,setOpenedPack:pack.setOpenedPack,setData:home.setData});
  const {data,setData,loadedViewerId,loading,error,reload,visibleData,standaloneBeats,folders,shownPacks,shownBeats,activeFolder,setActiveFolder,folderSize,empty,folderBusy,deleteFolder,removeFromFolder}=home;
  const {current,setCurrent,currentRef,queue,setQueue,playing,setPlaying,activePackId,setActivePackId,elapsed,setElapsed,duration,setDuration,playerError,setPlayerError,popup,setPopup,playerDock,audioRef,audioSrc,audioLoop,setAudioLoop,playerSurfaces,volume,setVolume,muted,setMuted,shuffle,setShuffle,repeat,setRepeat,preview,previewClock,waveBars,coverUrl,dockDiscColor,currentTrackKey,openedIsCurrent,openedCoverUrl,toggle,choose,addToQueue,next,previous,playPack,togglePreview,countPreview,canCountPreview,advanceAutomatically,replaceTrackAudio,reset:resetPlayer}=player;
  const {openedPack,setOpenedPack,openedTracks,setOpenedTracks,packLoading,packError,packMetadata,packCopyStatus,packUploading,packUploadProgress,packUploadError,packFileInput,packOrderPending,packOrderError,packRemoveError,packBusy,canEditOpenedPack,visibleImport,openPack,closePack,copyOpenedPackLink,removeBeatFromOpenedPack,reorderOpenedPack,addPackFiles,resetPanels}=pack;
@@ -295,7 +296,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
   homeVisible={homeVisibility(beat)}
   onRemoveFromPack={position.packId===openedPack?.id&&canEditOpenedPack&&!packBusy&&openedTracks.some(item=>item.id===beat.id)?()=>{setContextBeat(null);void removeBeatFromOpenedPack(beat)}:undefined}
   onRemoveFromFolder={beat.owner_id===userId&&activeFolder&&!folderBusy?()=>void removeFromFolder('beat',beat.id):undefined}
-  onSelect={!position.packId&&multi.touchActive()?()=>{setContextBeat(null);multi.select(homeProjectKeyV2({kind:'beat',id:beat.id}))}:undefined}
+  onSelect={multi.touchActive()?()=>{setContextBeat(null);multi.select(homeProjectKeyV2({kind:'beat',id:beat.id}))}:undefined}
   onAction={action=>{
    if(beat.owner_id!==userId)return;
    showProjectAction(action,{...withSongFields(beat),kind:'beat'});
@@ -317,7 +318,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
    audioRef={audioRef} loop={audioLoop} onLoop={setAudioLoop} onReplaced={audioFileId=>replaceTrackAudio(playingTrack.owner_id??userId??0,playingTrack.id,audioFileId)}
    onMakeVideo={range=>{audioRef.current?.pause();navigate('/app/upload',{state:{oneceFromPath:window.location.pathname,oneceVideo:{ownerId:playingTrack.owner_id??userId??0,audioFileId:playingTrack.audio_file_id,title:playingTrack.title,start:range.start,end:range.end}}});}}/>:null}/>;
  };
- const packDetail=openedPack?<LibraryPackDetailV2 pack={pack} player={player} detailOrigin={detailOrigin} userId={userId} flagsStatus={flagsStatus} saved={saved}
+ const packDetail=openedPack?<LibraryPackDetailV2 pack={pack} player={player} multi={multi} detailOrigin={detailOrigin} userId={userId} flagsStatus={flagsStatus} saved={saved}
   onBack={closeProjectDetails} onEdit={project=>showProjectAction('edit',{...project,kind:'pack'})}
   onShare={project=>{if(project.owner_id===userId)setShareProject({kind:'pack',id:project.id,title:project.title});else void copyOpenedPackLink(project);}}
   onSave={project=>{setActionError('');void toggleSaved(project.owner_id,'pack',project.id).catch(error=>setActionError(error instanceof Error?error.message:'Unable to save pack'));}}
