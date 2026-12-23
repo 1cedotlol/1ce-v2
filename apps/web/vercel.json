@@ -79,6 +79,17 @@
       "destination": "https://1ce-v2-production.up.railway.app/api/publishing/tiktok-media"
     },
     {
+      "source": "/shared/:token",
+      "has": [
+        { "type": "header", "key": "user-agent", "value": ".*(facebookexternalhit|Facebot|meta-external|WhatsApp/|Twitterbot|TelegramBot|Discordbot|Slackbot|Slack-ImgProxy|LinkedInBot|Pinterestbot|redditbot|SkypeUriPreview|vkShare|Snap URL Preview|Cardyb|Mastodon|Iframely|Embedly).*" }
+      ],
+      "destination": "/api/share?token=:token"
+    },
+    {
+      "source": "/shared/:token/card.jpg",
+      "destination": "/api/share?token=:token&card=1"
+    },
+    {
       "source": "/((?!assets/).*)",
       "destination": "/index.html"
     }

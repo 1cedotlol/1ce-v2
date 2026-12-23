@@ -1,0 +1,11 @@
+body{margin:0;background:#000}
+.card{position:relative;width:1200px;height:630px;overflow:hidden;display:grid;place-items:center;
+ background:radial-gradient(90% 120% at 50% 42%,hsl(var(--ch) var(--cs) 34%) 0%,hsl(var(--ch) var(--cs) 19%) 55%,hsl(var(--ch) var(--cs) 9%) 100%)}
+.card .disc{width:530px;height:530px;border-radius:50%;filter:drop-shadow(0 26px 40px #0009)}
+.card .v2-item-cover{position:relative;width:100%;height:100%;overflow:hidden}
+.card .disc .v2-item-cover{border-radius:50%}
+.card .v2-pack-sleeve{width:470px;height:470px;left:-46px;filter:drop-shadow(0 26px 40px #0009)}
+.card .v2-pack-sleeve .v2-item-cover{border-radius:26px}
+.card .v2-pack-sleeve>.v2-pack-sleeve-record{transform:translateX(28%)!important;transition:none}
+/* These two draw their own disc, so nothing slides out to the right. */
+.card:is(.boss-pack-acrilico-brilho,.boss-pack-mecanico-giro) .v2-pack-sleeve{left:0}

@@ -13,9 +13,11 @@
     "allowJs": false,
     "skipLibCheck": true,
     "noEmit": true,
-    "allowImportingTsExtensions": true
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true
   },
   "include": [
-    "src"
+    "src",
+    "api"
   ]
 }
