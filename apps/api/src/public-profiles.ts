@@ -58,6 +58,15 @@ const selectProjects=`SELECT pub.kind,pub.project_id AS id,pub.user_id AS owner_
 // Link tokens are the only credential for a shared preview. Removing the row,
 // turning the project's link off or changing its password revokes the page and
 // every media request made with the same token (see project-sharing.ts).
+// The name the public profile page shows. An account name that is itself an
+// e-mail address is never exposed.
+const publicAuthorName=(row:Record<string,unknown>|undefined):string|null=>{
+ for(const value of [row?.name,row?.username]){
+  const name=typeof value==='string'?value.trim():'';
+  if(name&&!/\S@\S/.test(name))return name;
+ }
+ return null;
+};
 const unlockKeyOf=(req:IncomingMessage)=>new URL(req.url||'/','http://localhost').searchParams.get('k');
 const sendLocked=(res:ServerResponse,status:'missing'|'locked',missing:string)=>
  status==='locked'?send(res,401,{error:'Password required',passwordRequired:true}):send(res,404,{error:missing});
@@ -114,6 +123,28 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
    project:{...project,cover_style:styles.project,tracks:project.tracks.map(track=>({...track,cover_style:styles.tracks.get(track.id)??null,download:downloads[track.id]===true}))},
    link:{downloads:access.settings.downloads,comments:access.settings.comments,protected:!!access.settings.passwordHash}
   });return true;
+ }
+ // T188: title and cover for link-preview robots (Instagram, WhatsApp...). Same
+ // gate as the manifest above, but it never records an open: a robot is not a
+ // visitor and must not notify the owner.
+ if(parts.length===5&&parts[2]==='shared'&&parts[4]==='preview'&&req.method==='GET'){
+  const share=await resolveShareTokenV2(pool,parts[3],unlockKeyOf(req));
+  if(share.status!=='ok'){sendLocked(res,share.status,'Shared project not found');return true;}
+  const {ownerId,kind,projectId,tokenHash}=share.access;
+  const project=await resolvePlayableProject(pool,{ownerId,viewerId:null,kind,projectId,shareTokenHash:tokenHash});
+  if(!project){send(res,404,{error:'Shared project not found'});return true;}
+  const [styles,owner]=await Promise.all([
+   coverStylesFor(pool,ownerId,kind,projectId,kind==='beat'?[projectId]:[]),
+   pool.query('SELECT name,username FROM account_users WHERE id=$1',[ownerId])
+  ]);
+  send(res,200,{preview:{
+   id:project.id,owner_id:ownerId,kind,title:project.title,
+   author:publicAuthorName(owner.rows[0]),
+   // Beats have no stored BPM yet; the field is part of the contract for when they do.
+   bpm:null,
+   track_count:kind==='pack'?project.tracks.length:null,
+   cover_file_id:project.cover_file_id,cover_style:styles.project
+  }});return true;
  }
  if(parts.length===6&&parts[2]==='shared'&&req.method==='GET'&&(parts[4]==='audio'||parts[4]==='cover')&&/^\d+$/.test(parts[5])){
   const share=await resolveShareTokenV2(pool,parts[3],unlockKeyOf(req));

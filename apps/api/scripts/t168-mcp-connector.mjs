@@ -473,6 +473,10 @@ const fresh=await opens(pitch,[forBen,forZoe,'z'.repeat(43)]);
 eq(fresh.status,200);
 same(fresh.json.links[0],{token:forBen,found:true,active:true,opens:0,lastOpenedAt:null,plays:0,lastPlayedAt:null,downloads:0});
 eq(fresh.json.links[2].found,false);eq(fresh.json.links[2].active,false);
+// T188: a link-preview robot reads the title without counting as an open.
+const robot=await call('GET',`/api/public/shared/${forBen}/preview`);
+eq(robot.status,200);eq(robot.json.preview.id,nightDrive);eq(robot.json.preview.kind,'beat');eq(robot.json.preview.track_count,null);
+eq((await opens(pitch,[forBen])).json.links[0].opens,0,'a preview is not an open');
 // Someone opens and plays Ben's link; the owner's own visit is not counted.
 eq((await call('GET',`/api/public/shared/${forBen}`)).status,200);
 eq((await call('GET',`/api/public/shared/${forBen}`,web(alice))).status,200);
