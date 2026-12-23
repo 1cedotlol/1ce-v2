@@ -33,7 +33,7 @@ export default function ProjectCardV2({id,project,ownerId,variant,secondary,play
  const discSpinning=disc&&(spinning??playing);
  const sleevePlaying=!disc&&playing;
  const sleeveCurrent=!disc&&(packCurrent??playing);
- const merge=useProjectMergeCardV2({kind:project.kind,id:project.id,title:project.title,ownerId:ownerId??project.owner_id??0,coverFileId:project.cover_file_id},mergeEnabled);
+ const merge=useProjectMergeCardV2({kind:project.kind,id:project.id,title:project.title,ownerId:ownerId??project.owner_id??0,coverFileId:project.cover_file_id,coverStyle:project.cover_style},mergeEnabled);
  const art=<ProjectCoverV2 ownerId={ownerId??project.owner_id} fileId={project.cover_file_id} title={project.title} className={(library?'v2-item-cover':'onece-profile-project-cover')+(disc?' v2-project-disc-media':'')} alt={library?project.title+' cover':''} fallbackLogo={disc} fallbackPackLogo={!disc} coverStyle={project.cover_style} kind={project.kind} projectId={project.id} playing={playing} animateOnHover={library}/>;
  const play=onPlay?<button type="button" className={library?'v2-card-play':'v2-card-play onece-profile-project-play'} aria-label={(playing?'Pause ':'Play ')+project.title} title={playing?'Pause':'Play'} onClick={event=>{event.stopPropagation();onPlay()}}>{playing?<PauseIcon/>:<PlayIcon/>}</button>:null;
  return <article id={id} className={(library?'v2-library-card':'onece-profile-project')+(onOpen?' v2-project-openable':'')+(merge.draggable?' v2-merge-card':'')+(merge.source?' v2-merge-source':'')+(merge.target?' v2-merge-target':'')+(fileOver?' v2-version-drop':'')+(className?' '+className:'')+(selected?' v2-multi-selected':'')}

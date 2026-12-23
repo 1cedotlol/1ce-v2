@@ -30,6 +30,7 @@ const packTracks=[
  {id:TRACK1_ID,title:'Track One',audio_file_id:201,cover_file_id:null,pack_count:1},
  {id:TRACK2_ID,title:'Track Two',audio_file_id:202,cover_file_id:null,pack_count:1}
 ];
+const addedTrack={id:BEAT_ID,title:'Night Drive',audio_file_id:101,cover_file_id:null,pack_count:1};
 const manifest=(kind:'beat'|'pack',id:string,title:string,tracks:{id:string;title:string;audio_file_id:number}[])=>({
  project:{id,kind,owner_id:OWNER,title,cover_file_id:null,
   tracks:tracks.map(({id,title,audio_file_id})=>({id,title,audio_file_id,owner_id:OWNER,cover_file_id:null}))}
@@ -195,6 +196,80 @@ describe('Library Home: open a pack',()=>{
   fireEvent.click(button('Back to Home'));
   await findButton('Open pack Summer Pack');
   expect(lastArg(view.onHomePackVisibility)).toBe(false);
+ });
+
+ it('shows the tracks when the library changes while the pack is loading',async()=>{
+  const first=heldRoute();
+  let reads=0;
+  serveApi({['GET /api/library/files/pack-tracks/'+PACK_ID]:()=>++reads===1?first.route():{body:{beats:[...packTracks,addedTrack]}}});
+  renderLibrary();
+  fireEvent.click(await findButton('Open pack Summer Pack'));
+  act(()=>notifyV2DataChanged(['library'],OWNER));
+  await findButton('Play Night Drive');
+  await first.release({body:{beats:packTracks}});
+  expect(trackOrder()).toEqual(['Play Track One','Play Track Two','Play Night Drive']);
+  expect(screen.getByText('3 tracks')).toBeTruthy();
+ });
+
+ it('shows the tracks when the window gets focus while the pack is loading',async()=>{
+  const tracks=heldRoute();
+  serveApi({['GET /api/library/files/pack-tracks/'+PACK_ID]:tracks.route});
+  renderLibrary();
+  fireEvent.click(await findButton('Open pack Summer Pack'));
+  act(()=>{window.dispatchEvent(new Event('focus'));});
+  await tracks.release({body:{beats:packTracks}});
+  expect(trackOrder()).toEqual(['Play Track One','Play Track Two']);
+ });
+
+ it('keeps the tracks when the Home reload ends after the pack read',async()=>{
+  const reload=heldRoute();
+  let reads=0;
+  serveApi({
+   'GET /api/library/files/items':()=>++reads===1?{body:homeBody()}:reload.route(),
+   ['GET /api/library/files/pack-tracks/'+PACK_ID]:{body:{beats:[...packTracks,addedTrack]}}
+  });
+  renderLibrary();
+  await findButton('Open pack Summer Pack');
+  act(()=>notifyV2DataChanged(['library'],OWNER));
+  fireEvent.click(button('Open pack Summer Pack'));
+  await findButton('Play Night Drive');
+  await reload.release({body:{...homeBody(),beats:homeBody().beats.filter(beat=>beat.id!==BEAT_ID)}});
+  expect(trackOrder()).toEqual(['Play Track One','Play Track Two','Play Night Drive']);
+ });
+
+ it('adds a new track to the pack that is already open and keeps the list if the read fails',async()=>{
+  let reply:Reply={body:{beats:packTracks}};
+  const api=serveApi({['GET /api/library/files/pack-tracks/'+PACK_ID]:()=>reply});
+  renderLibrary();
+  fireEvent.click(await findButton('Open pack Summer Pack'));
+  await findButton('Play Track One');
+  reply={body:{beats:[...packTracks,addedTrack]}};
+  act(()=>notifyV2DataChanged(['library'],OWNER));
+  await findButton('Play Night Drive');
+  reply={status:500};
+  act(()=>notifyV2DataChanged(['library'],OWNER));
+  await waitFor(()=>expect(api.calls('GET','/api/library/files/pack-tracks/'+PACK_ID)).toHaveLength(3));
+  await act(async()=>{});
+  expect(trackOrder()).toEqual(['Play Track One','Play Track Two','Play Night Drive']);
+  expect(screen.queryByText('Unable to load pack')).toBeNull();
+ });
+
+ it('does not bring a removed track back when an older read ends later',async()=>{
+  const older=heldRoute();
+  let reads=0;
+  serveApi({
+   ['GET /api/library/files/pack-tracks/'+PACK_ID]:()=>++reads===2?older.route():{body:{beats:reads===1?packTracks:[packTracks[1]]}},
+   ['DELETE /api/library/projects/pack/'+PACK_ID+'/beat/'+TRACK1_ID]:{body:{ok:true}}
+  });
+  renderLibrary();
+  fireEvent.click(await findButton('Open pack Summer Pack'));
+  await findButton('Play Track One');
+  act(()=>notifyV2DataChanged(['library'],OWNER));
+  fireEvent.contextMenu(button('Play Track One'));
+  fireEvent.click(await screen.findByRole('menuitem',{name:'Remove from pack'}));
+  await waitFor(()=>expect(trackOrder()).toEqual(['Play Track Two']));
+  await older.release({body:{beats:packTracks}});
+  expect(trackOrder()).toEqual(['Play Track Two']);
  });
 
  it('moves a pack track with the keyboard and saves the new order',async()=>{
@@ -376,6 +451,31 @@ describe('Project opened from a Profile',()=>{
   const {update}=renderLibrary({profileRouteKey:'owner'});
   update({openRequest:{ownerId:OWNER,kind:'beat',id:BEAT_ID,nonce:1}});
   await waitFor(()=>expect(template('.v2-beat-template')).toBe(discStyle.template));
+ });
+});
+
+describe('Library Home: Add to',()=>{
+ const packStyle={template:'boss-pack-acrilico-brilho',color:'moss'};
+ const styledHome=()=>({...homeBody(),packs:[{...homeBody().packs[0],cover_style:packStyle}]});
+ const thumbnail=(row:HTMLElement)=>row.querySelector('.v2-glass-pack-cover [data-tpl]')?.getAttribute('data-tpl');
+
+ it('shows the chosen cover of each pack',async()=>{
+  serveApi({'GET /api/library/files/items':{body:styledHome()}});
+  renderLibrary();
+  fireEvent.contextMenu(await findButton('Open beat Night Drive'));
+  fireEvent.click(await screen.findByRole('menuitem',{name:/^Add to\.\.\./}));
+  const dialog=await screen.findByRole('dialog',{name:'Add to'});
+  expect(thumbnail(within(dialog).getByRole('button',{name:/Summer Pack/}))).toBe(packStyle.template);
+ });
+
+ it('shows the chosen cover of each pack for several selected beats',async()=>{
+  serveApi({'GET /api/library/files/items':{body:styledHome()}});
+  renderLibrary();
+  fireEvent.click(await findButton('Open beat Night Drive'),{ctrlKey:true});
+  fireEvent.click(button('Open beat Low Tide'),{ctrlKey:true});
+  fireEvent.contextMenu(button('Open beat Low Tide'));
+  fireEvent.click(await screen.findByRole('menuitem',{name:/^Add to\.\.\./}));
+  expect(thumbnail(screen.getByRole('menuitem',{name:/Summer Pack/}))).toBe(packStyle.template);
  });
 });
 
