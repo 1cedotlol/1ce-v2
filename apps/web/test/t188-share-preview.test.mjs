@@ -20,6 +20,12 @@ async function run(query,routes){
 }
 const answer=(preview,status=200)=>Response.json({preview},{status});
 
+test('T188 the published function can find the template list',()=>{
+ // Vercel compiles api/share.ts to .js; without this its import still says .ts and the function dies.
+ const {compilerOptions}=JSON.parse(readFileSync(new URL('../tsconfig.json',import.meta.url),'utf8'));
+ assert.equal(compilerOptions.rewriteRelativeImportExtensions,true);
+});
+
 test('T188 every template has a card in every colour, and no card is left over',()=>{
  const wanted=COVER_TEMPLATES_V2.flatMap(entry=>COVER_PALETTE_V2.map(color=>entry.id+'-'+color.id+'.jpg')).sort();
  assert.deepEqual(readdirSync(cards).sort(),wanted,'run node scripts/share-cards/build.mjs');
