@@ -12,6 +12,10 @@ type Props={
  onOpen:(beat:LibraryBeatV2)=>void;
  onMenu:(event:React.MouseEvent,beat:LibraryBeatV2)=>void;
  onReorder?:(fromId:string,toId:string)=>void;
+ /** T190: selected tracks as 'beat:<id>'. */
+ selected?:ReadonlySet<string>;
+ /** T190: true when the click selects the track instead of playing it. */
+ onSelect?:(event:React.MouseEvent,beat:LibraryBeatV2)=>boolean;
  /** T144: replaces the "•••" open button (share link page: per-track download). */
  renderAction?:(beat:LibraryBeatV2)=>React.ReactNode;
 };
@@ -37,7 +41,7 @@ const measureRows=(list:HTMLOListElement)=>Array.from(list.children,row=>{
  return {top:rect.top,height:rect.height};
 });
 
-export default function PackTrackListV2({tracks,current,playing,reorderDisabled,onPlay,onOpen,onMenu,onReorder,renderAction}:Props){
+export default function PackTrackListV2({tracks,current,playing,reorderDisabled,onPlay,onOpen,onMenu,onReorder,selected,onSelect,renderAction}:Props){
  const list=useRef<HTMLOListElement|null>(null);
  const drag=useRef<Drag|null>(null);
  const hold=useRef<Hold|null>(null);
@@ -108,11 +112,12 @@ export default function PackTrackListV2({tracks,current,playing,reorderDisabled,
 
  return <ol className={'beat-track-list'+(visiblePreview?' v2-track-reordering':'')} ref={list}>{tracks.map((beat,index)=>{
   const active=current?.id===beat.id&&current?.owner_id===beat.owner_id;
+  const chosen=Boolean(selected?.has('beat:'+beat.id));
   const lifted=visiblePreview?.from===index;
   const followingPointer=lifted&&!visiblePreview.settling;
   const offset=visiblePreview?packTrackRowOffsetV2(visiblePreview.boxes,visiblePreview.from,visiblePreview.to,index):0;
-  const rowClass=[active?'beat-track-active':'',lifted?'v2-track-lifted':'',followingPointer?'v2-track-following-pointer':''].filter(Boolean).join(' ');
-  return <li key={beat.id} className={rowClass}
+  const rowClass=[active?'beat-track-active':'',chosen?'v2-multi-selected':'',lifted?'v2-track-lifted':'',followingPointer?'v2-track-following-pointer':''].filter(Boolean).join(' ');
+  return <li key={beat.id} className={rowClass} data-v2-home-project={onSelect?'beat:'+beat.id:undefined} data-v2-selected={chosen?'true':undefined}
    onContextMenu={event=>{
     // A long press during a touch hold opens the menu only when the finger lifts in place.
     if(hold.current||drag.current?.touch){
@@ -130,7 +135,7 @@ export default function PackTrackListV2({tracks,current,playing,reorderDisabled,
     title={reorderable?'Drag to reorder or use the arrow keys':undefined}
     onClick={event=>{
      if(suppressClick.current&&event.detail>0){suppressClick.current=false;return;}
-     onPlay(beat);
+     if(!onSelect?.(event,beat))onPlay(beat);
     }}
     onKeyDown={event=>{
      if(event.key==='Escape'&&drag.current){

@@ -1,5 +1,6 @@
-// Multi-selection glue for the Home grid: turns the visible cards into the
-// selection hook's projects, loads pack tracks and runs queue/download/batch.
+// Multi-selection glue for the Home grid and the user's own open pack (T190):
+// turns the visible cards or tracks into the selection hook's projects, loads
+// pack tracks and runs queue/download/batch.
 import {useRef,type Dispatch,type MutableRefObject,type SetStateAction} from 'react';
 import type {BulkVisualItemV2} from './bulk-visual-v2';
 import {apiBase,apiFetch} from './api-client-v2';
@@ -12,14 +13,19 @@ import type {LibraryBeatV2,LibraryPackV2,LibraryProjectsV2} from './project-read
 
 type BeatItem=LibraryBeatV2;
 
-export function useLibraryMultiV2({userId,active,openedPack,openedBeat,loadedViewerId,shownPacks,shownBeats,allPacks,flagsReady,player,setOpenedTracks,setOpenedBeat,setOpenedPack,setData}:{
+export function useLibraryMultiV2({userId,active,openedPack,packShown,openedTracks,openedBeat,loadedViewerId,shownPacks,shownBeats,allBeats,allPacks,flagsReady,player,setOpenedTracks,setOpenedBeat,setOpenedPack,setData}:{
  userId?:number;
  active:boolean;
  openedPack:LibraryPackV2|null;
+ /** The open pack is on screen, on Home or on the profile. */
+ packShown:boolean;
+ openedTracks:BeatItem[];
  openedBeat:BeatItem|null;
  loadedViewerId:number|null;
  shownPacks:LibraryPackV2[];
  shownBeats:BeatItem[];
+ /** Every beat of the user, also the ones that are only in packs. */
+ allBeats:BeatItem[];
  allPacks:LibraryPackV2[];
  flagsReady:boolean;
  player:{
@@ -39,7 +45,16 @@ export function useLibraryMultiV2({userId,active,openedPack,openedBeat,loadedVie
  setData:Dispatch<SetStateAction<LibraryProjectsV2>>;
 }){
  const multiViewer=useRef(userId);multiViewer.current=userId;
- const multiProjects:HomeSelectionProjectV2[]=[...shownPacks.map(p=>({...p,kind:'pack' as const})),...shownBeats.map(b=>({...b,kind:'beat' as const}))];
+ // A pack opened from the profile lends its cover to tracks without one, so the
+ // cover fields come from the user's own row.
+ const ownCover=(track:BeatItem)=>{
+  const row=allBeats.find(beat=>beat.id===track.id);
+  return row?{...track,cover_file_id:row.cover_file_id,cover_style:row.cover_style}:track;
+ };
+ const ownPack=openedPack&&openedPack.owner_id===userId?openedPack:null;
+ const multiProjects:HomeSelectionProjectV2[]=openedPack
+  ?openedTracks.filter(b=>b.owner_id===userId).map(b=>({...ownCover(b),kind:'beat' as const}))
+  :[...shownPacks.map(p=>({...p,kind:'pack' as const})),...shownBeats.map(b=>({...b,kind:'beat' as const}))];
  const loadMultiTracks=async(projects:HomeSelectionProjectV2[],signal:AbortSignal)=>{
   const beats:BeatItem[]=[];
   for(const project of projects){
@@ -82,7 +97,7 @@ export function useLibraryMultiV2({userId,active,openedPack,openedBeat,loadedVie
    }
   }
  };
- // Bulk visual edit (T181): the grid, the player and the queue change at once.
+ // Bulk visual edit (T181): the grid, the open pack, the player and the queue change at once.
  const onVisualSaved=(items:BulkVisualItemV2[])=>{
   const saved=new Map(items.map(item=>[item.id,{cover_file_id:item.coverFileId,cover_style:item.style}]));
   const restyle=<T extends {id:string;owner_id:number}>(beat:T):T=>beat.owner_id===userId&&saved.has(beat.id)?{...beat,...saved.get(beat.id)}:beat;
@@ -91,6 +106,6 @@ export function useLibraryMultiV2({userId,active,openedPack,openedBeat,loadedVie
   player.setCurrent(previous=>previous&&restyle(previous));
   player.setQueue(previous=>previous.map(restyle));
  };
- const multi=useHomeMultiSelectionV2({enabled:Boolean(active&&userId&&!openedPack&&!openedBeat&&loadedViewerId===Number(userId)),viewerId:userId,projects:multiProjects,packs:allPacks,loadTracks:loadMultiTracks,run:runMulti,canPublish:flagsReady,onVisualSaved});
+ const multi=useHomeMultiSelectionV2({enabled:Boolean(userId&&!openedBeat&&loadedViewerId===Number(userId)&&(openedPack?ownPack&&packShown:active)),packId:openedPack?.id??null,viewerId:userId,projects:multiProjects,packs:allPacks,loadTracks:loadMultiTracks,run:runMulti,canPublish:flagsReady,onVisualSaved});
  return {multi,multiProjects,loadMultiTracks,runMulti};
 }
