@@ -5,7 +5,7 @@ import {apiBase,apiFetch} from './api-client-v2';
 import './project-merge-drag-v2.css';
 import {GlassDialogOverlayV2,GlassDialogSurfaceV2} from './glass-dialog-v2';
 
-export type MergeProjectV2={id:string;kind:'beat'|'pack';title:string;ownerId:number;coverFileId?:number|null};
+export type MergeProjectV2={id:string;kind:'beat'|'pack';title:string;ownerId:number;coverFileId?:number|null;coverStyle?:unknown};
 type MergePlanV2=
  |{type:'pair';firstBeatId:string;secondBeatId:string}
  |{type:'add';targetPackId:string;sourceKind:'beat'|'pack';sourceId:string};
@@ -171,7 +171,7 @@ export function ProjectMergeDragProviderV2({viewerId,children}:{viewerId?:number
  const context:MergeContextV2={viewerId:id,active,targetKey,busy,begin,over,leave,drop,end:resetDrag,touchStart,suppressClick};
  return <MergeContext.Provider value={context}>
   {children}
-  {touchPreview&&active&&<div ref={touchPreviewEl} className="v2-merge-touch-preview" style={{left:touchPreview.x,top:touchPreview.y}} aria-hidden="true"><ProjectCoverV2 ownerId={active.ownerId} fileId={active.coverFileId} title={active.title} className={'v2-merge-touch-art'+(active.kind==='beat'?' is-beat':'')} fallbackLogo={active.kind==='beat'} fallbackPackLogo={active.kind==='pack'}/><strong>{active.title}</strong><small>{active.kind==='pack'?'Pack':'Beat'}</small></div>}
+  {touchPreview&&active&&<div ref={touchPreviewEl} className="v2-merge-touch-preview" style={{left:touchPreview.x,top:touchPreview.y}} aria-hidden="true"><ProjectCoverV2 ownerId={active.ownerId} fileId={active.coverFileId} title={active.title} className={'v2-merge-touch-art'+(active.kind==='beat'?' is-beat':'')} fallbackLogo={active.kind==='beat'} fallbackPackLogo={active.kind==='pack'} coverStyle={active.coverStyle} kind={active.kind} projectId={active.id}/><strong>{active.title}</strong><small>{active.kind==='pack'?'Pack':'Beat'}</small></div>}
   {pair&&<GlassDialogOverlayV2 className="v2-merge-dialog-overlay" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy){setPair(null);setMessage(null)}}}>
    <GlassDialogSurfaceV2 as="form" className="v2-merge-dialog" busy={busy} onDismiss={()=>{setPair(null);setMessage(null)}} role="dialog" aria-modal="true" aria-label="Create pack" onSubmit={e=>{
     e.preventDefault();void apply({type:'pair',firstBeatId:pair.source.id,secondBeatId:pair.target.id},pairName);

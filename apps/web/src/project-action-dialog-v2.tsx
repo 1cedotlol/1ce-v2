@@ -13,7 +13,7 @@ export type SongAction='song-add'|'mark-song'|'change-beat'|'mark-beat';
 export type ProjectAction='add'|'folder'|'edit'|'share'|'versions'|'rename'|'cover'|'stems'|'delete'|SongAction;
 export const isSongActionV2=(action:ProjectAction):action is SongAction=>action==='song-add'||action==='mark-song'||action==='change-beat'||action==='mark-beat';
 export type ChangedProject={action:ProjectAction;source:ContextProject;title?:string;coverFileId?:number|null;targetPackId?:string;newPackId?:string};
-type PackOption={id:string;title:string;track_count:number;cover_file_id?:number|null};
+type PackOption={id:string;title:string;track_count:number;cover_file_id?:number|null;cover_style?:unknown};
 
 async function jsonRequest(path:string,method:string,body?:unknown){
  if(!apiBase)throw Error('API is not configured');
@@ -147,7 +147,7 @@ export default function ProjectActionDialogV2({
      </>:<>
       <button className="v2-project-dialog-new" type="button" disabled={busy} onClick={()=>{setDestination('new');setTargetPackId('')}}><Plus size={17}/> New pack</button>
       <div className="v2-glass-pack-list">{existing.map(pack=><button type="button" key={pack.id} disabled={busy} aria-pressed={targetPackId===pack.id} onClick={()=>{setDestination('existing');setTargetPackId(pack.id)}}>
-       <ProjectCoverV2 ownerId={userId} fileId={pack.cover_file_id} title={pack.title} className="v2-glass-pack-cover" fallbackPackLogo/>
+       <ProjectCoverV2 ownerId={userId} fileId={pack.cover_file_id} title={pack.title} className="v2-glass-pack-cover" fallbackPackLogo coverStyle={pack.cover_style} kind="pack" projectId={pack.id}/>
        <span className="v2-glass-pack-meta"><strong>{pack.title}</strong><small>{pack.track_count} {pack.track_count===1?'track':'tracks'}</small></span>
        {targetPackId===pack.id&&<Check size={16}/>}
       </button>)}</div>

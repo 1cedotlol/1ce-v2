@@ -2,7 +2,7 @@
 // copy-link status. It owns every request that belongs to one pack.
 import {useEffect,useRef,useState,type Dispatch,type MutableRefObject,type SetStateAction} from 'react';
 import {apiFetch} from './api-client-v2';
-import {notifyV2DataChanged} from './data-refresh-v2';
+import {notifyV2DataChanged,subscribeV2DataChanges} from './data-refresh-v2';
 import {fetchLibraryPackTracksV2} from './library-home-api-v2';
 import type {PackImportV2} from './library-upload-v1';
 import {usePackDetailMetadataV2} from './pack-detail-metadata-v2';
@@ -68,21 +68,37 @@ export function useLibraryPackV2({userId,viewerName,active,packImport,profileRou
  const canEditOpenedPack=Boolean(openedPack&&userId&&openedPack.owner_id===userId);
  const visibleImport=openedPack&&packImport?.pack.id===openedPack.id?packImport:null;
  const packBusy=packUploading||visibleImport?.pending||packOrderPending||Boolean(packRemovingBeatId);
- const openPack=async(pack:PackItem)=>{
-  packUploadRef.current?.abort();setPackUploadError('');
-  setDetailOrigin('home');setOpenedBeat(null);setDetailPending(false);setDetailError('');
+ /** Reads the tracks of the open pack. A quiet read keeps the current list when it fails. */
+ const readTracks=async(pack:PackItem,quiet:boolean)=>{
   packRequest.current?.abort();
   const controller=new AbortController();
   packRequest.current=controller;
-  const cached=ownPackCache.current.get(userId,pack.owner_id,pack.id);
   const generation=ownPackCache.current.token();
-  setOpenedPack(pack);setOpenedTracks(cached??[]);setPackError('');setPackLoading(cached===undefined);
   try{
    const tracks=await fetchLibraryPackTracksV2(pack,controller.signal,'Unable to load pack');
-   if(!controller.signal.aborted&&generation===ownPackCache.current.token()){ownPackCache.current.put(userId,pack.owner_id,pack.id,tracks,generation);setOpenedTracks(tracks)}
-  }catch(e){if(!controller.signal.aborted){setOpenedTracks([]);setPackError(e instanceof Error?e.message:'Unable to load pack')}}
+   if(controller.signal.aborted)return;
+   // The cache refuses a read that is older than its last clear; the page still shows it.
+   ownPackCache.current.put(userId,pack.owner_id,pack.id,tracks,generation);
+   // An equal list keeps its identity, so a refresh never cancels a drag.
+   setOpenedTracks(previous=>JSON.stringify(previous)===JSON.stringify(tracks)?previous:tracks);setPackError('');
+  }catch(e){if(!controller.signal.aborted&&!quiet){setOpenedTracks([]);setPackError(e instanceof Error?e.message:'Unable to load pack')}}
   finally{if(!controller.signal.aborted)setPackLoading(false)}
  };
+ const openPack=async(pack:PackItem)=>{
+  packUploadRef.current?.abort();setPackUploadError('');
+  setDetailOrigin('home');setOpenedBeat(null);setDetailPending(false);setDetailError('');
+  const cached=ownPackCache.current.get(userId,pack.owner_id,pack.id);
+  setOpenedPack(pack);setOpenedTracks(cached??[]);setPackError('');setPackLoading(cached===undefined);
+  await readTracks(pack,false);
+ };
+ // A library change (this screen, another tab or an upload) can alter the open
+ // pack. Local edits already update the list themselves, so they are not re-read.
+ const refreshOpenedPack=useRef(()=>{});
+ refreshOpenedPack.current=()=>{
+  if(!openedPack||!canEditOpenedPack||visibleImport?.pending||packUploadRef.current||packOrderRequest.current||packRemoveRequest.current)return;
+  void readTracks(openedPack,!packLoading&&!packError);
+ };
+ useEffect(()=>subscribeV2DataChanges(['library'],()=>refreshOpenedPack.current(),userId),[userId]);
  const closePack=()=>{
   packUploadRef.current?.abort();packRequest.current?.abort();
   setOpenedPack(null);setOpenedTracks([]);setPackLoading(false);setPackError('');
@@ -113,6 +129,8 @@ export function useLibraryPackV2({userId,viewerName,active,packImport,profileRou
    });
    if(controller.signal.aborted)return;
    // Only unlink the membership. Preserve the active audio and its playback queue.
+   // A read that started before the removal would bring the track back.
+   packRequest.current?.abort();
    ownPackCache.current.clear();
    setOpenedTracks(previous=>previous.filter(item=>item.id!==beat.id));
    setOpenedBeat(previous=>previous?.id===beat.id?null:previous);
@@ -170,7 +188,7 @@ export function useLibraryPackV2({userId,viewerName,active,packImport,profileRou
    if(result.added){
     ownPackCache.current.clear();
     const tracks=await fetchLibraryPackTracksV2(pack,controller.signal,'Unable to refresh pack');
-    if(!controller.signal.aborted){setOpenedTracks(tracks);notifyV2DataChanged(['library'],userId);}
+    if(!controller.signal.aborted){packRequest.current?.abort();setPackLoading(false);setOpenedTracks(tracks);notifyV2DataChanged(['library'],userId);}
    }
    if(result.errors.length)setPackUploadError(result.errors.join(' | '));
   }catch(error){if(!controller.signal.aborted)setPackUploadError(error instanceof Error?error.message:'Unable to add tracks')}
