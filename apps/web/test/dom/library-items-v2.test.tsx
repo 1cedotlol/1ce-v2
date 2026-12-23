@@ -221,6 +221,22 @@ describe('Library Home: open a pack',()=>{
   expect(trackOrder()).toEqual(['Play Track One','Play Track Two']);
  });
 
+ it('keeps the tracks when the Home reload ends after the pack read',async()=>{
+  const reload=heldRoute();
+  let reads=0;
+  serveApi({
+   'GET /api/library/files/items':()=>++reads===1?{body:homeBody()}:reload.route(),
+   ['GET /api/library/files/pack-tracks/'+PACK_ID]:{body:{beats:[...packTracks,addedTrack]}}
+  });
+  renderLibrary();
+  await findButton('Open pack Summer Pack');
+  act(()=>notifyV2DataChanged(['library'],OWNER));
+  fireEvent.click(button('Open pack Summer Pack'));
+  await findButton('Play Night Drive');
+  await reload.release({body:{...homeBody(),beats:homeBody().beats.filter(beat=>beat.id!==BEAT_ID)}});
+  expect(trackOrder()).toEqual(['Play Track One','Play Track Two','Play Night Drive']);
+ });
+
  it('adds a new track to the pack that is already open and keeps the list if the read fails',async()=>{
   let reply:Reply={body:{beats:packTracks}};
   const api=serveApi({['GET /api/library/files/pack-tracks/'+PACK_ID]:()=>reply});
