@@ -113,7 +113,9 @@ function DestinationPicker({selected,disabled,status,selectedYouTubeFormats,onTo
          <span className="onece-multi-checkbox">{selected.includes(platform)&&<Check size={13}/>}</span>
          <DestinationSymbol platform={platform}/>
          <span className="onece-multi-destination-label"><strong>{platform}</strong>
-          {(youtube||instagram)&&<small>{connected?'Connected':'Not connected'}</small>}
+          {youtube&&<small>{connected?'Connected':'Not connected'}</small>}
+          {instagram&&<small>{!connected?'Not connected':
+           status?.instagram?.username?'@'+status.instagram.username:'Connected'}</small>}
           {tiktok&&<small>{connected?(status?.tiktok?.nickname||'Connected'):
            status?.tiktok?.available?'Not connected':'Unavailable'}</small>}
          </span>
