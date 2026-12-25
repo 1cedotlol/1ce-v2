@@ -71,7 +71,7 @@ function DestinationPicker({selected,disabled,status,selectedYouTubeFormats,onTo
  },[open]);
  useEffect(()=>{
   if(!open)return;
-  panel.current?.querySelector<HTMLButtonElement>('.onece-multi-destination-option:not(:disabled)')?.focus();
+  panel.current?.querySelector<HTMLButtonElement>('.onece-multi-destination-option:not(:disabled)')?.focus({preventScroll:true});
   const outside=(event:PointerEvent)=>{
    if(!panel.current?.contains(event.target as Node)&&!trigger.current?.contains(event.target as Node))setOpen(false);
   };
