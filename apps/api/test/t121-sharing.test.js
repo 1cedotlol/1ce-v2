@@ -195,6 +195,13 @@ test('only the owner changes link settings; turning off or changing the password
  assert.equal((await sharingRoute(db,'/api/sharing/pack/'+packId,{method:'PATCH',viewer:null,body:{active:true}})).status,401);
 });
 
+test('T193: the owner reads which project each own link belongs to, and nothing about other links',async()=>{
+ const other='U'.repeat(43);
+ const db=fakeDb([(sql,args)=>sql.includes('v2_share_events e ON')?(assert.equal(args[0],OWNER),[{token_hash:tokenHash,kind:'pack',project_id:packId,title:'Private pack',active:true,opens:2}]):undefined]);
+ const r=await call(handleProjectSharing,db,'/api/sharing/links/opens',{method:'POST',viewer:OWNER,body:{tokens:[token,other]}});
+ assert.equal(r.status,200);
+ assert.deepEqual(r.body.links.map(l=>[l.found,l.opens,l.item]),[[true,2,{kind:'pack',id:packId,title:'Private pack'}],[false,0,null]]);
+});
 test('collaborators are added by @username and their permission is enforced for downloads',async()=>{
  const db=fakeDb([
   (sql,args)=>sql.startsWith('SELECT id,title FROM library_packs WHERE id=$1 AND user_id=$2')?(args[1]===OWNER?[{id:packId,title:'Pack'}]:[]):undefined,
