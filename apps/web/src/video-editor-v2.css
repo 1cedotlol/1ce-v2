@@ -29,7 +29,7 @@
 .onece-video-template[aria-checked="true"], .onece-video-fonts button[aria-checked="true"] {
   background: var(--1ce-n-211a30);
   border-color: var(--1ce-accent-9a80d2);
-  color: #fff;
+  color: var(--1ce-text);
 }
 .onece-video-template strong { font-size: 13px; font-weight: 600; }
 .onece-video-template small, .onece-video-fonts small { font-size: 10px; color: var(--1ce-n-938ba6); font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
@@ -58,7 +58,7 @@
 .onece-video-template-thumb em { width: 30px; height: 30px; border-radius: 4px; background: linear-gradient(140deg, var(--1ce-accent-8a5cff), #3f7bff); }
 
 .onece-video-fonts button { padding: 10px 12px; }
-.onece-video-fonts span { font-size: 22px; line-height: 1.25; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.onece-video-fonts span { font-size: 22px; line-height: 1.25; color: var(--1ce-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .onece-video-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .onece-video-fields label { display: flex; flex-direction: column; gap: 7px; font-size: 12px; color: var(--1ce-n-c2b8d1); }
@@ -87,7 +87,7 @@
   font-size: 11px;
   cursor: pointer;
 }
-.onece-video-durations button[aria-checked="true"] { background: var(--1ce-n-2b2140); color: #fff; }
+.onece-video-durations button[aria-checked="true"] { background: var(--1ce-n-2b2140); color: var(--1ce-text); }
 .onece-video-durations button:disabled { opacity: .35; cursor: default; }
 
 .onece-video-empty { margin: 0; padding: 22px; border: 1px dashed #ffffff1c; border-radius: 14px; text-align: center; font-size: 12px; color: var(--1ce-n-938ba6); }
@@ -240,7 +240,7 @@
   padding: 7px 12px; border-radius: 999px; border: 1px solid #ffffff12;
   background: var(--1ce-panel); color: var(--1ce-n-a69db8); font: inherit; font-size: 12px; cursor: pointer;
 }
-.onece-video-elements button[aria-checked="true"] { background: var(--1ce-n-211a30); border-color: var(--1ce-accent-9a80d2); color: #fff; }
+.onece-video-elements button[aria-checked="true"] { background: var(--1ce-n-211a30); border-color: var(--1ce-accent-9a80d2); color: var(--1ce-text); }
 .onece-video-elements button:disabled { opacity: .35; cursor: default; }
 .onece-video-show { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--1ce-n-c2b8d1); }
 .onece-video-show > span { color: var(--1ce-n-938ba6); }

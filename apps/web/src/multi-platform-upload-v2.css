@@ -88,7 +88,7 @@
 .onece-multi-audio-mode button[aria-pressed="true"] {
   background: var(--1ce-n-211a30);
   border-color: var(--1ce-accent-9a80d2);
-  color: #fff;
+  color: var(--1ce-text);
 }
 .onece-multi-metadata label {
   display: flex;
@@ -227,7 +227,7 @@
  color: var(--1ce-n-d9d1e4); background: transparent; font: inherit; cursor: pointer; text-align: left;
 }
 .onece-multi-destination-option:disabled { cursor: not-allowed; opacity: .5; }
-.onece-multi-destination-option[aria-pressed="true"] { background: var(--1ce-n-271f36); color: #fff; border-color: color-mix(in srgb,var(--1ce-accent) 29%,transparent); }
+.onece-multi-destination-option[aria-pressed="true"] { background: var(--1ce-n-271f36); color: var(--1ce-text); border-color: color-mix(in srgb,var(--1ce-accent) 29%,transparent); }
 .onece-multi-destination-option[aria-pressed="true"] > .onece-multi-checkbox { background: var(--1ce-accent); color: var(--1ce-n-170e29); border-color: var(--1ce-accent); }
 .onece-multi-destination-option > svg { flex-shrink: 0; width: 17px; color: var(--1ce-accent-baace4); }
 .onece-multi-destination-label { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -246,7 +246,7 @@
 }
 .onece-multi-destination-more[aria-expanded="true"],
 .onece-multi-destination-more:hover:not(:disabled) {
- color: #fff; border-color: var(--1ce-accent-9c83d6); background: var(--1ce-n-261e34);
+ color: var(--1ce-text); border-color: var(--1ce-accent-9c83d6); background: var(--1ce-n-261e34);
 }
 .onece-multi-destination-more:disabled { opacity: .45; cursor: not-allowed; }
 .onece-multi-youtube-formats {
@@ -261,7 +261,7 @@
  font: inherit; font-size: 11px; cursor: pointer;
 }
 .onece-multi-youtube-formats button[aria-pressed="true"] {
- background: var(--1ce-n-281e38); border-color: var(--1ce-accent-9a80d2); color: #fff;
+ background: var(--1ce-n-281e38); border-color: var(--1ce-accent-9a80d2); color: var(--1ce-text);
 }
 .onece-multi-youtube-formats button > .onece-multi-checkbox {
  width: 14px; height: 14px; border-radius: 4px;
