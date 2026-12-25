@@ -2,6 +2,7 @@
 //  GET /api/instagram/inbox/status              -> {available,connected,username,messagesGranted}
 //  GET /api/instagram/inbox/conversations?after -> {username,conversations:[...],next}
 //  GET /api/instagram/inbox/conversations/:id   -> {id,updatedAt,participant,messages:[...]} oldest first
+//  GET /api/instagram/inbox/people/:id          -> {id,photo} (T194; photo is a Meta link that expires, or null)
 // For a web session or 1CE Desktop; API keys are refused (api-keys.ts).
 // Messages pass through: they are never stored, cached or logged.
 // Only accounts in INSTAGRAM_MESSAGES_ACCOUNTS (1CE account ids, or "all") may
@@ -19,6 +20,7 @@ const GRAPH='https://graph.instagram.com/v27.0';
 const PREFIX='/api/instagram/inbox/';
 const PAGE=25,MESSAGES=20,MAX_BYTES=2_000_000;
 const CONVERSATION=/^[A-Za-z0-9_=-]{1,512}$/;
+const PERSON=/^\d{1,32}$/;
 const CURSOR=/^[A-Za-z0-9_=-]{1,1024}$/;
 const MEDIA_HOST=/(?:^|\.)(?:cdninstagram\.com|fbcdn\.net|fbsbx\.com)$/;
 type Json=Record<string,unknown>;
@@ -65,7 +67,7 @@ function message(m:Json,isMe:(p:Person|null)=>boolean){
 }
 
 /** GET on Graph. Errors keep only a fixed code: the reply may hold private messages. */
-async function graph(path:string,params:Record<string,string>,token:string,http:typeof fetch):Promise<Json>{
+async function graph(path:string,params:Record<string,string>,token:string,http:typeof fetch,profile=false):Promise<Json>{
  const url=new URL(GRAPH+path);
  url.search=new URLSearchParams(params).toString();
  let response:Response,raw:string;
@@ -80,6 +82,8 @@ async function graph(path:string,params:Record<string,string>,token:string,http:
  const code=record(data)&&record(data.error)?Number(data.error.code):0;
  console.warn('Instagram inbox request refused',{status:response.status,code:Number.isSafeInteger(code)?code:0});
  if(code===190)throw new PublishingError('instagram_reconnect_required',409);
+ // Meta shows a profile only after that person wrote to the account.
+ if(code===230&&profile)throw new PublishingError('instagram_profile_private',404);
  if(code===10||(code>=200&&code<300))throw new PublishingError('instagram_messages_permission_required',409);
  if(response.status===429||[4,17,32,613].includes(code))throw new PublishingError('instagram_rate_limited',429);
  if(code===100&&path!=='/me/conversations')throw new PublishingError('instagram_conversation_not_found',404);
@@ -109,7 +113,8 @@ export async function handleInstagramInbox(req:IncomingMessage,res:ServerRespons
    return true;
   }
   const id=/^conversations\/([^/]+)$/.exec(route)?.[1];
-  if(route!=='conversations'&&(!id||!CONVERSATION.test(id))){send(404,{error:'not_found'});return true;}
+  const who=/^people\/([^/]+)$/.exec(route)?.[1];
+  if(route!=='conversations'&&(!id||!CONVERSATION.test(id))&&(!who||!PERSON.test(who))){send(404,{error:'not_found'});return true;}
   if(!available)throw new PublishingError('instagram_messages_unavailable',403);
   if(!row)throw new PublishingError('instagram_not_connected',409);
   if(!connected)throw new PublishingError('instagram_reconnect_required',409);
@@ -119,6 +124,14 @@ export async function handleInstagramInbox(req:IncomingMessage,res:ServerRespons
   // Meta allows 2 calls a second per Instagram account; each request here is one call.
   if(await rateLimitExceeded(db,'instagram-inbox',owner,60,1)){send(429,{error:'instagram_rate_limited'},{'Retry-After':'60'});return true;}
   const {accessToken}=await loadInstagramAccess(db,owner,String(row.generation),config!,http);
+  if(who){
+   let photo:string|null=null;
+   try{photo=mediaUrl((await graph('/'+who,{fields:'profile_pic'},accessToken,http,true)).profile_pic);}
+   catch(error){
+    if(!(error instanceof PublishingError)||!['instagram_profile_private','instagram_conversation_not_found'].includes(error.code))throw error;
+   }
+   send(200,{id:who,photo});return true;
+  }
   const username=String(row.username),me=username.toLowerCase();
   const isMe=(p:Person|null)=>!!p&&(p.username?.toLowerCase()===me||p.id===String(row.instagram_user_id));
   const other=(c:Json)=>list(c.participants).map(person).find(p=>p&&!isMe(p))??null;
