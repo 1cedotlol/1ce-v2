@@ -471,7 +471,7 @@ eq((await call('POST',`/api/public/redeem/${forBen}`,{bearer:pitch.token})).stat
 const opens=(desk,tokens,extra={})=>call('POST','/api/sharing/links/opens',{bearer:desk.token,body:{tokens},...extra});
 const fresh=await opens(pitch,[forBen,forZoe,'z'.repeat(43)]);
 eq(fresh.status,200);
-same(fresh.json.links[0],{token:forBen,found:true,active:true,opens:0,lastOpenedAt:null,plays:0,lastPlayedAt:null,downloads:0});
+same(fresh.json.links[0],{token:forBen,found:true,active:true,opens:0,lastOpenedAt:null,plays:0,lastPlayedAt:null,downloads:0,item:{kind:'beat',id:nightDrive,title:'Night Drive v2'}});
 eq(fresh.json.links[2].found,false);eq(fresh.json.links[2].active,false);
 // T188: a link-preview robot reads the title without counting as an open.
 const robot=await call('GET',`/api/public/shared/${forBen}/preview`);
@@ -486,7 +486,7 @@ eq(afterVisit[0].opens,1);ok(afterVisit[0].lastOpenedAt);eq(afterVisit[0].plays,
 eq(afterVisit[1].opens,0,'each link counts its own opens');eq(afterVisit[1].plays,0);
 eq((await call('POST','/api/sharing/links/opens',{...web(alice),body:{tokens:[forBen]}})).json.links[0].opens,1,'the website reads it too');
 // Another account learns nothing about these links.
-same((await opens(bobPitch,[forBen])).json.links[0],{token:forBen,found:false,active:false,opens:0,lastOpenedAt:null,plays:0,lastPlayedAt:null,downloads:0});
+same((await opens(bobPitch,[forBen])).json.links[0],{token:forBen,found:false,active:false,opens:0,lastOpenedAt:null,plays:0,lastPlayedAt:null,downloads:0,item:null});
 // The project's link switch turns every link off.
 await db.query("INSERT INTO v2_project_share_settings(owner_id,kind,project_id,link_active) VALUES($1,'beat',$2,false)",[alice.id,nightDrive]);
 eq((await opens(pitch,[forBen])).json.links[0].active,false);
