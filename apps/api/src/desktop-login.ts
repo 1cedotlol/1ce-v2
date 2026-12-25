@@ -44,6 +44,8 @@ const DESKTOP_ROUTES_V2=[/^\/api\/library(?:\/|$)/,/^\/api\/desktop\/google-driv
 const DESKTOP_POSTS_V2=[/^\/api\/public\/share\/(?:beat|pack)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,/^\/api\/sharing\/links\/opens$/];
 /** Who may use 1CE Desktop (`u` is account_users): any account whose beta access was not revoked, web beta accounts included. */
 const ACCOUNT_ALLOWED='NOT EXISTS (SELECT 1 FROM v2_beta_revocations r WHERE r.user_id=u.id)';
+/** T191 Pitch tab: read the account's Instagram DMs. GET only; connecting stays on the website. */
+const DESKTOP_GETS_V2=[/^\/api\/instagram\/inbox\//];
 
 export const DESKTOP_SESSION_EXPIRED_V2={error:'Desktop session expired. Sign in again.',code:'desktop_session_expired'};
 export const DESKTOP_ROUTE_FORBIDDEN_V2={error:'1CE Desktop cannot use this route.',code:'desktop_route_forbidden'};
@@ -75,6 +77,7 @@ export function desktopTokenOfRequestV2(req:{headers:IncomingMessage['headers']}
 export function desktopRouteAllowedV2(method:string,pathname:string):boolean{
  if(pathname==='/auth/me')return method==='GET';
  if(DESKTOP_POSTS_V2.some(route=>route.test(pathname)))return method==='POST';
+ if(DESKTOP_GETS_V2.some(route=>route.test(pathname)))return method==='GET';
  return DESKTOP_ROUTES_V2.some(route=>route.test(pathname));
 }
 

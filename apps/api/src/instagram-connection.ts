@@ -6,6 +6,7 @@ import {PublishingError} from './youtube-connection.js';
 import type {PublishingPool} from './publishing-jobs.js';
 
 export type InstagramConfig={appId:string;appSecret:string;redirectUri:string;webOrigin:string;encryptionSecret:string};
+const MESSAGES_PERMISSION='instagram_business_manage_messages';
 const cookieName='onece_v2_instagram_state';
 const statePattern=/^igpub_[A-Za-z0-9_-]{43}$/;
 const browserPattern=/^[A-Za-z0-9_-]{43}$/;
@@ -53,12 +54,14 @@ async function instagramMutation<T>(pool:PublishingPool,owner:number,task:(db:Qu
   const result=await task(db);await db.query('COMMIT');return result;
  }catch(error){try{await db.query('ROLLBACK')}catch{}throw error;}finally{db.release();}
 }
-export async function beginInstagramConnection(db:PublishingPool,owner:number,config:InstagramConfig):Promise<{url:string}>{
+export async function beginInstagramConnection(db:PublishingPool,owner:number,config:InstagramConfig,messages=false):Promise<{url:string}>{
  const state='igpub_'+randomBytes(32).toString('base64url');
  await instagramMutation(db,owner,async client=>{
+  // Reconnecting to publish must not drop a DM permission the account already gave.
+  const current=(await client.query('SELECT messages_granted FROM v2_instagram_connections WHERE user_id=$1',[owner])).rows[0];
   await client.query('DELETE FROM v2_instagram_oauth WHERE expires_at<clock_timestamp() OR user_id=$1',[owner]);
-  await client.query(`INSERT INTO v2_instagram_oauth(state_hash,user_id,browser_hash,expires_at)
-   VALUES($1,$2,'',clock_timestamp()+interval '10 minutes')`,[sha(state),owner]);
+  await client.query(`INSERT INTO v2_instagram_oauth(state_hash,user_id,browser_hash,expires_at,messages_requested)
+   VALUES($1,$2,'',clock_timestamp()+interval '10 minutes',$3)`,[sha(state),owner,messages||current?.messages_granted===true]);
  });
  return {url:new URL('/auth/instagram/start?state='+state,config.redirectUri).href};
 }
@@ -66,11 +69,12 @@ export async function startInstagramConnection(db:PublishingPool,owner:number,st
  if(!statePattern.test(state))throw new PublishingError('instagram_state_expired',409);
  const browser=randomBytes(32).toString('base64url');
  const result=await instagramMutation(db,owner,client=>client.query(`UPDATE v2_instagram_oauth SET browser_hash=$3 WHERE state_hash=$1 AND user_id=$2
-  AND browser_hash='' AND expires_at>clock_timestamp() RETURNING user_id`,[sha(state),owner,sha(browser)]));
+  AND browser_hash='' AND expires_at>clock_timestamp() RETURNING user_id,messages_requested`,[sha(state),owner,sha(browser)]));
  if(result.rowCount!==1)throw new PublishingError('instagram_state_expired',409);
  const url=new URL('https://www.instagram.com/oauth/authorize');
  for(const [k,v] of Object.entries({client_id:config.appId,redirect_uri:config.redirectUri,response_type:'code',
-  scope:'instagram_business_basic,instagram_business_content_publish',state,
+  scope:'instagram_business_basic,instagram_business_content_publish'+
+   (result.rows[0]?.messages_requested===true?','+MESSAGES_PERMISSION:''),state,
   enable_fb_login:'0',force_authentication:'1'}))url.searchParams.set(k,v);
  return {url:url.href,cookie:`${cookieName}=${browser}; HttpOnly; Secure; SameSite=Lax; Path=/auth/instagram/callback; Max-Age=600`};
 }
@@ -106,6 +110,9 @@ export async function finishInstagramConnection(req:IncomingMessage,res:ServerRe
    throw new PublishingError('instagram_code_exchange_failed');
   const instagramId=instagramIds(shortText)[0]||'';
   if(!/^[0-9]{1,32}$/.test(instagramId))throw new PublishingError('instagram_code_exchange_failed');
+  // The person may refuse the DM permission on Meta's screen and still connect.
+  const permissions=Array.isArray(shortToken.permissions)?shortToken.permissions:String(shortToken.permissions||'').split(',');
+  const messagesGranted=permissions.some(p=>String(p).trim()===MESSAGES_PERMISSION);
   stage='long_token';
   // Meta documents this exchange as GET with client_secret/access_token query
   // parameters. Do not switch methods on an assumption: keep it server-only,
@@ -149,15 +156,15 @@ export async function finishInstagramConnection(req:IncomingMessage,res:ServerRe
    if(claimed.rowCount!==1)throw new PublishingError('instagram_state_expired',409);
    await client.query(`WITH connected AS (
     INSERT INTO v2_instagram_connections
-     (user_id,instagram_user_id,username,access_cipher,expires_at,generation)
-     VALUES($1,$2,$3,$4,clock_timestamp()+($5::int*interval '1 second'),$6::uuid)
+     (user_id,instagram_user_id,username,access_cipher,expires_at,generation,messages_granted)
+     VALUES($1,$2,$3,$4,clock_timestamp()+($5::int*interval '1 second'),$6::uuid,$8)
      ON CONFLICT(user_id) DO UPDATE SET instagram_user_id=EXCLUDED.instagram_user_id,
      username=EXCLUDED.username,access_cipher=EXCLUDED.access_cipher,expires_at=EXCLUDED.expires_at,
-     generation=EXCLUDED.generation,updated_at=clock_timestamp() RETURNING user_id
+     generation=EXCLUDED.generation,messages_granted=EXCLUDED.messages_granted,updated_at=clock_timestamp() RETURNING user_id
    ) INSERT INTO v2_instagram_compliance_subjects(user_id,instagram_user_id_hash)
     SELECT user_id,$7 FROM connected ON CONFLICT(user_id,instagram_user_id_hash) DO NOTHING`,
    [owner,instagramId,profile.username,accessCipher,
-    expires,randomUUID(),sha('instagram-meta-subject:'+instagramId)]);
+    expires,randomUUID(),sha('instagram-meta-subject:'+instagramId),messagesGranted]);
   });
   outcome='connected';
  }catch(error){

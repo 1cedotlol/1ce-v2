@@ -188,3 +188,11 @@ The existing Meta dashboard is not modified by this change.
   scope. The user subsequently approved the integration-only scope above. Its
   implementation is tested against disposable PostgreSQL and simulated R2;
   no production migration, callback setting or real data deletion was performed.
+
+## T191: read-only DMs for the Pitch tab
+
+- `GET /api/instagram/inbox/status`, `/conversations?after=` and `/conversations/:id` (`apps/api/src/instagram-inbox.ts`). Website session or 1CE Desktop session; API keys are refused. There is no route that sends a message.
+- Messages pass through the server and are never stored, cached or logged. Meta returns the details of the 20 newest messages of a conversation only.
+- `INSTAGRAM_MESSAGES_ACCOUNTS` lists the 1CE account ids allowed to use it (comma separated). Empty means off for everyone. Until App Review approves `instagram_business_manage_messages`, list only accounts whose Instagram has a role in the Meta app.
+- `POST /api/publishing/instagram/connect` with `{"messages":true}` also asks for `instagram_business_manage_messages`. The connection records what Meta granted (`041_instagram_messages.sql`), and later reconnects keep asking for it.
+- To check on the first live read: the nested `messages.limit(n){...}` fields and the `after` cursor on `/me/conversations`, which the Meta pages we read do not describe.
