@@ -68,7 +68,7 @@ async function reconcileConfirmedInstagramReel(db:QueryableV2,targetId:string,cl
   outcome='needs_review',remote_id=$3,error_code='instagram_publish_needs_review'
   FROM reconciled r WHERE a.target_id=r.id AND a.claim_token=$2::uuid`,[targetId,claimToken,mediaId]);
 }
-async function loadInstagramAccess(db:QueryableV2,owner:number,generation:string,config:InstagramConfig,
+export async function loadInstagramAccess(db:QueryableV2,owner:number,generation:string,config:InstagramConfig,
  http:typeof fetch):Promise<{accessToken:string;accountId:string}>{
  const load=async()=>((await db.query(`SELECT generation,access_cipher,expires_at,instagram_user_id
   FROM v2_instagram_connections WHERE user_id=$1 AND generation=$2::uuid`,[owner,generation])).rows[0]||null) as Connection|null;

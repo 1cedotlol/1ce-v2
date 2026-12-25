@@ -9,6 +9,7 @@ import {desktopUploadUser,handleDesktopUploadAuth} from './desktop-upload-auth.j
 import { handleLibraryFiles } from './library-files.js';
 import {handleAudioWaveform} from './audio-waveform.js';
 import {handlePublishing} from './publishing-api.js';
+import {handleInstagramInbox} from './instagram-inbox.js';
 import {redactSensitiveLogText} from './safe-logs.js';
 import {startPublicationWorker} from './publication-worker.js';
 import {MIGRATIONS_DIR,runMigrations} from './migrations.js';
@@ -183,6 +184,7 @@ const server=createServer(async(req,res)=>{
   if(await handleBetaInvites(req,res,pathname,pool,currentUser,{webOrigin:origin}))return;
   if(await handleInviteCodes(req,res,pathname,pool,currentUser))return;
   if(await handleThemePreferences(req,res,pathname,pool,currentUser))return;
+  if(await handleInstagramInbox(req,res,pathname,pool,currentUser))return;
   if(await handlePublishing(req,res,pathname,pool,currentUser))return;
   if(await handleProfileIdentity(req,res,pathname,pool,currentUser))return;
   if(await handleProfileFollows(req,res,pathname,pool,currentUser))return;

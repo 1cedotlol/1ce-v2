@@ -7,6 +7,7 @@ import {beginYouTubeConnection,startYouTubeConnection,finishYouTubeConnection,di
 import {publicationRendererAvailable} from './publication-renderer.js';
 import {instagramConfig,instagramCallbackPath,beginInstagramConnection,startInstagramConnection,
  finishInstagramConnection,instagramConnectionStatus,disconnectInstagram,type InstagramConfig} from './instagram-connection.js';
+import {instagramMessagesAllowed} from './instagram-inbox.js';
 import {serveInstagramReelMedia,serveTikTokMedia} from './instagram-reel-media.js';
 import {instagramReelsServerEnabled} from './instagram-reels-worker.js';
 import {handleInstagramMetaCompliance,instagramMetaConfig} from './instagram-meta-compliance.js';
@@ -104,8 +105,10 @@ export async function handlePublishing(req:IncomingMessage,res:ServerResponse,pa
   }
   if(req.method==='POST'&&pathname==='/api/publishing/instagram/connect'){
    if(!instagram)throw new PublishingError('instagram_not_configured',503);
-   await body(req);
-   send(res,200,await beginInstagramConnection(db,user.id,instagram));return true;
+   // {messages:true} also asks for the DM permission (instagram-inbox.ts).
+   const input=await body(req),messages=!!input&&typeof input==='object'&&(input as {messages?:unknown}).messages===true;
+   if(messages&&!instagramMessagesAllowed(user.id))throw new PublishingError('instagram_messages_unavailable',403);
+   send(res,200,await beginInstagramConnection(db,user.id,instagram,messages));return true;
   }
   if(req.method==='POST'&&pathname==='/api/publishing/instagram/disconnect'){
    if(!instagram)throw new PublishingError('instagram_not_configured',503);
