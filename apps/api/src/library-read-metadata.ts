@@ -69,7 +69,7 @@ export async function handlePrivateLibraryMetadataRead(
      FROM library_beats b JOIN library_files a ON a.id=b.audio_file_id AND a.status='ready'
      LEFT JOIN library_beats base ON base.id=b.base_beat_id AND base.user_id=b.user_id
      WHERE b.user_id=$1 AND b.deleted_at IS NULL ORDER BY b.created_at DESC LIMIT 200`,[ownerId]),
-   pool.query(`SELECT p.id,p.title,p.created_at,p.cover_file_id,p.cover_style,
+   pool.query(`SELECT p.id,p.user_id AS owner_id,p.title,p.created_at,p.cover_file_id,p.cover_style,
      COUNT(bactive.id)::int AS track_count,
      (SELECT COALESCE(array_agg(fi.folder_id::text ORDER BY fi.added_at),'{}') FROM library_folder_items fi WHERE fi.user_id=p.user_id AND fi.kind='pack' AND fi.project_id=p.id) AS folder_ids,
      (SELECT s.sender_name FROM v2_portal_submissions s WHERE s.owner_id=p.user_id AND s.kind='pack' AND s.project_id=p.id LIMIT 1) AS submitted_by

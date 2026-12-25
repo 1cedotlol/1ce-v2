@@ -83,6 +83,20 @@ test('a conversation comes oldest first, keeps long ids and links only Meta medi
  assert.deepEqual(r.res.body.messages[1].attachments,[{kind:'image',url:'https://scontent.cdninstagram.com/a.jpg'},{kind:'video',url:null},
   {kind:'file',url:null},{kind:'share',url:'https://lookaside.fbsbx.com/r'},{kind:'story',url:'https://x.fbcdn.net/s'}]);
 });
+test('T194: a profile photo is only a Meta link, and a person Meta hides has none',async()=>{
+ const ok=await call('people/28621378697485455',{reply:{profile_pic:'https://scontent.cdninstagram.com/p.jpg?oe=1',id:'28621378697485455'}});
+ assert.equal(ok.res.status,200);assert.deepEqual(ok.res.body,{id:'28621378697485455',photo:'https://scontent.cdninstagram.com/p.jpg?oe=1'});
+ assert.equal(ok.urls[0].pathname,'/v27.0/28621378697485455');assert.equal(ok.urls[0].searchParams.get('fields'),'profile_pic');
+ for(const options of [{reply:{id:'5551'}},{reply:{profile_pic:'https://evil.example/p.jpg'}},
+  {status:403,reply:{error:{code:230}}},{status:400,reply:{error:{code:100}}}]){
+  const r=await call('people/5551',options);assert.equal(r.res.status,200);assert.deepEqual(r.res.body,{id:'5551',photo:null});
+ }
+ assert.equal((await call('people/5551',{status:400,reply:{error:{code:190}}})).res.body.error,'instagram_reconnect_required');
+ assert.equal((await call('people/5551',{status:403,reply:{error:{code:10}}})).res.body.error,'instagram_messages_permission_required');
+ assert.equal((await call('conversations/abc',{status:403,reply:{error:{code:230}}})).res.status,409);
+ assert.equal((await call('people/5551',{hits:61})).res.status,429);
+ for(const bad of ['people/me','people/5551%2Fx','people/'])assert.equal((await call(bad)).res.status,404,bad);
+});
 test('Meta errors become fixed codes and nothing private is logged or stored',async t=>{
  const logs=[];t.mock.method(console,'warn',(...a)=>logs.push(a));
  for(const [status,code,expected,error] of [[400,190,409,'instagram_reconnect_required'],[403,10,409,'instagram_messages_permission_required'],

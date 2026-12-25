@@ -192,6 +192,7 @@ The existing Meta dashboard is not modified by this change.
 ## T191: read-only DMs for the Pitch tab
 
 - `GET /api/instagram/inbox/status`, `/conversations?after=` and `/conversations/:id` (`apps/api/src/instagram-inbox.ts`). Website session or 1CE Desktop session; API keys are refused. There is no route that sends a message.
+- `GET /api/instagram/inbox/people/:id` (T194) returns `{id,photo}`: the profile photo of one person as a Meta link that expires in days, or null. Meta only shows it after that person wrote to the account. Nothing is stored on the server; same session, allowlist and rate limit as the other inbox routes.
 - Messages pass through the server and are never stored, cached or logged. Meta returns the details of the 20 newest messages of a conversation only.
 - `INSTAGRAM_MESSAGES_ACCOUNTS` lists the 1CE account ids allowed to use it (comma separated). Empty means off for everyone. Until App Review approves `instagram_business_manage_messages`, list only accounts whose Instagram has a role in the Meta app.
 - `POST /api/publishing/instagram/connect` with `{"messages":true}` also asks for `instagram_business_manage_messages`. The connection records what Meta granted (`041_instagram_messages.sql`), and later reconnects keep asking for it.
