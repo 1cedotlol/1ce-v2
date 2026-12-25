@@ -268,7 +268,7 @@
   font-size: 12px;
   cursor: pointer;
 }
-.onece-detail-tabs button[aria-selected="true"] { background: var(--1ce-n-211a30); border-color: var(--1ce-accent-9a80d2); color: #fff; }
+.onece-detail-tabs button[aria-selected="true"] { background: var(--1ce-n-211a30); border-color: var(--1ce-accent-9a80d2); color: var(--1ce-text); }
 .onece-detail-tabs button i { width: 6px; height: 6px; border-radius: 50%; background: var(--1ce-accent); }
 .onece-detail-custom { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--1ce-panel); font-size: 12px; color: var(--1ce-n-c2b8d1); }
 .onece-detail-custom button { border: 0; background: none; color: var(--1ce-accent-hover); font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
