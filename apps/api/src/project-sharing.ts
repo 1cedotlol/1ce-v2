@@ -453,7 +453,9 @@ export async function handleProjectSharing(req:IncomingMessage,res:ServerRespons
   }
   if(await rateLimitExceeded(pool,'share-link-opens',owner,120,1)){send(res,429,{error:'Too many requests. Wait a minute.'});return true;}
   const hashes=(tokens as string[]).map(sha);
-  const q=await pool.query(`SELECT l.token_hash,
+  const q=await pool.query(`SELECT l.token_hash,l.kind,l.project_id,
+    CASE WHEN l.kind='beat' THEN (SELECT b.title FROM library_beats b WHERE b.id=l.project_id AND b.user_id=l.owner_id)
+     ELSE (SELECT p.title FROM library_packs p WHERE p.id=l.project_id AND p.user_id=l.owner_id) END AS title,
     COALESCE(s.link_active,true) AND CASE WHEN l.kind='beat'
      THEN EXISTS(SELECT 1 FROM library_beats b WHERE b.id=l.project_id AND b.user_id=l.owner_id AND b.deleted_at IS NULL)
      ELSE EXISTS(SELECT 1 FROM library_packs p WHERE p.id=l.project_id AND p.user_id=l.owner_id AND p.deleted_at IS NULL) END AS active,
@@ -469,7 +471,8 @@ export async function handleProjectSharing(req:IncomingMessage,res:ServerRespons
   send(res,200,{links:(tokens as string[]).map((token,index)=>{
    const row=rows.get(hashes[index]);
    return {token,found:Boolean(row),active:row?.active===true,opens:Number(row?.opens??0),lastOpenedAt:row?.last_opened_at??null,
-    plays:Number(row?.plays??0),lastPlayedAt:row?.last_played_at??null,downloads:Number(row?.downloads??0)};
+    plays:Number(row?.plays??0),lastPlayedAt:row?.last_played_at??null,downloads:Number(row?.downloads??0),
+    item:row?{kind:row.kind,id:row.project_id,title:row.title}:null};
   })});return true;
  }
 
