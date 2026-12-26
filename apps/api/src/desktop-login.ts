@@ -40,11 +40,11 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UPLOAD_TOKEN=/^[A-Za-z0-9_-]{43}$/;
 /** What a Desktop access token may reach besides GET /auth/me. */
 const DESKTOP_ROUTES_V2=[/^\/api\/library(?:\/|$)/,/^\/api\/desktop\/google-drive(?:\/|$)/,/^\/api\/desktop\/(?:agent|jobs)(?:\/|$)/];
-/** T170 Pitch tab: make a share link for one beat or pack, and read whether its links were opened. POST only. */
-const DESKTOP_POSTS_V2=[/^\/api\/public\/share\/(?:beat|pack)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,/^\/api\/sharing\/links\/opens$/];
+/** Pitch tab, POST only: connect Instagram (T196), make a share link for one beat or pack, read whether links were opened (T170). */
+const DESKTOP_POSTS_V2=[/^\/api\/desktop\/instagram\/connect$/,/^\/api\/public\/share\/(?:beat|pack)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,/^\/api\/sharing\/links\/opens$/];
 /** Who may use 1CE Desktop (`u` is account_users): any account whose beta access was not revoked, web beta accounts included. */
 const ACCOUNT_ALLOWED='NOT EXISTS (SELECT 1 FROM v2_beta_revocations r WHERE r.user_id=u.id)';
-/** T191 Pitch tab: read the account's Instagram DMs. GET only; connecting stays on the website. */
+/** T191 Pitch tab: read the account's Instagram DMs. GET only. */
 const DESKTOP_GETS_V2=[/^\/api\/instagram\/inbox\//];
 
 export const DESKTOP_SESSION_EXPIRED_V2={error:'Desktop session expired. Sign in again.',code:'desktop_session_expired'};
