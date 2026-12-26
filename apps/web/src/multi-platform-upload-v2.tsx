@@ -7,8 +7,8 @@ import {apiBase} from './api-client-v2';
 import {tiktokDraftForSubmission,tikTokMinDuration,tikTokMaxDuration} from './tiktok-draft-v2';
 import {uploadPublishingFile} from './upload-file-v2';
 import {beginAnotherPublishingRequest,reconcilePublishingRequestIds,requestIdForPublishingIntent} from './publishing-idempotency-v2';
-import {VideoEditorPanel,VideoTemplatePreview,isVideoFile,parseBeatFileName,renderTemplatePng,defaultSegmentLength,defaultLayout,defaultBackground,type VideoEditorState,type VideoElementId} from './video-editor-v2';
-import {loadUploadDraftV2,saveUploadMediaV2,saveUploadSettingsV2} from './upload-draft-v2';
+import {VideoEditorPanel,VideoTemplatePreview,isVideoFile,isVideoFrameEmpty,parseBeatFileName,renderTemplatePng,defaultSegmentLength,defaultLayout,beatVideoLook,emptyVideoLook,UnreadableMedia,type VideoEditorState,type VideoElementId} from './video-editor-v2';
+import {deleteUploadDraftsV2} from './upload-draft-v2';
 
 type Platform='YouTube'|'TikTok'|'Instagram'|'Telegram'|'Discord';
 type Format='vertical'|'horizontal';
@@ -187,6 +187,15 @@ type Props={
  onBack:()=>void;
 };
 
+/** 16:9 preview of the chosen file: a clip is shown whole, an image fills the frame. */
+function WidePreview({url,isVideo,muted}:{url:string;isVideo:boolean;muted:boolean}){
+ const [unreadable,setUnreadable]=useState(false);
+ if(unreadable)return <UnreadableMedia/>;
+ return isVideo?<video src={url} controls playsInline preload="auto" muted={muted} onError={()=>setUnreadable(true)}
+   onLoadedMetadata={event=>{if(!event.currentTarget.videoWidth)setUnreadable(true);}}/>:
+  <img src={url} alt="Selected cover preview" onError={()=>setUnreadable(true)}/>;
+}
+
 export default function MultiPlatformUploadV2({userId,active,initialAudio,initialTitle,initialSegment=null,onBack}:Props){
  const [visual,setVisual]=useState<File|null>(null);
  const [video,setVideo]=useState<File|null>(null);
@@ -202,13 +211,14 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
  const visualInput=useRef<HTMLInputElement|null>(null);
  const audioInput=useRef<HTMLInputElement|null>(null);
  useEffect(()=>{if(initialTitle)setTitle(current=>current||initialTitle)},[initialTitle]);
- // T126: only media chosen here; the Home upload cover and saved drafts never fill it.
+ // T126: only media chosen here; the Home upload never fills it.
  const image=video?null:visual;
  const audioFile=audio||initialAudio;
- const [editor,setEditor]=useState<VideoEditorState>({font:'script',beatName:'',bpm:'',musicalKey:'',credit:'',start:initialSegment?.start??0,length:initialSegment?.length??defaultSegmentLength,layout:defaultLayout,background:defaultBackground});
+ // T209: the page opens empty; only "Make video" on a beat brings audio, a segment and the beat look.
+ const opening=initialSegment?beatVideoLook:emptyVideoLook;
+ const [editor,setEditor]=useState<VideoEditorState>({font:'script',beatName:'',bpm:'',musicalKey:'',credit:'',start:initialSegment?.start??0,length:initialSegment?.length??defaultSegmentLength,...opening});
+ useEffect(()=>{deleteUploadDraftsV2();},[]);
  const [selectedElement,setSelectedElement]=useState<VideoElementId|null>(null);
- const restoredAudio=useRef<File|null>(null);
- const [draftReady,setDraftReady]=useState<number|null>(null);
  const [editorOpen,setEditorOpen]=useState(Boolean(initialSegment));
  const editorVisible=editorOpen;
  // With a video, the clip is the editor's base layer; its own sound is used unless replaced.
@@ -236,8 +246,7 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
  },[waveform,editor.start,editor.length]);
  useEffect(()=>{
   setWaveform(null);setSegmentPosition(null);
-  // A restored draft keeps its own name, BPM, key, credits and segment.
-  if(!editorAudio||editorAudio===restoredAudio.current)return;
+  if(!editorAudio)return;
   // A clip's file name is rarely a beat name; only audio files fill the fields.
   // T149: a loop sent from a beat keeps its own start instead of the suggestion.
   const segment=initialSegment&&editorAudio===initialAudio?initialSegment:null;
@@ -245,6 +254,7 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[editorAudio]);
  const blackTemplate=!video;
+ const emptyFrame=isVideoFrameEmpty(editor,!!editorBase,!!backgroundFile);
  type Details={title:string;description:string;hashtags:string};
  const [detailTab,setDetailTab]=useState<'all'|Platform>('all');
  const [detailOverrides,setDetailOverrides]=useState<Partial<Record<Platform,Details>>>({});
@@ -278,33 +288,6 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
   setAudio(null);setVisual(null);setVideo(null);setBackgroundFile(null);setTitle(initialTitle);setDescription('');setHashtags('#shorts #music');setPrivacy('private');setSelectedPlatforms([]);setSelectedYouTubeFormats(['vertical']);
   return()=>{operation.current?.abort();};
  },[userId]);
- // Restore the video draft saved in this browser (cover, audio, editor settings).
- useEffect(()=>{
-  setDraftReady(null);restoredAudio.current=null;
-  if(!userId)return;
-  if(initialAudio){setDraftReady(userId);return;}
-  let alive=true;
-  void loadUploadDraftV2(userId).then(draft=>{
-   if(!alive)return;
-   if(draft){
-    restoredAudio.current=draft.audio;
-    if(draft.audio)setAudio(draft.audio);
-    setEditor(current=>({...current,...draft.editor,layout:{...defaultLayout,...draft.editor.layout},background:{...defaultBackground,...draft.editor.background}}));
-   }
-   setDraftReady(userId);
-  });
-  return()=>{alive=false};
-  // eslint-disable-next-line react-hooks/exhaustive-deps
- },[userId]);
- useEffect(()=>{
-  if(!userId||draftReady!==userId)return;
-  void saveUploadMediaV2(userId,{audio:audioFile});
- },[userId,draftReady,audioFile]);
- useEffect(()=>{
-  if(!userId||draftReady!==userId)return;
-  const timer=setTimeout(()=>void saveUploadSettingsV2(userId,{editor,videoAudioMode}),400);
-  return()=>clearTimeout(timer);
- },[userId,draftReady,editor,videoAudioMode]);
  useEffect(()=>{
   const result=new URLSearchParams(window.location.search).get('publishing');
   if(result==='youtube-connected')setNotice('YouTube connected. Choose media and confirm a submission.');
@@ -346,7 +329,7 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
   finally{if(operation.current===controller){operation.current=null;setBusy(false);}}
  };
  const submit=()=>void act(async signal=>{
-  if(!userId||accepted||video||!audioFile||!(image||blackTemplate)||!title.trim()||
+  if(!userId||accepted||video||!audioFile||!(image||blackTemplate)||emptyFrame||!title.trim()||
    !destinationsValid||!youtubeReady||!instagramReady||!tiktokReady)return;
   if(pending.current?.tiktok?.connectionId!==tiktokDraft?.connectionId)pending.current=null;
   if(!pending.current){
@@ -384,10 +367,12 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
 
  const selectVisual=(file:File|undefined)=>{
   if(!file)return;
+  // T209: new media starts whole and centred, wherever the previous one was moved to.
+  const placed=()=>setEditor(current=>({...current,layout:{...current.layout,cover:defaultLayout.cover}}));
   if(file.type.startsWith('image/')||/\.(png|jpg|jpeg|webp)$/i.test(file.name)){
-   setVisual(file);setVideo(null);
+   setVisual(file);setVideo(null);placed();
   }else if(file.type.startsWith('video/')||/\.(mp4|mov|webm)$/i.test(file.name)){
-   setVideo(file);setVisual(null);setVideoAudioMode('original');
+   setVideo(file);setVisual(null);setVideoAudioMode('original');placed();
   }
  };
  const togglePlatform=(platform:Platform)=>{
@@ -536,12 +521,13 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
      </div>}
      </fieldset>
      <div className="onece-multi-publish">
-      <button type="button" onClick={submit} disabled={accepted||busy||!active||!userId||!audioFile||!(image||blackTemplate)||!!video||!title.trim()||!destinationsValid||!youtubeReady||!instagramReady||!tiktokReady}>{accepted?'Submitted':
+      <button type="button" onClick={submit} disabled={accepted||busy||!active||!userId||!audioFile||!(image||blackTemplate)||emptyFrame||!!video||!title.trim()||!destinationsValid||!youtubeReady||!instagramReady||!tiktokReady}>{accepted?'Submitted':
        tiktokSelected&&!youtubeSelected&&!instagramSelected?'Send TikTok draft':
        (youtubeSelected&&instagramSelected?'Publish to YouTube + public Instagram Reel':
         instagramSelected?'Publish public Instagram Reel':'Publish to YouTube')+(tiktokSelected?' + send TikTok draft':'')}</button>
       {notice&&<p role="status">{notice}</p>}{failure&&<p role="alert">{failure}</p>}
       {video&&<p>Original video publishing is unavailable. Use Download MP4 in the video editor, or choose an image and MP3/WAV audio to publish.</p>}
+      {audioFile&&emptyFrame&&<p>The video is still empty. Choose an image, or turn on an element in Edit video, before publishing.</p>}
       {instagramSelected&&!currentStatus?.instagram?.publishingEnabled&&<p>Instagram account connected, but public Reels publishing is not enabled on this server yet. You can submit YouTube-only jobs.</p>}
       {tiktokSelected&&!tiktokStatus?.available&&<p>TikTok connection is unavailable.</p>}
       {tiktokSelected&&tiktokStatus?.available&&!tiktokStatus.connected&&<p>Connect TikTok in Destinations before sending a draft.</p>}
@@ -593,13 +579,13 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
       {previewFormats.map(format=>
        <div className="onece-multi-preview-item" key={format.id}>
         <div className={'onece-multi-preview-frame '+format.id}>
-         {format.id==='vertical'?<VideoTemplatePreview state={editor} coverUrl={editorBase?visualUrl:''} progress={segmentPosition}
+         {emptyFrame?<span><ImagePlus size={28}/>No media selected</span>:
+          format.id==='vertical'?<VideoTemplatePreview state={editor} coverUrl={editorBase?visualUrl:''} progress={segmentPosition}
            selected={selectedElement} onSelect={setSelectedElement} onLayout={layout=>patchEditor({layout})}
            onBackground={background=>patchEditor({background})}
            peaks={segmentPeaks} coverIsVideo={!!video} videoStart={videoStart}
            backgroundUrl={backgroundUrl} backgroundIsVideo={isVideoFile(backgroundFile)}/>:
-          video&&visualUrl?<video src={visualUrl} controls playsInline muted={videoAudioMode==='replace'}/>:
-          image&&visualUrl?<img src={visualUrl} alt="Selected cover preview"/>:
+          editorBase&&visualUrl?<WidePreview key={visualUrl} url={visualUrl} isVideo={!!video} muted={videoAudioMode==='replace'}/>:
           <span><ImagePlus size={28}/>No media selected</span>}
         </div>
         <span>{youtubeSelected?((tiktokSelected&&format.id==='vertical'?(tiktokExtraPreview?'TikTok ':'YouTube + TikTok '):'YouTube ')+format.ratio+' preview'):
@@ -623,8 +609,8 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
      <VideoEditorPanel audioFile={editorAudio} audioUrl={editorAudioUrl} state={editor} onChange={patchEditor}
       onPlayback={setSegmentPosition} onWaveform={setWaveform} onClose={()=>setEditorOpen(false)}
       hasCover={!!editorBase} selected={selectedElement} onSelect={setSelectedElement}
-      cover={editorBase} keepSegment={!!editorAudio&&(editorAudio===restoredAudio.current||(!!initialSegment&&editorAudio===initialAudio))} videoStart={videoStart}
-      backgroundFile={backgroundFile} onBackgroundFile={setBackgroundFile} onFrontFile={selectVisual}/>
+      cover={editorBase} keepSegment={!!initialSegment&&!!editorAudio&&editorAudio===initialAudio} videoStart={videoStart}
+      backgroundFile={backgroundFile} onBackgroundFile={setBackgroundFile} onFrontFile={selectVisual} opening={opening}/>
     </aside>
    </div>
   </section>

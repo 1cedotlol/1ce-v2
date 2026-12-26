@@ -74,6 +74,8 @@ export default function LibraryUploadV2({userId,active=true,onPackImport}:{userI
    .catch(()=>setHandoffStatus('Unable to load this beat for the video. Try again from the beat page.'));
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[location.key]);
+ // T209: a loop sent by "Make video" is used once; it is not there when this page opens again.
+ useEffect(()=>{if(!active)setHandoff(null);},[active]);
  const isPack=audioFiles.length>1;
  const coverUrl=useMemo(()=>cover?URL.createObjectURL(cover):'',[cover]);
  useEffect(()=>()=>{if(coverUrl)URL.revokeObjectURL(coverUrl)},[coverUrl]);
@@ -355,7 +357,7 @@ export default function LibraryUploadV2({userId,active=true,onPackImport}:{userI
         </button>
       </div>
     </section>}
-    {active&&<Suspense fallback={null}><MultiPlatformUploadV2 active={multiPlatform} userId={userId} key={(userId||'anonymous')+(handoff?':'+handoff.id:'')} initialAudio={handoff?.file||audioFiles[0]||null} initialTitle={handoff?.title||itemName} initialSegment={handoff?.segment||null} onBack={()=>{setMultiPlatform(false);setHandoff(null);}}/></Suspense>}
+    {active&&<Suspense fallback={null}><MultiPlatformUploadV2 active={multiPlatform} userId={userId} key={(userId||'anonymous')+(handoff?':'+handoff.id:'')} initialAudio={handoff?.file||null} initialTitle={handoff?.title||''} initialSegment={handoff?.segment||null} onBack={()=>{setMultiPlatform(false);setHandoff(null);}}/></Suspense>}
     </>
   )
 }

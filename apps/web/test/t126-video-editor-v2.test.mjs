@@ -8,14 +8,13 @@ const editor=read('video-editor-v2.tsx');
 const draft=read('upload-draft-v2.ts');
 const css=read('video-editor-v2.css');
 
-test('T126 the editor opens without media: no inherited cover and no saved front or background',()=>{
+test('T126/T209 the editor opens without media: nothing inherited from Home and nothing saved',()=>{
  assert.doesNotMatch(upload,/initialCover/);
  assert.doesNotMatch(library,/initialCover/);
- assert.match(draft,/export type UploadMediaDraftV2=\{audio:File\|null\}/);
- assert.match(draft,/store\.put\(\{audio:media\.audio\},mediaKey\(userId\)\)/);
- assert.doesNotMatch(draft,/media\.(cover|video|background)/);
- assert.match(upload,/saveUploadMediaV2\(userId,\{audio:audioFile\}\)/);
- assert.doesNotMatch(upload,/draft\.(cover|video|background)\b/);
+ // Only the old database is removed; nothing is stored or read back.
+ assert.match(draft,/DATABASE='onece-upload-draft-v2'/);
+ assert.match(draft,/indexedDB\.deleteDatabase\(DATABASE\)/);
+ assert.doesNotMatch(draft,/indexedDB\.open|objectStore/);
 });
 
 test('T126 title, BPM/key, waveform and credits can be turned off in preview and export',()=>{
