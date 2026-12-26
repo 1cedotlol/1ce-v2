@@ -4,6 +4,7 @@ import './public-profile-v2.css';
 import {GlassDialogOverlayV2,GlassDialogSurfaceV2} from './glass-dialog-v2';
 import CopyLinkIconV2 from './copy-link-icon-v2';
 import ProjectContextMenuV2 from './project-context-menu-v2';
+import {scrolledMenuV2} from './place-menu-v2';
 import ProjectCardV2 from './project-card-v2';
 import {createProjectShareLinkV2} from './project-requests-v2';
 import {fetchPlayableProjectV2,downloadProjectTrackV2,publicProjectLinkV2,type PlayableProjectV2} from './public-project-actions-v2';
@@ -217,10 +218,11 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
  React.useEffect(()=>{
   if(!menu)return;
   const dismiss=()=>setMenu(null);
+  const scroll=(event:Event)=>{if(!scrolledMenuV2(event))dismiss()};
   window.addEventListener('pointerdown',dismiss);
-  window.addEventListener('scroll',dismiss,true);
+  window.addEventListener('scroll',scroll,true);
   window.addEventListener('keydown',dismiss);
-  return()=>{window.removeEventListener('pointerdown',dismiss);window.removeEventListener('scroll',dismiss,true);window.removeEventListener('keydown',dismiss)};
+  return()=>{window.removeEventListener('pointerdown',dismiss);window.removeEventListener('scroll',scroll,true);window.removeEventListener('keydown',dismiss)};
  },[menu]);
  const shownUser=visibleProfileUser||user;
  const name=String(shownUser?.name||shownUser?.username||'Profile');

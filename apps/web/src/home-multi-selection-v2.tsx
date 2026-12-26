@@ -6,6 +6,7 @@ import type {BulkVisualItemV2} from './bulk-visual-v2';
 import {GlassDialogOverlayV2,GlassDialogSurfaceV2} from './glass-dialog-v2';
 import ProjectCoverV2 from './project-cover-v2';
 import type {LibraryBeatV2,LibraryPackV2} from './project-read-v2';
+import {placeMenuV2,scrolledMenuV2} from './place-menu-v2';
 import './home-multi-selection-v2.css';
 
 export type HomeSelectionProjectV2=({kind:'beat'}&LibraryBeatV2)|({kind:'pack'}&LibraryPackV2);
@@ -90,9 +91,10 @@ export function useHomeMultiSelectionV2({enabled,packId=null,viewerId,projects,p
   if(!menu)return;
   const dismiss=(event:PointerEvent)=>{if(!menuRef.current?.contains(event.target as Node)){setMenu(null);setSubmenu(false)}};
   const close=()=>{setMenu(null);setSubmenu(false)};
-  document.addEventListener('pointerdown',dismiss);window.addEventListener('resize',close);window.addEventListener('scroll',close,true);
+  const scroll=(event:Event)=>{if(!scrolledMenuV2(event))close()};
+  document.addEventListener('pointerdown',dismiss);window.addEventListener('resize',close);window.addEventListener('scroll',scroll,true);
   menuRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
-  return()=>{document.removeEventListener('pointerdown',dismiss);window.removeEventListener('resize',close);window.removeEventListener('scroll',close,true)};
+  return()=>{document.removeEventListener('pointerdown',dismiss);window.removeEventListener('resize',close);window.removeEventListener('scroll',scroll,true)};
  },[menu]);
  const countProjects=dialog?.projects??menu?.projects;
  useEffect(()=>{
@@ -287,7 +289,7 @@ export function useHomeMultiSelectionV2({enabled,packId=null,viewerId,projects,p
  const available=menu?packs.filter(p=>p.id!==packId&&!menu.projects.some(q=>q.kind==='pack'&&q.id===p.id)):[];
  const ui=enabled&&createPortal(<>
   {marquee&&<div className="v2-multi-marquee" style={marquee} aria-hidden="true"/>}
-  {menu&&<div ref={menuRef} className="v2-multi-menu" role="menu" aria-label="Selected project actions" style={{left:Math.max(8,Math.min(menu.x,window.innerWidth-250)),top:Math.max(8,Math.min(menu.y,window.innerHeight-345))}} onContextMenu={consume} onKeyDown={e=>{if(e.key==='Escape'){consume(e);setMenu(null)}if(e.key==='ArrowDown'||e.key==='ArrowUp'){consume(e);const nodes=Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')||[]),i=nodes.indexOf(document.activeElement as HTMLButtonElement);nodes[(i+(e.key==='ArrowDown'?1:-1)+nodes.length)%nodes.length]?.focus()}}}>
+  {menu&&<div ref={node=>{menuRef.current=node;placeMenuV2(node,menu.x,menu.y)}} className="v2-multi-menu" role="menu" aria-label="Selected project actions" style={{left:menu.x,top:menu.y}} onContextMenu={consume} onKeyDown={e=>{if(e.key==='Escape'){consume(e);setMenu(null)}if(e.key==='ArrowDown'||e.key==='ArrowUp'){consume(e);const nodes=Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')||[]),i=nodes.indexOf(document.activeElement as HTMLButtonElement);nodes[(i+(e.key==='ArrowDown'?1:-1)+nodes.length)%nodes.length]?.focus()}}}>
    <div className="v2-multi-menu-summary"><span className="v2-multi-stack"><Check size={14}/></span><div><strong>{menu.projects.length} projects</strong><small>{trackCount===null?'Selected projects':trackCount+' tracks selected'}</small></div></div>
    {submenu?<><button role="menuitem" type="button" onClick={()=>setSubmenu(false)}><ArrowLeft size={16}/> Existing packs</button><div className="v2-multi-pack-options">{available.map(p=><button key={p.id} role="menuitem" type="button" onClick={()=>begin('add',menu.projects,p.id)}><ProjectCoverV2 ownerId={viewerId} fileId={p.cover_file_id} title={p.title} className="v2-glass-pack-cover" fallbackPackLogo coverStyle={p.cover_style} kind="pack" projectId={p.id}/><span className="v2-glass-pack-meta"><strong>{p.title}</strong><small>{p.track_count} tracks</small></span></button>)}
    {!available.length&&<small>No other packs yet.</small>}</div></>:

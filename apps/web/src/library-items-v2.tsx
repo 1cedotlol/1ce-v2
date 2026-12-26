@@ -8,6 +8,7 @@ import PlayerDockV2 from './player-dock-v2';
 import {loadWaveform} from './player-waveform-v2';
 import useProjectFlagsV2 from './project-flags-v2';
 import ProjectContextMenuV2 from './project-context-menu-v2';
+import {scrolledMenuV2} from './place-menu-v2';
 import SingleBeatDetailV2 from './single-beat-detail-v2';
 import {useProjectAuthorV2} from './pack-detail-metadata-v2';
 import type {PackImportV2} from './library-upload-v1';
@@ -182,12 +183,13 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
  useEffect(()=>{
   if(!contextBeat&&!contextPack)return;
   const dismiss=()=>{setContextBeat(null);setContextPack(null)};
+  const scroll=(event:Event)=>{if(!scrolledMenuV2(event))dismiss()};
   const key=(event:KeyboardEvent)=>{if(event.key==='Escape')dismiss()};
   document.addEventListener('pointerdown',dismiss);
   document.addEventListener('keydown',key);
-  window.addEventListener('scroll',dismiss,true);
+  window.addEventListener('scroll',scroll,true);
   window.addEventListener('resize',dismiss);
-  return()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',key);window.removeEventListener('scroll',dismiss,true);window.removeEventListener('resize',dismiss)};
+  return()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',key);window.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',dismiss)};
  },[contextBeat,contextPack]);
 
  const downloadOwnerProject=async(project:{kind:'beat'|'pack';id:string;title:string})=>{

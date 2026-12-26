@@ -57,9 +57,12 @@ export default function SharePanelV2({project,onClose,onChanged}:{project:ShareP
   request(root).then(data=>{if(live)setView(data as ViewV2)}).catch(caught=>{if(live)setError(caught instanceof Error?caught.message:'Unable to load sharing')});
   return()=>{live=false};
  },[root]);
+ // Entering Activity reads the totals again: they change while the window is open.
+ // Only the counts are replaced, so a setting saved at the same time is kept.
  useEffect(()=>{
   if(tab!=='activity')return;
   let live=true;
+  request(root).then((data:ViewV2)=>{if(live&&data.stats)setView(current=>current&&{...current,stats:data.stats,contacts:data.contacts})}).catch(()=>{});
   request(root+'/activity').then(data=>{if(live)setEvents(Array.isArray(data.items)?data.items:[])}).catch(()=>{});
   return()=>{live=false};
  },[tab,root,revision]);
@@ -74,18 +77,17 @@ export default function SharePanelV2({project,onClose,onChanged}:{project:ShareP
   }catch(caught){setError(caught instanceof Error?caught.message:'Unable to update sharing');}
   finally{setBusy(false);}
  };
+ /** The link of this window, created on first use; empty when it could not be created. */
  const ensureLink=async()=>{
-  if(link||linkBusy)return;
+  if(link||linkBusy)return link;
   setLinkBusy(true);setError('');
-  try{setLink(await createProjectShareLinkV2(project.kind,project.id));}
-  catch(caught){setError(caught instanceof Error?caught.message:'Unable to create link');}
+  try{const created=await createProjectShareLinkV2(project.kind,project.id);setLink(created);return created;}
+  catch(caught){setError(caught instanceof Error?caught.message:'Unable to create link');return '';}
   finally{setLinkBusy(false);}
  };
  const copy=async()=>{
-  await ensureLink();
-  const value=link||await createProjectShareLinkV2(project.kind,project.id).catch(()=>'');
+  const value=await ensureLink();
   if(!value)return;
-  if(!link)setLink(value);
   try{await navigator.clipboard.writeText(value);setCopied(true);window.setTimeout(()=>setCopied(false),1600);}
   catch{setError('Copy the link manually');}
  };
