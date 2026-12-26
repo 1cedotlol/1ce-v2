@@ -6,7 +6,7 @@ const read=path=>readFileSync(new URL('../src/'+path,import.meta.url),'utf8');
 const readAdmin=path=>readFileSync(new URL('../../admin/'+path,import.meta.url),'utf8');
 const register=read('register-v2.tsx'),main=read('main.tsx');
 const settings=read('account-settings-v2.tsx'),bell=read('notifications-bell-v2.tsx'),legal=read('legal.tsx');
-const admin=readAdmin('src/admin.tsx');
+const admin=readAdmin('src/admin.tsx'),adminUsers=readAdmin('src/users.tsx');
 
 test('invite codes: /register reads ?invite= and shows the approved screen only when the server says so',()=>{
  assert.match(register,/new URLSearchParams\(window\.location\.search\)\.get\('invite'\)/);
@@ -17,8 +17,9 @@ test('invite codes: /register reads ?invite= and shows the approved screen only 
 
 test('the admin panel is its own site, checked by the server, opened from the owner bell',()=>{
  assert.match(admin,/fetch\(api\+'\/api\/admin\/me'/);
- assert.match(admin,/if\(access!=='admin'\)return <div className="ad"><HeaderV2\/><main className="ad-main ad-gate">/);
- for(const path of ['/api/admin/beta-requests?status=','/api/admin/beta-requests/','/api/admin/beta-accounts','/api/admin/beta-accounts/','/api/admin/invite-codes/'])assert.ok(admin.includes(path),path);
+ assert.match(admin,/if\(state==='no'\)return <div className="ad"><HeaderV2\/><main className="ad-main ad-gate">/);
+ for(const path of ['/api/admin/beta-requests?status=','/api/admin/beta-requests/'])assert.ok(admin.includes(path),path);
+ for(const path of ['/api/admin/users?','/api/admin/beta-accounts','/api/admin/beta-accounts/','/api/admin/invite-codes/'])assert.ok(adminUsers.includes(path),path);
  assert.match(admin,/No e-mail was sent\. Copy this message and send it yourself/);
  assert.doesNotMatch(admin,/react-router/);
  const vercel=JSON.parse(readAdmin('vercel.json'));
