@@ -197,3 +197,13 @@ The existing Meta dashboard is not modified by this change.
 - `INSTAGRAM_MESSAGES_ACCOUNTS` lists the 1CE account ids allowed to use it (comma separated). Empty means off for everyone. Until App Review approves `instagram_business_manage_messages`, list only accounts whose Instagram has a role in the Meta app.
 - `POST /api/publishing/instagram/connect` with `{"messages":true}` also asks for `instagram_business_manage_messages`. The connection records what Meta granted (`041_instagram_messages.sql`), and later reconnects keep asking for it.
 - To check on the first live read: the nested `messages.limit(n){...}` fields and the `after` cursor on `/me/conversations`, which the Meta pages we read do not describe.
+
+## T196: connecting from 1CE Desktop
+
+- `POST /api/desktop/instagram/connect` `{port,state}` (1CE Desktop session only, `apps/api/src/instagram-desktop.ts`) returns `{authorizeUrl,expiresIn}`. It always asks for the message permission, so it needs the account on `INSTAGRAM_MESSAGES_ACCOUNTS`. Ten starts per 10 minutes. Errors: `invalid_request`, `instagram_messages_unavailable`, `instagram_rate_limited`, `instagram_not_configured`, `instagram_data_deletion_pending`.
+- The Desktop opens `authorizeUrl` in the default browser. Start, Meta callback, token storage and the redirect address registered at Meta are the website's own. Only the last redirect differs: `http://127.0.0.1:<port>/instagram?state=<state>&status=...` (`desktop_return`, migration 043).
+- `status` is `connected` (with `messages=1` or `0`, what Meta granted), `cancelled`, or `error` with a fixed `reason`. No code or token is in that address.
+- The browser must be signed in to the same 1CE account, at the start and at the callback (`instagram_session_missing`, `instagram_other_account`). Otherwise a link sent to somebody else could connect their Instagram, and their messages, to the sender's 1CE account.
+- On the website the message permission stays optional: `{"messages":true}` asks for it, `{}` does not. Reconnecting with `{}` keeps asking when the connection already has it. A refusal at Meta leaves the existing connection as it was.
+- `GET /api/instagram/inbox/status` also returns `expired`: true when there was a connection and it ran out.
+- Not checked with the real Meta yet: the Desktop flow end to end, and the consent screen with the message permission unticked.

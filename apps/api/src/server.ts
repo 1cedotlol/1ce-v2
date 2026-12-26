@@ -10,6 +10,7 @@ import { handleLibraryFiles } from './library-files.js';
 import {handleAudioWaveform} from './audio-waveform.js';
 import {handlePublishing} from './publishing-api.js';
 import {handleInstagramInbox} from './instagram-inbox.js';
+import {handleInstagramDesktop} from './instagram-desktop.js';
 import {redactSensitiveLogText} from './safe-logs.js';
 import {startPublicationWorker} from './publication-worker.js';
 import {MIGRATIONS_DIR,runMigrations} from './migrations.js';
@@ -172,6 +173,7 @@ const server=createServer(async(req,res)=>{
    desktopAccount=account;
   }
   if(await handleGoogleDriveV2(req,res,pathname,pool,desktopAccount?.id??null,origin))return;
+  if(await handleInstagramDesktop(req,res,pathname,pool,desktopAccount?.id??null))return;
   // T169: 1CE Desktop picks up the exports a connected app asked for (desktop-jobs.ts).
   if(await handleDesktopJobsV2(req,res,pathname,pool,desktopAccount?.id??null,desktopToken))return;
 

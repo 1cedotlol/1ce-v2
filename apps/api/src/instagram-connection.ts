@@ -54,14 +54,15 @@ async function instagramMutation<T>(pool:PublishingPool,owner:number,task:(db:Qu
   const result=await task(db);await db.query('COMMIT');return result;
  }catch(error){try{await db.query('ROLLBACK')}catch{}throw error;}finally{db.release();}
 }
-export async function beginInstagramConnection(db:PublishingPool,owner:number,config:InstagramConfig,messages=false):Promise<{url:string}>{
+/** `desktopReturn` (T196): where the browser goes at the end when 1CE Desktop started this; null for the website. */
+export async function beginInstagramConnection(db:PublishingPool,owner:number,config:InstagramConfig,messages=false,desktopReturn:string|null=null):Promise<{url:string}>{
  const state='igpub_'+randomBytes(32).toString('base64url');
  await instagramMutation(db,owner,async client=>{
   // Reconnecting to publish must not drop a DM permission the account already gave.
   const current=(await client.query('SELECT messages_granted FROM v2_instagram_connections WHERE user_id=$1',[owner])).rows[0];
   await client.query('DELETE FROM v2_instagram_oauth WHERE expires_at<clock_timestamp() OR user_id=$1',[owner]);
-  await client.query(`INSERT INTO v2_instagram_oauth(state_hash,user_id,browser_hash,expires_at,messages_requested)
-   VALUES($1,$2,'',clock_timestamp()+interval '10 minutes',$3)`,[sha(state),owner,messages||current?.messages_granted===true]);
+  await client.query(`INSERT INTO v2_instagram_oauth(state_hash,user_id,browser_hash,expires_at,messages_requested,desktop_return)
+   VALUES($1,$2,'',clock_timestamp()+interval '10 minutes',$3,$4)`,[sha(state),owner,messages||current?.messages_granted===true,desktopReturn]);
  });
  return {url:new URL('/auth/instagram/start?state='+state,config.redirectUri).href};
 }
@@ -78,16 +79,50 @@ export async function startInstagramConnection(db:PublishingPool,owner:number,st
   enable_fb_login:'0',force_authentication:'1'}))url.searchParams.set(k,v);
  return {url:url.href,cookie:`${cookieName}=${browser}; HttpOnly; Secure; SameSite=Lax; Path=/auth/instagram/callback; Max-Age=600`};
 }
+/** T196: the account and the return address of a sign-in 1CE Desktop started; null for one started on the website. */
+async function desktopFlow(db:QueryableV2,state:string):Promise<{owner:number;url:string}|null>{
+ if(!statePattern.test(state))return null;
+ const row=(await db.query('SELECT user_id,desktop_return FROM v2_instagram_oauth WHERE state_hash=$1',[sha(state)])).rows[0];
+ return typeof row?.desktop_return==='string'?{owner:Number(row.user_id),url:row.desktop_return}:null;
+}
+/** Back to 1CE Desktop on this computer: a result and a fixed reason, never a code or a token. */
+function toDesktop(res:ServerResponse,flow:{url:string},result:Record<string,string>,cookie?:string):void{
+ const url=new URL(flow.url);
+ for(const [k,v] of Object.entries(result))url.searchParams.set(k,v);
+ res.writeHead(302,{'Location':url.href,'Cache-Control':'no-store','Referrer-Policy':'no-referrer',...cookie?{'Set-Cookie':cookie}:{}});res.end();
+}
+/**
+ * GET /auth/instagram/start for a sign-in 1CE Desktop started; false when it is not one. The browser must be
+ * signed in to the same 1CE account: otherwise a link sent to somebody else would connect THEIR Instagram here.
+ */
+export async function startInstagramFromDesktop(res:ServerResponse,db:PublishingPool,owner:number|null,state:string,config:InstagramConfig):Promise<boolean>{
+ const flow=await desktopFlow(db,state);
+ if(!flow)return false;
+ let reason=!owner?'instagram_session_missing':'instagram_other_account';
+ if(owner===flow.owner)try{
+  const {url,cookie}=await startInstagramConnection(db,owner,state,config);
+  res.writeHead(302,{'Location':url,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','Set-Cookie':cookie});res.end();
+  return true;
+ }catch(error){
+  if(!(error instanceof PublishingError))throw error;
+  reason=error.code;
+ }
+ toDesktop(res,flow,{status:'error',reason});
+ return true;
+}
 export async function finishInstagramConnection(req:IncomingMessage,res:ServerResponse,url:URL,db:PublishingPool,config:InstagramConfig,owner:number|null,http:typeof fetch=fetch):Promise<void>{
  const clear=`${cookieName}=; HttpOnly; Secure; SameSite=Lax; Path=/auth/instagram/callback; Max-Age=0`;
  let outcome='error';
  let stage='session';
  let reason='instagram_authorization_failed';
+ let messagesGranted=false;
+ const desktop=await desktopFlow(db,url.searchParams.get('state')||'').catch(()=>null);
  try{
   const state=url.searchParams.get('state')||'';
   const code=(url.searchParams.get('code')||'').replace(/#_$/,'');
   const browser=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookieName+'='))?.slice(cookieName.length+1)||'';
   if(!owner)throw new PublishingError('instagram_session_missing',401);
+  if(desktop&&desktop.owner!==owner)throw new PublishingError('instagram_other_account',403);
   if(!statePattern.test(state)||!browserPattern.test(browser)||!code||code.length>4096||
    /[\s\r\n]/.test(code)||url.searchParams.has('error'))throw new PublishingError('instagram_consent_denied');
   stage='state';
@@ -112,7 +147,7 @@ export async function finishInstagramConnection(req:IncomingMessage,res:ServerRe
   if(!/^[0-9]{1,32}$/.test(instagramId))throw new PublishingError('instagram_code_exchange_failed');
   // The person may refuse the DM permission on Meta's screen and still connect.
   const permissions=Array.isArray(shortToken.permissions)?shortToken.permissions:String(shortToken.permissions||'').split(',');
-  const messagesGranted=permissions.some(p=>String(p).trim()===MESSAGES_PERMISSION);
+  messagesGranted=permissions.some(p=>String(p).trim()===MESSAGES_PERMISSION);
   stage='long_token';
   // Meta documents this exchange as GET with client_secret/access_token query
   // parameters. Do not switch methods on an assumption: keep it server-only,
@@ -175,11 +210,17 @@ export async function finishInstagramConnection(req:IncomingMessage,res:ServerRe
    short_token:'instagram_code_exchange_failed',long_token:'instagram_long_token_failed',
    profile:'instagram_profile_unavailable',storage:'instagram_connection_save_failed'
   };
-  const allowed=new Set(['instagram_session_missing','instagram_consent_denied','instagram_state_expired',
+  const allowed=new Set(['instagram_session_missing','instagram_other_account','instagram_consent_denied','instagram_state_expired',
    'instagram_code_exchange_failed','instagram_long_token_failed','instagram_profile_unavailable',
    'instagram_professional_account_required','instagram_identity_mismatch','instagram_connection_save_failed','instagram_data_deletion_pending']);
   reason=error instanceof PublishingError&&allowed.has(error.code)?error.code:(stageReason[stage]||'instagram_authorization_failed');
   console.warn('Instagram connection not completed',{stage,reason});
+ }
+ if(desktop){
+  const cancelled=outcome!=='connected'&&url.searchParams.get('error')==='access_denied';
+  toDesktop(res,desktop,outcome==='connected'?{status:outcome,messages:messagesGranted?'1':'0'}:
+   cancelled?{status:'cancelled'}:{status:'error',reason},clear);
+  return;
  }
  const result='instagram-'+outcome+(outcome==='error'?'&reason='+encodeURIComponent(reason):'');
  res.writeHead(302,{'Location':config.webOrigin+'/app/upload?publishing='+result,

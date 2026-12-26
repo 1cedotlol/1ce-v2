@@ -5,7 +5,7 @@ import {wakePublicationWorker} from './publication-worker.js';
 import {publishingConfig,openPublishing,type PublishingConfig} from './publishing-secrets.js';
 import {beginYouTubeConnection,startYouTubeConnection,finishYouTubeConnection,disconnectYouTube,PublishingError} from './youtube-connection.js';
 import {publicationRendererAvailable} from './publication-renderer.js';
-import {instagramConfig,instagramCallbackPath,beginInstagramConnection,startInstagramConnection,
+import {instagramConfig,instagramCallbackPath,beginInstagramConnection,startInstagramConnection,startInstagramFromDesktop,
  finishInstagramConnection,instagramConnectionStatus,disconnectInstagram,type InstagramConfig} from './instagram-connection.js';
 import {instagramMessagesAllowed} from './instagram-inbox.js';
 import {serveInstagramReelMedia,serveTikTokMedia} from './instagram-reel-media.js';
@@ -66,6 +66,8 @@ export async function handlePublishing(req:IncomingMessage,res:ServerResponse,pa
    await serveInstagramReelMedia(req,res,url,db);return true;
   }
   const user=await currentUser(req);
+  if(instagramStart&&req.method==='GET'&&instagram&&
+   await startInstagramFromDesktop(res,db,user?.id??null,url.searchParams.get('state')||'',instagram))return true;
   if(!user){send(res,401,{error:'not_authenticated'});return true;}
   if(start&&req.method==='GET'&&config){
    const result=await startYouTubeConnection(db,user.id,url.searchParams.get('state')||'',config);

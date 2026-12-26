@@ -1,5 +1,5 @@
 // T191: reads the account's own Instagram DMs for the Pitch tab. Read only.
-//  GET /api/instagram/inbox/status              -> {available,connected,username,messagesGranted}
+//  GET /api/instagram/inbox/status              -> {available,connected,username,messagesGranted,expired}
 //  GET /api/instagram/inbox/conversations?after -> {username,conversations:[...],next}
 //  GET /api/instagram/inbox/conversations/:id   -> {id,updatedAt,participant,messages:[...]} oldest first
 //  GET /api/instagram/inbox/people/:id          -> {id,photo} (T194; photo is a Meta link that expires, or null)
@@ -109,7 +109,8 @@ export async function handleInstagramInbox(req:IncomingMessage,res:ServerRespons
   const row=available?await connection(db,owner):undefined;
   const connected=row?.live===true;
   if(route==='status'){
-   send(200,{available,connected,username:connected?String(row!.username):null,messagesGranted:connected&&row!.messages_granted===true});
+   send(200,{available,connected,username:connected?String(row!.username):null,messagesGranted:connected&&row!.messages_granted===true,
+    expired:!!row&&!connected});
    return true;
   }
   const id=/^conversations\/([^/]+)$/.exec(route)?.[1];

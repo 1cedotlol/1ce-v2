@@ -33,14 +33,14 @@ test('only listed 1CE accounts may read DMs',async()=>{
  assert.equal(instagramMessagesAllowed(42,' 7, 42 '),true);assert.equal(instagramMessagesAllowed(9,'all'),true);
  const off=await call('conversations',{accounts:'7'});
  assert.equal(off.res.status,403);assert.equal(off.res.body.error,'instagram_messages_unavailable');assert.equal(off.urls.length,0);
- assert.deepEqual((await call('status',{accounts:'7'})).res.body,{available:false,connected:false,username:null,messagesGranted:false});
+ assert.deepEqual((await call('status',{accounts:'7'})).res.body,{available:false,connected:false,username:null,messagesGranted:false,expired:false});
 });
 test('status tells apart no connection, an expired one, no permission and ready, without calling Meta',async()=>{
  const s=async row=>{const r=await call('status',{row});assert.equal(r.urls.length,0);return r.res.body};
- assert.deepEqual(await s(null),{available:true,connected:false,username:null,messagesGranted:false});
- assert.deepEqual(await s({...connected,live:false}),{available:true,connected:false,username:null,messagesGranted:false});
- assert.deepEqual(await s({...connected,messages_granted:false}),{available:true,connected:true,username:'Producer.Fixture',messagesGranted:false});
- assert.deepEqual(await s(connected),{available:true,connected:true,username:'Producer.Fixture',messagesGranted:true});
+ assert.deepEqual(await s(null),{available:true,connected:false,username:null,messagesGranted:false,expired:false});
+ assert.deepEqual(await s({...connected,live:false}),{available:true,connected:false,username:null,messagesGranted:false,expired:true});
+ assert.deepEqual(await s({...connected,messages_granted:false}),{available:true,connected:true,username:'Producer.Fixture',messagesGranted:false,expired:false});
+ assert.deepEqual(await s(connected),{available:true,connected:true,username:'Producer.Fixture',messagesGranted:true,expired:false});
 });
 test('sign-in, method, id, cursor and connection problems stop before Meta',async()=>{
  for(const [path,options,status,error] of [
@@ -110,11 +110,14 @@ test('Meta errors become fixed codes and nothing private is logged or stored',as
  assert.equal((await call('conversations',{fail:true})).res.status,502);
  assert.doesNotMatch(JSON.stringify(logs),/private text|long-token/);
 });
-test('Desktop may only read the inbox; API keys may not reach it',()=>{
+test('Desktop may only read the inbox and connect; API keys may not reach it',()=>{
  assert.equal(desktopRouteAllowedV2('GET',ROOT+'conversations'),true);
  for(const [m,p] of [['POST',ROOT+'conversations'],['GET','/api/instagram/meta-compliance'],['POST','/api/publishing/instagram/connect']])
   assert.equal(desktopRouteAllowedV2(m,p),false,m+p);
+ assert.equal(desktopRouteAllowedV2('POST','/api/desktop/instagram/connect'),true);
+ assert.equal(desktopRouteAllowedV2('GET','/api/desktop/instagram/connect'),false);
  assert.ok(apiKeyRefusalV2('GET',ROOT+'conversations','read_write'));
+ assert.ok(apiKeyRefusalV2('POST','/api/desktop/instagram/connect','read_write'));
 });
 
 function oauthDb({granted=false,requested=false}={}){

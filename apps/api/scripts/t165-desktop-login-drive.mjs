@@ -1,6 +1,6 @@
 // T165 1CE Desktop sign-in (PKCE code, rotating refresh tokens) and Google Drive
-// files picked with the drive.file scope: the real compiled API over HTTP on a
-// disposable PostgreSQL. Google's OAuth and Drive endpoints are faked in-process.
+// files picked with the drive.file scope, and T196 Instagram connected from 1CE Desktop:
+// the real compiled API over HTTP on a disposable PostgreSQL. Google and Instagram are faked in-process.
 //  - CI: S2_TEST_DATABASE_URL (localhost, onece_s2_ci); a fresh onece_t165_ci is created.
 //  - Local: T165_LOCAL_DATABASE_URL (localhost) pointing at an EMPTY database.
 import assert from 'node:assert/strict';
@@ -56,7 +56,9 @@ const DRIVE_CLIENT='t165-drive-client',DRIVE_SECRET='t165-drive-secret-not-real'
 Object.assign(process.env,{
  DATABASE_URL:databaseUrl,WEB_ORIGIN:WEB,ADMIN_ORIGIN:'https://admin.t165.invalid',ADMIN_USER_IDS:'',ADMIN_EMAILS:'',
  GOOGLE_DRIVE_CLIENT_ID:DRIVE_CLIENT,GOOGLE_DRIVE_CLIENT_SECRET:DRIVE_SECRET,GOOGLE_DRIVE_REDIRECT_URI:REDIRECT,
- PUBLISH_TOKEN_KEY:'t165-sealing-key-not-real-0123456789'
+ PUBLISH_TOKEN_KEY:'t165-sealing-key-not-real-0123456789',
+ INSTAGRAM_CLIENT_ID:'1000196',INSTAGRAM_CLIENT_SECRET:'t196-instagram-secret-not-real',
+ INSTAGRAM_REDIRECT_URI:API+'/auth/instagram/callback',INSTAGRAM_MESSAGES_ACCOUNTS:[alice.id,bob.id].join(',')
 });
 const {apiServer,apiPool}=await import('../dist/server.js');
 
@@ -75,8 +77,18 @@ function driveFile(id,name,mimeType,{owner=ACCOUNTS.one,bytes=randomBytes(64),..
 }
 const reply=(status,body)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
 const realFetch=globalThis.fetch;
+// ---------- Fake Instagram ----------
+const instagram={permissions:'',professional:true,calls:0};
+function instagramReply(target,init){
+ instagram.calls++;
+ if(target.hostname==='api.instagram.com')return new URLSearchParams(String(init.body)).get('code')==='ig-code'
+  ?reply(200,{access_token:'IGAA-t196-short',user_id:'17840000000000196',permissions:instagram.permissions}):reply(400,{error_type:'OAuthException'});
+ if(target.pathname==='/access_token')return reply(200,{access_token:'IGAA-t196-long',expires_in:5184000});
+ return reply(200,{id:'17840000000000196',username:'fixture.beats',...instagram.professional?{}:{account_type:'PERSONAL'}});
+}
 globalThis.fetch=async(url,init={})=>{
  const target=new URL(String(url));
+ if(['api.instagram.com','graph.instagram.com'].includes(target.hostname))return instagramReply(target,init);
  if(!/(^|\.)googleapis\.com$|^accounts\.google\.com$/.test(target.hostname))return realFetch(url,init);
  googleCalls++;
  const headers=new Headers(init.headers);
@@ -506,11 +518,88 @@ const limited=await call('POST',drive+'/pick',{bearer:erinDesk.accessToken});
 eq(limited.status,429);eq(limited.headers.get('retry-after'),'600');
 eq((await call('POST',drive+'/pick',{bearer:erinDesk.accessToken,body:'[1]'})).status,400);
 
+// ---------- T196: Instagram connected from 1CE Desktop ----------
+const igConnect='/api/desktop/instagram/connect',igStatus='/api/instagram/inbox/status';
+const igNone={available:true,connected:false,username:null,messagesGranted:false,expired:false};
+const igFlow=async(token=desk.accessToken)=>{
+ const state=randomBytes(32).toString('base64url'),out=await call('POST',igConnect,{bearer:token,body:{port:8795,state}});
+ eq(out.status,200);eq(out.json.expiresIn,600);
+ const link=new URL(out.json.authorizeUrl);eq(link.origin+link.pathname,API+'/auth/instagram/start');
+ return {state,path:link.pathname+link.search};
+};
+// The Desktop gets its own state back, and only a result.
+const igBack=(response,flow)=>{
+ eq(response.status,302);
+ const url=new URL(response.headers.get('location'));
+ eq(url.origin+url.pathname,'http://127.0.0.1:8795/instagram');eq(url.searchParams.get('state'),flow.state);
+ url.searchParams.delete('state');return Object.fromEntries(url.searchParams);
+};
+const igOpen=(flow,user=alice)=>call('GET',flow.path,user?{cookie:web(user).cookie}:{});
+async function igFinish(flow,query,user=alice){
+ const opened=await igOpen(flow);eq(opened.status,302);
+ const meta=new URL(opened.headers.get('location'));eq(meta.origin,'https://www.instagram.com');
+ ok(meta.searchParams.get('scope').split(',').includes('instagram_business_manage_messages'));
+ const cookie=/^onece_v2_instagram_state=[A-Za-z0-9_-]{43}/.exec(opened.headers.get('set-cookie'))[0];
+ return call('GET','/auth/instagram/callback?'+new URLSearchParams({state:meta.searchParams.get('state'),...query}),
+  {cookie:cookie+(user?'; '+web(user).cookie:'')});
+}
+const igState=async()=>(await call('GET',igStatus,{bearer:desk.accessToken})).json;
+same(await igState(),igNone);
+// Who may start it: a 1CE Desktop session of a listed account, with a port and a state of its own.
+const igBody={port:8795,state:'s'.repeat(43)};
+eq((await call('POST',igConnect,{...web(alice),body:igBody})).status,403);
+eq((await call('POST',igConnect,{body:igBody})).status,401);
+eq((await call('GET',igConnect,{bearer:desk.accessToken})).status,403);
+for(const bad of [{},{port:80,state:igBody.state},{port:70000,state:igBody.state},{port:'8795',state:igBody.state},{port:8795,state:'short'},{port:8795,state:'s'.repeat(42)+'&'}])
+ eq((await call('POST',igConnect,{bearer:desk.accessToken,body:bad})).status,400);
+const notListed=await call('POST',igConnect,{bearer:erinDesk.accessToken,body:igBody});
+eq(notListed.status,403);eq(notListed.json.error,'instagram_messages_unavailable');
+// The browser must be signed in to the same 1CE account, at the start and at the end.
+let flow=await igFlow();
+same(igBack(await igOpen(flow,null),flow),{status:'error',reason:'instagram_session_missing'});
+same(igBack(await igOpen(flow,bob),flow),{status:'error',reason:'instagram_other_account'});
+same(igBack(await igFinish(flow,{code:'ig-code'},bob),flow),{status:'error',reason:'instagram_other_account'});
+flow=await igFlow();same(igBack(await igFinish(flow,{code:'ig-code'},null),flow),{status:'error',reason:'instagram_session_missing'});
+eq(instagram.calls,0);same(await igState(),igNone);
+// Connected, but the person did not allow messages; then allowed.
+instagram.permissions='instagram_business_basic,instagram_business_content_publish';
+flow=await igFlow();same(igBack(await igFinish(flow,{code:'ig-code'}),flow),{status:'connected',messages:'0'});
+same(await igState(),{...igNone,connected:true,username:'fixture.beats'});
+instagram.permissions+=',instagram_business_manage_messages';
+flow=await igFlow();same(igBack(await igFinish(flow,{code:'ig-code'}),flow),{status:'connected',messages:'1'});
+const igReady={...igNone,connected:true,username:'fixture.beats',messagesGranted:true};
+same(await igState(),igReady);
+// A refusal, a failure, a personal account and an expired link leave the connection as it was.
+flow=await igFlow();same(igBack(await igFinish(flow,{error:'access_denied',error_reason:'user_denied'}),flow),{status:'cancelled'});
+flow=await igFlow();same(igBack(await igFinish(flow,{code:'wrong'}),flow),{status:'error',reason:'instagram_code_exchange_failed'});
+instagram.professional=false;
+flow=await igFlow();same(igBack(await igFinish(flow,{code:'ig-code'}),flow),{status:'error',reason:'instagram_professional_account_required'});
+instagram.professional=true;
+flow=await igFlow();
+await db.query("UPDATE v2_instagram_oauth SET expires_at=now()-interval '1 second' WHERE user_id=$1",[alice.id]);
+same(igBack(await igOpen(flow),flow),{status:'error',reason:'instagram_state_expired'});
+same(await igState(),igReady);
+// The website: same return as before, and reconnecting without the option keeps asking for messages.
+const site=await call('POST','/api/publishing/instagram/connect',{...web(alice),body:{}});eq(site.status,200);
+const siteFlow={path:new URL(site.json.url).pathname+new URL(site.json.url).search};
+eq((await igFinish(siteFlow,{code:'ig-code'})).headers.get('location'),WEB+'/app/upload?publishing=instagram-connected');
+same(await igState(),igReady);
+// Never connected and expired are told apart.
+await db.query("UPDATE v2_instagram_connections SET expires_at=now()-interval '1 second' WHERE user_id=$1",[alice.id]);
+same(await igState(),{...igNone,expired:true});
+// The database itself refuses any return address that is not this computer.
+await assert.rejects(db.query("INSERT INTO v2_instagram_oauth(state_hash,user_id,browser_hash,expires_at,desktop_return) VALUES($1,$2,'',now(),$3)",
+ [sha('x'),alice.id,'https://evil.example/instagram?state='+'s'.repeat(43)]),/check constraint/);checks++;
+await db.query("DELETE FROM v2_api_rate_limits WHERE scope='instagram-desktop'");
+for(let i=0;i<10;i++)await igFlow();
+const igLimited=await call('POST',igConnect,{bearer:desk.accessToken,body:igBody});
+eq(igLimited.status,429);eq(igLimited.json.error,'instagram_rate_limited');
+
 // ---------- Nothing secret leaves the API ----------
-const secrets=[DRIVE_SECRET,...issuedRefresh,...[...accessTokens.keys()],'code_verifier','client_secret','ya29.'];
-same(secrets.filter(secret=>seen.some(text=>text.includes(secret))),[],'no response or redirect carries a Google token or secret');
+const secrets=[DRIVE_SECRET,...issuedRefresh,...[...accessTokens.keys()],'code_verifier','client_secret','ya29.','IGAA-','ig-code','t196-instagram-secret'];
+same(secrets.filter(secret=>seen.some(text=>text.includes(secret))),[],'no response or redirect carries a token or secret');
 ok(googleCalls>0);same(unsafeCalls,[]);
 
 apiServer.close();apiServer.closeAllConnections();await apiPool.end();await db.end();
 console.log('T165 desktop login + Google Drive ok: '+checks+' checks (consent, PKCE exchange, refresh rotation and reuse, expiry, revoke, devices, '+
- 'device cap, account access, Drive pick/callback/flows, files, Range content, retries, file limit, account switch, dead grant, disconnect, limits, no leaks)');
+ 'device cap, account access, Instagram from the Desktop, Drive pick/callback/flows, files, Range content, retries, file limit, account switch, dead grant, disconnect, limits, no leaks)');
