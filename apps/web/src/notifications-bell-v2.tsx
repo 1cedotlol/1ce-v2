@@ -6,7 +6,7 @@ import './notifications-bell-v2.css';
 
 // The admin panel is its own site; only the owner ever gets beta-request items.
 const adminUrl=(import.meta.env?.VITE_ADMIN_URL||'https://admin.1ce.lol').replace(/\/+$/,'');
-type NotificationV2={id:string;event:string;kind:'beat'|'pack'|null;projectId:string|null;projectTitle:string|null;beatTitle:string|null;seconds:number|null;viewer:{username:string|null;name:string|null}|null;createdAt:string};
+type NotificationV2={id:string;event:string;kind:'beat'|'pack'|null;projectId:string|null;projectTitle:string|null;beatTitle:string|null;seconds:number|null;viewer:{username:string|null;name:string|null}|null;recipient?:string|null;createdAt:string};
 const iconFor=(event:string)=>event==='beta-request'?<UserPlus size={15}/>:event==='upload'?<Inbox size={15}/>:event.includes('download')?<Download size={15}/>:event.includes('comment')?<MessageCircle size={15}/>:event.includes('collabor')||event.includes('invite')?<UserPlus size={15}/>:event.includes('play')?<Play size={15}/>:<Eye size={15}/>;
 const verbFor=(event:string)=>event==='upload'?'submitted':event.includes('download')?'downloaded':event.includes('comment')?'commented on':event.includes('collabor')||event.includes('invite')?'was added to':event.includes('play')?'played':'opened';
 const when=(iso:string)=>{const date=new Date(iso);if(!Number.isFinite(date.getTime()))return '';const minutes=Math.max(1,Math.round((Date.now()-date.getTime())/60000));if(minutes<60)return minutes+'m';const hours=Math.round(minutes/60);if(hours<24)return hours+'h';const days=Math.round(hours/24);return days+'d';};
@@ -52,7 +52,7 @@ export default function NotificationsBellV2({userId,onNavigate}:{userId?:number;
    {status==='loading'&&!items.length?<p className="v2-notifications-note" role="status">Loading…</p>:
     status==='error'?<div className="v2-notifications-note" role="alert">{error}<button type="button" onClick={load}>Retry</button></div>:
     items.length?<div className="v2-notifications-list">{items.map(item=>{
-     const who=item.viewer?.username?'@'+item.viewer.username:item.viewer?.name||'Someone';
+     const who=item.viewer?.username?'@'+item.viewer.username:item.viewer?.name||(item.recipient?'Visitor via '+item.recipient+"'s link":'Someone');
      // T133: only the admin receives these; they open the invite requests.
      if(item.event==='beta-request')return <a key={item.id} className="v2-notification" href={adminUrl+'/'} target="_blank" rel="noopener noreferrer" onClick={()=>setOpen(false)}>
       <span className="v2-notification-icon">{iconFor(item.event)}</span>

@@ -3,6 +3,7 @@ import {Link2,Users,Activity,Download,Play,Eye,EyeOff,Copy,Check,Trash2,ChevronD
 import {GlassDialogOverlayV2,GlassDialogSurfaceV2} from './glass-dialog-v2';
 import {createProjectShareLinkV2} from './project-requests-v2';
 import {apiBase,apiFetch} from './api-client-v2';
+import ShareListensV2,{clock,timeAgo} from './share-listens-v2';
 import './share-panel-v2.css';
 
 type TabV2='link'|'people'|'activity';
@@ -12,7 +13,7 @@ type PersonV2={userId:number;permission:PermissionV2;username:string|null;name:s
 type StatsV2={plays:number;listeners:number;downloads:number;opens:number};
 type SettingsV2={active:boolean;hasPassword:boolean;downloads:'all'|'none'|'custom';comments:boolean;notify:boolean};
 type ViewV2={settings:SettingsV2;tracks:TrackV2[];people:PersonV2[];stats:StatsV2};
-type EventV2={id:string;event:string;beatTitle:string|null;viewer:{username:string|null;name:string|null}|null;seconds:number|null;duration:number|null;createdAt:string};
+type EventV2={id:string;event:string;beatTitle:string|null;viewer:{username:string|null;name:string|null}|null;recipient?:string|null;seconds:number|null;listenedSeconds?:number|null;duration:number|null;createdAt:string};
 export type ShareProjectV2={kind:'beat'|'pack';id:string;title:string};
 
 async function request(path:string,method='GET',body?:unknown){
@@ -21,18 +22,6 @@ async function request(path:string,method='GET',body?:unknown){
 }
 const permissionLabel=(value:PermissionV2)=>value==='edit'?'Can edit':value==='download'?'Can download':'Can listen';
 const personName=(person:PersonV2)=>person.username?'@'+person.username:person.name||'1CE user';
-const timeAgo=(iso:string)=>{
- const then=new Date(iso).getTime();
- if(!Number.isFinite(then))return '';
- const minutes=Math.max(0,Math.round((Date.now()-then)/60000));
- if(minutes<1)return 'now';
- if(minutes<60)return minutes+' min ago';
- const hours=Math.round(minutes/60);
- if(hours<24)return hours+' h ago';
- const days=Math.round(hours/24);
- return days+' d ago';
-};
-const clock=(seconds:number|null)=>seconds===null?'':Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 
 // Owner-only Share window: control the revocable link, invite people by
 // @username and review what the link produced. Sale stays hidden until a
@@ -184,19 +173,19 @@ export default function SharePanelV2({project,onClose,onChanged}:{project:ShareP
    </div>}
    {tab==='activity'&&<div className="v2-share-body">
     <div className="v2-share-stats"><div><b>{view.stats.plays}</b><small>plays</small></div><div><b>{view.stats.listeners}</b><small>listeners</small></div><div><b>{view.stats.downloads}</b><small>downloads</small></div><div><b>{view.stats.opens}</b><small>opens</small></div></div>
-    <div className="v2-share-events">{events.map(event=>{
-     const who=event.viewer?(event.viewer.username?'@'+event.viewer.username:event.viewer.name||'1CE user'):'Visitor without account';
+    <ShareListensV2 root={root} kind={project.kind}><div className="v2-share-events">{events.map(event=>{
+     const who=event.viewer?(event.viewer.username?'@'+event.viewer.username:event.viewer.name||'1CE user'):event.recipient?'Visitor via '+event.recipient+"'s link":'Visitor without account';
      const target=event.beatTitle||'the '+project.kind;
      const percent=event.seconds!==null&&event.duration?Math.min(100,Math.round(event.seconds/event.duration*100)):0;
      return <div className="v2-share-event" key={event.id}>
       <span className="v2-share-event-icon">{event.event==='play'?<Play size={14}/>:event.event==='download'?<Download size={14}/>:event.event==='upload'?<Inbox size={14}/>:<Eye size={14}/>}</span>
-      <div className="v2-share-event-text"><span>{who} {event.event==='play'?'played':event.event==='download'?'downloaded':event.event==='comment'?'commented on':event.event==='upload'?'submitted':'opened'} <b>{event.event==='open'?'the link':event.event==='upload'?'the '+project.kind+' (upload link)':target}</b></span><small>{event.event==='play'&&event.seconds!==null?clock(event.seconds)+' of '+clock(event.duration)+' · ':''}{timeAgo(event.createdAt)}</small>
+      <div className="v2-share-event-text"><span>{who} {event.event==='play'?'played':event.event==='download'?'downloaded':event.event==='comment'?'commented on':event.event==='upload'?'submitted':'opened'} <b>{event.event==='open'?'the link':event.event==='upload'?'the '+project.kind+' (upload link)':target}</b></span><small>{event.event!=='play'?'':event.listenedSeconds!=null?clock(event.listenedSeconds)+' listened · ':event.seconds!==null?clock(event.seconds)+' of '+clock(event.duration)+' · ':''}{timeAgo(event.createdAt)}</small>
        {event.event==='play'&&percent>0&&<div className="v2-share-bar"><i style={{width:percent+'%'}}/></div>}
       </div>
      </div>;
     })}
      {!events.length&&<p className="v2-share-help">No activity yet. Opens, plays and downloads will appear here.</p>}
-    </div>
+    </div></ShareListensV2>
     <div className="v2-share-opt"><div><b>Notify me</b><small>Bell alert when someone opens, plays or downloads.</small></div>{switchButton(view.settings.notify,()=>void patch({notify:!view.settings.notify}),'Notify me')}</div>
    </div>}
    {error&&<p className="v2-share-error" role="alert">{error}</p>}

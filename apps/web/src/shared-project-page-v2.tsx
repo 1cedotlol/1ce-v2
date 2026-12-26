@@ -6,6 +6,7 @@ import SharedPackPageV2 from './shared-pack-page-v2';
 import {fetchSharedLinkV2,withShareKeyV2,SharedLinkLockedErrorV2,type SharedLinkV2} from './shared-link-v2';
 import SharedUnlockV2 from './shared-unlock-v2';
 import {apiBase,apiRequest} from './api-client-v2';
+import {withVisitIdV2} from './listen-report-v2';
 
 // The /shared/:token route: a signed-in viewer redeems the link and moves to the
 // shared project; a guest gets the public pack page (or the password form).
@@ -22,7 +23,7 @@ export default function SharedProjectPageV2(){
   void (async()=>{
    try{
     // A password link needs this tab's unlock key for the grant as well.
-    const response=await apiRequest(withShareKeyV2('/api/public/redeem/'+encodeURIComponent(token),token),{method:'POST',cache:'no-store',signal:controller.signal});
+    const response=await apiRequest(withVisitIdV2(withShareKeyV2('/api/public/redeem/'+encodeURIComponent(token),token)),{method:'POST',cache:'no-store',signal:controller.signal});
     const data:unknown=await response.json().catch(()=>null);
     if(controller.signal.aborted)return;
     if(response.status===401){

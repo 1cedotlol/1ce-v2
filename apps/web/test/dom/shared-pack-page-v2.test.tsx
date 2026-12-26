@@ -17,6 +17,33 @@ const audio=()=>document.body.querySelector('audio');
 
 afterEach(cleanup);
 
+describe('Shared pack page: listening report',()=>{
+ it('tells the owner how long each track really played, not the position',async()=>{
+  const fetch=vi.fn(async(_input:RequestInfo,_init?:RequestInit)=>new Response('{"ok":true}',{status:200}));
+  vi.stubGlobal('fetch',fetch);
+  let now=0;
+  vi.spyOn(performance,'now').mockImplementation(()=>now);
+  render(<SharedPackPageV2 token={TOKEN} manifest={manifest}/>);
+  fireEvent.click(screen.getByRole('button',{name:'Play Track One'}));
+  await waitFor(()=>expect(audio()?.getAttribute('src')).toBe(sharedAudio(201)));
+  const player=audio()!;
+  await waitFor(()=>expect(player.paused).toBe(false));
+  Object.defineProperty(player,'duration',{configurable:true,value:120});
+  const run=(from:number,to:number)=>{for(let at=from;at<=to;at++){player.currentTime=at;now+=1000;fireEvent.timeUpdate(player);}};
+  run(0,6);
+  fireEvent.seeking(player);run(100,104);
+  const dock=within(screen.getByLabelText('Audio player'));
+  fireEvent.click(dock.getByRole('button',{name:'Next'}));
+  await waitFor(()=>expect(audio()?.getAttribute('src')).toBe(sharedAudio(202)));
+  run(0,3);
+  fireEvent.click(dock.getByRole('button',{name:'Pause'}));
+  const reports=()=>fetch.mock.calls.filter(([input])=>String(input)==='https://api.test/api/public/shared/'+TOKEN+'/listens').map(([,init])=>JSON.parse(String(init?.body)).items);
+  await waitFor(()=>expect(reports()).toHaveLength(2));
+  expect(reports().map(items=>items.map((item:{beatId:string;listened:number;heard:number})=>[item.beatId,item.listened,item.heard]))).toEqual([[[manifest.tracks[0].id,10,10]],[[manifest.tracks[1].id,3,3]]]);
+  expect(fetch.mock.calls.some(([input])=>String(input).endsWith('/play'))).toBe(false);
+ });
+});
+
 describe('Shared pack page: next track preload',()=>{
  it('downloads the next track near the end of the current one and plays it from memory',async()=>{
   const fetch=vi.fn(async(input:RequestInfo)=>String(input)===sharedAudio(202)

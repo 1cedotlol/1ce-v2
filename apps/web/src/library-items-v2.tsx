@@ -13,9 +13,10 @@ import {useProjectAuthorV2} from './pack-detail-metadata-v2';
 import type {PackImportV2} from './library-upload-v1';
 import {savedProjectKeyV2} from './project-identity-v2';
 import {createProjectShareLinkV2} from './project-requests-v2';
-import {fetchPlayableProjectV2,publicProjectLinkV2,downloadAuthorizedMp3V2} from './public-project-actions-v2';
+import {fetchPlayableProjectV2,publicProjectLinkV2,downloadProjectTrackV2} from './public-project-actions-v2';
 import {downloadOwnedProjectV2} from './owner-download-v2';
 import {appendDistinctQueueV2,tracksFromPlayableProjectV2} from './playback-queue-v2';
+import {accountListensPathV2,useListenReportV2,type ListenProjectV2} from './listen-report-v2';
 import {homeProjectKeyV2} from './home-multi-selection-v2';
 import {fetchLibraryPackTracksV2} from './library-home-api-v2';
 import ProjectActionDialogV2,{isSongActionV2,type ContextProject,type ProjectAction,type ChangedProject,type SongAction} from './project-action-dialog-v2';
@@ -72,6 +73,13 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
  const home=useLibraryHomeDataV2({userId,active,onInvalidate:()=>ownPackCache.current.clear(),setActionError});
  const player=useLibraryPlayerV2({userId,openedBeat,setOpenedBeat,detailOrigin,openRequest,playRequest,queueRequest,detailRequest,setDetailPending,setDetailError,setActionError,onPlayerVisibility,onPlaybackChange});
  const pack=useLibraryPackV2({userId,viewerName,active,packImport,profileRouteKey,ownPackCache,detailOrigin,detailRequest,setDetailOrigin,setOpenedBeat,setDetailPending,setDetailError,setQueue:player.setQueue,copyProjectLink});
+ // T199: the owner of a shared project sees how long this person listened. A track
+ // opened from a pack belongs to that pack, also before the pack itself plays.
+ const heard=userId&&player.current?.owner_id&&player.current.owner_id!==userId?player.current:null;
+ const heardPackId=heard&&(heard.queue_pack_id??(pack.openedTracks.some(track=>track.id===heard.id&&track.owner_id===heard.owner_id)?pack.openedPack?.id:null));
+ useListenReportV2<ListenProjectV2>({audioRef:player.audioRef,path:accountListensPathV2,viewer:userId,
+  trackKey:heard&&[heard.owner_id,heard.id,heard.queue_pack_id,player.restarts].join(':'),
+  target:heard&&{ownerId:heard.owner_id!,kind:heardPackId?'pack':'beat',projectId:heardPackId||heard.id,beatId:heard.id}});
  const {published,saved,status:flagsStatus,error:flagsError,refresh:retryFlags,toggleSaved,togglePublished}=useProjectFlagsV2();
  const packShown=Boolean(pack.openedPack&&(detailOrigin==='home'?active:detailOrigin==='profile'&&profileRouteKey!==null));
  const {multi}=useLibraryMultiV2({userId,active,openedPack:pack.openedPack,packShown,openedTracks:pack.openedTracks,openedBeat,loadedViewerId:home.loadedViewerId,shownPacks:home.shownPacks,shownBeats:home.shownBeats,allBeats:home.visibleData.beats,allPacks:home.visibleData.packs,flagsReady:flagsStatus==='ready',player,setOpenedTracks:pack.setOpenedTracks,setOpenedBeat,setOpenedPack:pack.setOpenedPack,setData:home.setData});
@@ -186,16 +194,16 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
   catch(caught){if(!controller.signal.aborted)setActionError(caught instanceof Error?caught.message:'Unable to download project')}
   finally{if(downloadAbort.current===controller){downloadAbort.current=null;setDownloadBusy(false)}};
  };
- const downloadContextBeat=async(beat:BeatItem)=>{
+ const downloadContextBeat=async(beat:BeatItem,packId?:string)=>{
   if(beat.owner_id===userId){await downloadOwnerProject({kind:'beat',id:beat.id,title:beat.title});return;}
   if(downloadBusy)return;
   setContextBeat(null);setActionError('');setDownloadBusy(true);
   const controller=new AbortController();downloadAbort.current=controller;
   try{
-   const manifest=await fetchPlayableProjectV2(beat.owner_id,'beat',beat.id,controller.signal);
+   // A track of a shared pack is reached through the pack, not on its own.
+   const manifest=await fetchPlayableProjectV2(beat.owner_id,packId?'pack':'beat',packId||beat.id,controller.signal);
    if(controller.signal.aborted)return;
-   if(!manifest.tracks.length)throw Error('This beat has no audio file');
-   await downloadAuthorizedMp3V2(manifest.tracks[0],controller.signal);
+   await downloadProjectTrackV2(manifest,beat.id,Boolean(userId),controller.signal);
   }catch(error){if(!controller.signal.aborted)setActionError(error instanceof Error?error.message:'Unable to download MP3');}
   finally{if(downloadAbort.current===controller){downloadAbort.current=null;setDownloadBusy(false);}}
  };
@@ -291,7 +299,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
   onPublish={beat.owner_id===userId&&flagsStatus==='ready'?()=>void togglePublish('beat',beat.id):undefined}
   onSave={flagsStatus==='ready'||!userId?()=>void saveContextBeat(beat):undefined}
   onShare={()=>void shareContextBeat(beat)} onQueue={()=>addToQueue(beat)}
-  onDownload={downloadBusy?undefined:()=>void downloadContextBeat(beat)}
+  onDownload={downloadBusy?undefined:()=>void downloadContextBeat(beat,position.packId)}
   onHomeVisibility={beat.owner_id===userId&&(position.packId?homeVisibility(beat)===false:beat.pack_count>0)?()=>void setHomeVisibility(beat,Boolean(position.packId)):undefined}
   homeVisible={homeVisibility(beat)}
   onRemoveFromPack={position.packId===openedPack?.id&&canEditOpenedPack&&!packBusy&&openedTracks.some(item=>item.id===beat.id)?()=>{setContextBeat(null);void removeBeatFromOpenedPack(beat)}:undefined}
