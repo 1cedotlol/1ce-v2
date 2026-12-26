@@ -11,6 +11,8 @@ import {fetchPlayableProjectV2,downloadProjectTrackV2,publicProjectLinkV2,type P
 import {DownloadRefusedErrorV2,hasContactDetailsV2,type ContactProjectV2} from './share-contact-v2';
 import DownloadGateDialogV2,{appDownloadGateV2,DeleteDetailsDialogV2,type DownloadGateV2} from './share-download-gate-v2';
 import {downloadOwnedProjectV2} from './owner-download-v2';
+import OpenInBrowserDialogV2 from './open-in-browser-dialog-v2';
+import {inAppBrowserV2,type InAppBrowserV2} from './in-app-browser-v2';
 import ProjectActionDialogV2,{type ContextProject,type ProjectAction,type ChangedProject} from './project-action-dialog-v2';
 import {subscribeV2DataChanges,subscribeV2Resume} from './data-refresh-v2';
 import useProjectFlagsV2 from './project-flags-v2';
@@ -39,6 +41,7 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
  const [downloadPicker,setDownloadPicker]=useState<{project:PublicProject;manifest:PlayableProjectV2;busy:boolean;error:string}|null>(null);
  const [downloadGate,setDownloadGate]=useState<DownloadGateV2|null>(null);
  const [detailsProject,setDetailsProject]=useState<ContactProjectV2|null>(null);
+ const [outside,setOutside]=useState<{browser:InAppBrowserV2;page:string;here:()=>void}|null>(null);
  const [downloadBusy,setDownloadBusy]=useState(false);
  const downloadRequest=React.useRef<AbortController|null>(null);
  const [actionDialog,setActionDialog]=useState<{project:ContextProject;action:ProjectAction}|null>(null);
@@ -175,8 +178,13 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
  const sharedProjectOf=(project:PublicProject):ContactProjectV2=>({ownerId:project.owner_id,kind:project.kind,projectId:project.id});
  const askBeforeDownload=(project:PublicProject,refused:DownloadRefusedErrorV2,resume:()=>void)=>
   setDownloadGate(appDownloadGateV2(sharedProjectOf(project),refused.access,resume,user?.username?'@'+user.username:user?.name||undefined));
- const beginDownload=async(project:PublicProject,wav=false)=>{
+ const beginDownload=async(project:PublicProject,wav=false,here=false)=>{
   if(downloadBusy)return;
+  if(!here&&!ownerOf(project)){
+   // The browser inside Instagram and similar apps does not save files.
+   const page=publicProjectLinkV2(window.location.origin,project.owner_id,project.kind,project.id),browser=inAppBrowserV2(navigator.userAgent,page);
+   if(browser){setMenu(null);setOutside({browser,page,here:()=>void beginDownload(project,wav,true)});return;}
+  }
   setMenu(null);setError('');setDownloadBusy(true);
   downloadRequest.current?.abort();
   const controller=new AbortController();downloadRequest.current=controller;
@@ -190,11 +198,11 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
    if(project.kind==='pack'){
     setDownloadPicker({project,manifest,busy:false,error:''});
    }else{
-    await downloadProjectTrackV2(manifest,manifest.tracks[0].id,Boolean(user),controller.signal);
+    await downloadProjectTrackV2(manifest,manifest.tracks[0].id,controller.signal);
    }
   }catch(e){
    if(controller.signal.aborted)return;
-   if(e instanceof DownloadRefusedErrorV2)askBeforeDownload(project,e,()=>void beginDownload(project));
+   if(e instanceof DownloadRefusedErrorV2)askBeforeDownload(project,e,()=>void beginDownload(project,wav,true));
    else setError(e instanceof Error?e.message:'Unable to download MP3');
   }
   finally{if(downloadRequest.current===controller){setDownloadBusy(false);downloadRequest.current=null;}}
@@ -205,7 +213,7 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
   setDownloadPicker(previous=>previous?{...previous,busy:true,error:''}:previous);
   const controller=new AbortController();downloadRequest.current=controller;
   try{
-   await downloadProjectTrackV2(downloadPicker.manifest,track.id,Boolean(user),controller.signal);
+   await downloadProjectTrackV2(downloadPicker.manifest,track.id,controller.signal);
   }catch(e){
    if(controller.signal.aborted)return;
    if(e instanceof DownloadRefusedErrorV2)askBeforeDownload(downloadPicker.project,e,()=>void downloadPackTrack(track));
@@ -318,6 +326,7 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
    </GlassDialogSurfaceV2>
   </GlassDialogOverlayV2>}
   {downloadGate&&<DownloadGateDialogV2 gate={downloadGate} onClose={()=>setDownloadGate(null)}/>}
+  {outside&&<OpenInBrowserDialogV2 browser={outside.browser} page={outside.page} onClose={()=>setOutside(null)} onHere={outside.here}/>}
   {detailsProject&&<DeleteDetailsDialogV2 project={detailsProject} onClose={()=>setDetailsProject(null)}/>}
   {actionDialog&&<ProjectActionDialogV2 key={actionDialog.action+':'+actionDialog.project.id} project={actionDialog.project} action={actionDialog.action} packs={ownerPacks} userId={user?.id} onClose={()=>setActionDialog(null)} onChanged={onProjectChanged}/>}
   {editorOpen&&isOwner&&user&&<EditProfilePanelV2 key={String(user.id)} user={user} profile={visibleProfileUser||user} catalog={visibleProjects.catalog}

@@ -195,6 +195,7 @@ const attacks=[
  ['GET','/api/activity/download/'+A.id+'/beat/'+a.beat+'/'+a.beat],
  // Public media, links, publish/save, World
  ['GET','/api/public/audio/'+A.id+'/'+a.audio],['GET','/api/public/cover/'+A.id+'/'+a.cover],
+ ['GET','/api/public/download/'+A.id+'/beat/'+a.beat+'/'+a.beat],['GET','/api/public/download/'+A.id+'/pack/'+a.pack+'/'+a.beat],
  ['GET','/api/public/play/'+A.id+'/beat/'+a.beat],['GET','/api/public/play/'+A.id+'/pack/'+a.pack],
  ['GET','/api/public/waveform/'+A.id+'/'+a.audio],
  ['POST','/api/public/share/beat/'+a.beat,{}],['POST','/api/public/publish/beat/'+a.beat,{}],

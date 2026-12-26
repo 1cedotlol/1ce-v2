@@ -46,7 +46,7 @@ function sharedPackDb({settings=null,trackDownloads={},unlocks=[],collaborators=
   (sql,args)=>sql.startsWith('SELECT 1 FROM v2_share_unlocks')?unlocks.filter(u=>u.key_hash===args[0]&&u.token_hash===args[1]&&u.password_version===args[2]).map(()=>({'?column?':1})):undefined,
   (sql)=>sql.startsWith('SELECT beat_id,allowed FROM v2_project_share_track_downloads')?Object.entries(trackDownloads).map(([beat_id,allowed])=>({beat_id,allowed})):undefined,
   (sql,args)=>sql.startsWith('SELECT b.id,b.title,b.audio_file_id FROM library_beats b')?[{id:beatOne,title:'First',audio_file_id:11},{id:beatTwo,title:'Second',audio_file_id:21}].filter(b=>b.id===args[0]):undefined,
-  (sql)=>sql.includes('FROM library_packs p')&&sql.includes('WHERE p.user_id=')?[{id:packId,title:'Private pack',owner_id:OWNER,cover_file_id:null}]:undefined,
+  (sql,args)=>sql.startsWith('SELECT p.id,p.title,p.user_id AS owner_id')?[{id:packId,title:'Private pack',owner_id:OWNER,cover_file_id:null}].filter(()=>args[3]===tokenHash||[OWNER,...collaborators.map(c=>c.user_id)].includes(args[2])):undefined,
   (sql)=>sql.includes('FROM library_pack_beats pb')&&sql.includes('stems_file_id')?[
    {id:beatOne,title:'First',owner_id:OWNER,audio_file_id:11,cover_file_id:null,stems_file_id:null},
    {id:beatTwo,title:'Second',owner_id:OWNER,audio_file_id:21,cover_file_id:null,stems_file_id:null}

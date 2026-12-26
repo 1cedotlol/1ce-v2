@@ -22,11 +22,10 @@ test('other-user Copy link uses stable public profile route without private toke
  assert.ok(workspace.includes('setOpenRequest(previous=>({...project,nonce:'));
  assert.doesNotMatch(profile,/scrollIntoView\(\{block:'center'\}\)/);
 });
-test('MP3 uses existing authorized audio endpoint and a pack track picker',()=>{
- assert.ok(actions.includes('/api/public/audio/'));
+test('MP3 is saved by the browser from the download route, with a pack track picker',()=>{
+ assert.ok(actions.includes('/api/public/download'));
  assert.ok(actions.includes('/api/public/play/'));
- assert.ok(actions.includes("response.blob()"));
- assert.ok(actions.includes("safeMp3NameV2(track.title)"));
+ assert.doesNotMatch(actions,/\.blob\(\)|createObjectURL/);
  assert.ok(profile.includes('downloadPicker.manifest.tracks.map(track'));
  assert.ok(profile.includes('downloadProjectTrackV2(downloadPicker.manifest,track.id'));
 });

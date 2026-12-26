@@ -3,8 +3,7 @@
 import React,{useRef} from 'react';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {cleanup,render} from '@testing-library/react';
-import {downloadProjectTrackV2} from '../../src/public-project-actions-v2';
-import {ListenMeterV2,reportDownloadV2,useListenReportV2,visitIdV2,withVisitIdV2} from '../../src/listen-report-v2';
+import {ListenMeterV2,useListenReportV2,visitIdV2,withVisitIdV2} from '../../src/listen-report-v2';
 
 const PATH='/api/public/shared/'+'a'.repeat(43)+'/listens';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -161,32 +160,5 @@ describe('Listen report',()=>{
   const p=player('beat-1');
   p.play();p.run(20);await settle();p.run(60);p.pause();await settle();
   expect(fetch).toHaveBeenCalledTimes(1);
- });
-});
-
-describe('Download report',()=>{
- const project={ownerId:9,kind:'pack' as const,projectId:'p',beatId:'b'};
- it('sends one download with its own id',async()=>{
-  reportDownloadV2(project);await settle();
-  expect(sent()).toEqual([{url:'https://api.test/api/activity/listens',visitId:visitIdV2(),items:[],downloads:[{...project,downloadId:expect.stringMatching(uuid)}]}]);
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(fetch).toHaveBeenCalledTimes(1);
- });
- it('reports the download of a published project, for signed-in people only',async()=>{
-  vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:https://app.test/track');
-  vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
-  const urls:string[]=[];
-  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{urls.push(url);return new Response('audio',{headers:{'Content-Type':'audio/mpeg'}});}));
-  const track={id:'b',owner_id:9,title:'Night Drive',audio_file_id:5,cover_file_id:null,stems_file_id:null};
-  const published={id:'p',owner_id:9,kind:'pack' as const,title:'Pack',cover_file_id:null,tracks:[track]};
-  await downloadProjectTrackV2(published,'b',false);await settle();
-  expect(urls).toEqual(['https://api.test/api/public/audio/9/5']);
-  await downloadProjectTrackV2(published,'b',true);await settle();
-  expect(urls.slice(1)).toEqual(['https://api.test/api/public/audio/9/5','https://api.test/api/activity/listens']);
- });
- it('tries once more with the same id after a failure',async()=>{
-  status=503;reportDownloadV2(project);await settle();await vi.advanceTimersByTimeAsync(180_000);
-  expect(fetch).toHaveBeenCalledTimes(2);
-  expect(sent()[0]).toEqual(sent()[1]);
  });
 });

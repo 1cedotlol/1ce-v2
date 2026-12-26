@@ -152,9 +152,3 @@ export function useListenReportV2<T extends object>({audioRef,path,viewer,trackK
 
 export type ListenProjectV2={ownerId:number;kind:'beat'|'pack';projectId:string;beatId:string};
 export const accountListensPathV2='/api/activity/listens';
-/** A signed-in person saved an MP3 of someone else's project. Tried twice; the id makes it count once. */
-export function reportDownloadV2(project:ListenProjectV2){
- const body={visitId:visitIdV2(),items:[],downloads:[{...project,downloadId:uuidV2()}]};
- const send=()=>apiRequest(accountListensPathV2,{method:'POST',cache:'no-store',keepalive:true,json:body}).then(response=>response.status!==429&&response.status<500,()=>false);
- void send().then(done=>{if(!done)setTimeout(()=>void send(),BUSY_WAIT_MS);});
-}

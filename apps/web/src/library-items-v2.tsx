@@ -18,6 +18,8 @@ import {fetchPlayableProjectV2,publicProjectLinkV2,downloadProjectTrackV2} from 
 import {downloadOwnedProjectV2,type OwnedProjectV2} from './owner-download-v2';
 import {DownloadRefusedErrorV2,hasContactDetailsV2,type ContactProjectV2} from './share-contact-v2';
 import DownloadGateDialogV2,{appDownloadGateV2,DeleteDetailsDialogV2,type DownloadGateV2} from './share-download-gate-v2';
+import OpenInBrowserDialogV2 from './open-in-browser-dialog-v2';
+import {inAppBrowserV2,type InAppBrowserV2} from './in-app-browser-v2';
 import {appendDistinctQueueV2,tracksFromPlayableProjectV2} from './playback-queue-v2';
 import {accountListensPathV2,useListenReportV2,type ListenProjectV2} from './listen-report-v2';
 import {homeProjectKeyV2} from './home-multi-selection-v2';
@@ -93,6 +95,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
  const [downloadBusy,setDownloadBusy]=useState(false);
  const [downloadGate,setDownloadGate]=useState<DownloadGateV2|null>(null);
  const [detailsProject,setDetailsProject]=useState<ContactProjectV2|null>(null);
+ const [outside,setOutside]=useState<{browser:InAppBrowserV2;page:string;here:()=>void}|null>(null);
  const downloadAbort=useRef<AbortController|null>(null);
  useEffect(()=>()=>downloadAbort.current?.abort(),[]);
  useEffect(()=>()=>downloadAbort.current?.abort(),[userId]);
@@ -103,7 +106,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
   setContextBeat(null);setContextPack(null);setActionDialog(null);setSongDialog(null);
   setEditProject(null);setShareProject(null);
   setFolderPicker(null);setPortalFolder(null);setActiveFolder(null);
-  setVersionBeat(null);setDownloadGate(null);setDetailsProject(null);
+  setVersionBeat(null);setDownloadGate(null);setDetailsProject(null);setOutside(null);
   detailRequest.current?.abort();setDetailOrigin(null);setDetailPending(false);setDetailError('');
   // Account switching must clear old private audio and queue state.
   resetPlayer();
@@ -202,19 +205,24 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
  };
  // A track of a shared pack is reached through the pack, not on its own.
  const sharedProjectOf=(beat:BeatItem,packId?:string):ContactProjectV2=>({ownerId:beat.owner_id,kind:packId?'pack':'beat',projectId:packId||beat.id});
- const downloadContextBeat=async(beat:BeatItem,packId?:string)=>{
+ const downloadContextBeat=async(beat:BeatItem,packId?:string,here=false)=>{
   if(beat.owner_id===userId){await downloadOwnerProject({kind:'beat',id:beat.id,title:beat.title});return;}
   if(downloadBusy)return;
+  const shared=sharedProjectOf(beat,packId);
+  if(!here){
+   // The browser inside Instagram and similar apps does not save files.
+   const page=publicProjectLinkV2(window.location.origin,shared.ownerId,shared.kind,shared.projectId),browser=inAppBrowserV2(navigator.userAgent,page);
+   if(browser){setContextBeat(null);setOutside({browser,page,here:()=>void downloadContextBeat(beat,packId,true)});return;}
+  }
   setContextBeat(null);setActionError('');setDownloadBusy(true);
   const controller=new AbortController();downloadAbort.current=controller;
   try{
-   const shared=sharedProjectOf(beat,packId);
    const manifest=await fetchPlayableProjectV2(shared.ownerId,shared.kind,shared.projectId,controller.signal);
    if(controller.signal.aborted)return;
-   await downloadProjectTrackV2(manifest,beat.id,Boolean(userId),controller.signal);
+   await downloadProjectTrackV2(manifest,beat.id,controller.signal);
   }catch(error){
    if(controller.signal.aborted)return;
-   if(error instanceof DownloadRefusedErrorV2)setDownloadGate(appDownloadGateV2(sharedProjectOf(beat,packId),error.access,()=>void downloadContextBeat(beat,packId),viewerName));
+   if(error instanceof DownloadRefusedErrorV2)setDownloadGate(appDownloadGateV2(shared,error.access,()=>void downloadContextBeat(beat,packId,true),viewerName));
    else setActionError(error instanceof Error?error.message:'Unable to download MP3');
   }
   finally{if(downloadAbort.current===controller){downloadAbort.current=null;setDownloadBusy(false);}}
@@ -402,6 +410,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
  {contextPack&&<ProjectContextMenuV2 project={{...contextPack.pack,kind:'pack'}} x={contextPack.x} y={contextPack.y} owner onSelect={multi.touchActive()?()=>{const key=homeProjectKeyV2({kind:'pack',id:contextPack.pack.id});setContextPack(null);multi.select(key)}:undefined}published={published.has(publicationKey('pack',contextPack.pack.id))} saved={savedPackIds.has(contextPack.pack.id)} onPublish={flagsStatus==='ready'?()=>void togglePublish('pack',contextPack.pack.id):undefined} onSave={flagsStatus==='ready'?()=>{const id=contextPack.pack.id;setContextPack(null);void toggleSavedProject('pack',id)}:undefined} onShare={()=>void copyProjectLink('pack',contextPack.pack.id)} onQueue={()=>{const pack=contextPack.pack;setContextPack(null);void (async()=>{try{const tracks=await fetchLibraryPackTracksV2(pack,undefined,'Unable to load pack tracks');if(!tracks.length)return;if(!current)choose(tracks[0],tracks,pack.id,pack.cover_file_id);else setQueue(previous=>appendDistinctQueueV2(previous,tracks.map(beat=>({...beat,queue_pack_id:pack.id,queue_pack_cover_file_id:pack.cover_file_id}))))}catch(error){setPlayerError(error instanceof Error?error.message:'Unable to add pack to queue')}})()}} onDownload={downloadBusy?undefined:()=>void downloadOwnerProject({kind:'pack',id:contextPack.pack.id,title:contextPack.pack.title})} onRemoveFromFolder={activeFolder&&!folderBusy?()=>void removeFromFolder('pack',contextPack.pack.id):undefined} onAction={action=>showProjectAction(action,{...contextPack.pack,kind:'pack'})}/>}
  {contextBeat&&renderBeatActions(contextBeat.beat,contextBeat)}
  {downloadGate&&createPortal(<DownloadGateDialogV2 gate={downloadGate} onClose={()=>setDownloadGate(null)}/>,document.body)}
+ {outside&&createPortal(<OpenInBrowserDialogV2 browser={outside.browser} page={outside.page} onClose={()=>setOutside(null)} onHere={outside.here}/>,document.body)}
  {detailsProject&&createPortal(<DeleteDetailsDialogV2 project={detailsProject} onClose={()=>setDetailsProject(null)}/>,document.body)}
  {actionDialog&&<ProjectActionDialogV2
   key={actionDialog.action+':'+actionDialog.project.kind+':'+actionDialog.project.id}

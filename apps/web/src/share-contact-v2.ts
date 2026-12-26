@@ -2,7 +2,7 @@
 // `contact` links ask for a name and an e-mail once; the server answers with a
 // key that opens the downloads of that project. Only keys are kept here, never
 // the name or the e-mail. An expired key still deletes the details it stands for.
-import {apiRequest} from './api-client-v2';
+import {apiRequest,apiUrl} from './api-client-v2';
 import {withVisitIdV2} from './listen-report-v2';
 
 export type DownloadAccessV2='free'|'contact'|'account';
@@ -97,4 +97,18 @@ export async function downloadFailureV2(response:Response,project:ContactProject
  const access=response.status===403?downloadAccessV2(payload?.downloadAccess):'free';
  if(access==='contact')expireContactKeyV2(project);
  return access!=='free'?new DownloadRefusedErrorV2(access):Error(typeof payload?.error==='string'?payload.error:fallback);
+}
+/**
+ * T208: the browser saves the file straight from the server, because a file put
+ * together in the page is lost on many phones. The same address with check=1
+ * goes first: the same rules, nothing counted, and a refusal stays in the page.
+ */
+export async function startDownloadV2(path:string,project:ContactProjectV2,signal?:AbortSignal):Promise<void>{
+ const url=withVisitIdV2(withContactKeyV2(path,project));
+ const response=await apiRequest(url+(url.includes('?')?'&':'?')+'check=1',{cache:'no-store',signal});
+ if(!response.ok)throw await downloadFailureV2(response,project,'Unable to download MP3');
+ if(signal?.aborted)throw Error('Download cancelled');
+ const anchor=document.createElement('a');
+ anchor.href=apiUrl(url);anchor.rel='noopener';
+ document.body.appendChild(anchor);anchor.click();anchor.remove();
 }

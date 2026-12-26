@@ -450,21 +450,31 @@ describe('Listening report to the owner of a shared project',()=>{
  });
 
  it('downloads a track of a linked pack through the link rules, which count it',async()=>{
-  const pack=shared(),FILE='/api/activity/download/'+ARTIST+'/pack/'+PACK_ID+'/';
+  const pack=shared(),FILE='/api/public/download/'+ARTIST+'/pack/'+PACK_ID+'/';
   vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:https://app.test/track');
-  vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+  const opened:string[]=[];
+  vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(function(this:HTMLAnchorElement){opened.push(this.href);});
   const api=serveApi({['GET /api/public/play/'+ARTIST+'/pack/'+PACK_ID]:{body:{project:{...pack.project,downloads:{access:'free'}}}},
-   ['GET '+FILE+TRACK1_ID]:{body:{audio:true}},['GET '+FILE+TRACK2_ID]:{status:403,body:{error:'Downloads are off for this track'}}});
+   ['GET '+FILE+TRACK1_ID]:{body:{ok:true,files:1,bytes:8}},['GET '+FILE+TRACK2_ID]:{status:403,body:{error:'Downloads are off for this track'}}});
   const view=renderLibrary({profileRouteKey:'artist'});
   view.update({openRequest:{ownerId:ARTIST,kind:'pack',id:PACK_ID,nonce:1}});
   const download=async(title:string)=>{fireEvent.contextMenu(await findButton('Play '+title));fireEvent.click(await screen.findByRole('menuitem',{name:/^Download/}));};
   await download('Track One');
-  await waitFor(()=>expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
-  expect(api.calls('GET',FILE+TRACK1_ID)[0].url.searchParams.get('v')).toMatch(/^[0-9a-f-]{36}$/);
+  await waitFor(()=>expect(opened).toHaveLength(1));
+  const [asked]=api.calls('GET',FILE+TRACK1_ID);
+  expect(asked.url.searchParams.get('v')).toMatch(/^[0-9a-f-]{36}$/);
+  expect(asked.url.href).toBe(opened[0]+'&check=1');
   await download('Track Two');
   expect(await screen.findByText('Downloads are off for this track')).toBeTruthy();
-  expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+  expect(opened).toHaveLength(1);
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
   expect(api.calls('POST',LISTENS)).toHaveLength(0);
+  // Inside Instagram nothing can be saved: the page says so before it asks the server.
+  vi.spyOn(navigator,'userAgent','get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22F76 Instagram 390.0.0.28.85');
+  await download('Track One');
+  expect(await screen.findByRole('dialog',{name:'Open in your browser to download'})).toBeTruthy();
+  expect(api.calls('GET',FILE+TRACK1_ID)).toHaveLength(1);
+  expect(opened).toHaveLength(1);
  });
 
  it('reports nothing for your own projects',async()=>{
