@@ -191,7 +191,7 @@ export async function handleLibraryFiles(
  if(req.method==='GET'&&await handlePrivateLibraryMetadataRead(res,segments,pool,user.id,send))return true;
  if(req.method==='POST'&&segments.length===4&&segments[3]==='init'){
   const data=await readJsonObject(req,8192);if(!data){send(res,400,{error:'Invalid request'});return true;}
-  const out=await initLibraryUploadV2({pool,s3,bucket:cfg.bucket,signUrl},user.id,data,{desktop});
+  const out=await initLibraryUploadV2({pool,s3,bucket:cfg.bucket,signUrl},user.id,data,{desktop,resume:desktop||Boolean(desktopTokenOfRequestV2(req))});
   send(res,out.status,out.data);return true;
  }
  if(req.method==='POST'&&segments.length===5&&segments[4]==='complete'&&/^\d+$/.test(segments[3])){
@@ -208,8 +208,10 @@ type UploadDepsV2={pool:TransactionPoolV2;s3:S3Client;bucket:string;signUrl?:typ
  * senders never use up the owner's own upload rate limits. allowReuse:false
  * (portal) never answers from the declared hash: no ready or pending row of
  * the owner is reused, every call reserves a new key and needs the bytes.
+ * resume: the Desktop app sends an interrupted file again and gets the upload
+ * it already started. The browser always starts a new one.
  */
-type UploadOptionsV2={desktop?:boolean;initScope?:string;completeScope?:string;allowReuse?:boolean};
+type UploadOptionsV2={desktop?:boolean;resume?:boolean;initScope?:string;completeScope?:string;allowReuse?:boolean};
 const uploadResult=(status:number,data:Record<string,unknown>):UploadResultV2=>({status,data});
 
 const wavContentTypes=['audio/wav','audio/x-wav','audio/wave'];
@@ -243,7 +245,7 @@ async function attachWavV2(pool:TransactionPoolV2,ownerId:number,audioFileId:num
  * signs one PUT for it. Shared by owner uploads and the T123 upload portal.
  */
 export async function initLibraryUploadV2({pool,s3,bucket,signUrl=getSignedUrl}:UploadDepsV2,ownerId:number,data:Record<string,unknown>|null,
- {desktop=false,initScope='upload-init',allowReuse=true}:UploadOptionsV2={}):Promise<UploadResultV2>{
+ {desktop=false,resume=false,initScope='upload-init',allowReuse=true}:UploadOptionsV2={}):Promise<UploadResultV2>{
  const {kind,name,contentType,size,sha256}=data||{};
  const ext=typeof name==='string'?name.toLowerCase().split('.').pop()||'':'';
  if(!isMediaKindV2(kind)||typeof name!=='string'||name.length>240||name.length<1||/[\\/\x00-\x1f]/.test(name)||
@@ -266,7 +268,7 @@ export async function initLibraryUploadV2({pool,s3,bucket,signUrl=getSignedUrl}:
   if(existing?.rows[0]){
    await db.query('COMMIT');return uploadResult(200,{id:existing.rows[0].id,reused:true});
   }
-  const pending=desktop&&allowReuse?await db.query(`SELECT id,object_key FROM library_files
+  const pending=resume&&allowReuse?await db.query(`SELECT id,object_key FROM library_files
    WHERE user_id=$1 AND kind=$2 AND sha256=$3 AND status='pending'
    AND content_type=$4 AND byte_size=$5 AND created_at>now()-interval '30 minutes'
    ORDER BY id LIMIT 1`,[ownerId,kind,sha256,contentType,size]):null;
@@ -296,7 +298,7 @@ export async function initLibraryUploadV2({pool,s3,bucket,signUrl=getSignedUrl}:
   const uploadUrl=await signUrl(s3,new PutObjectCommand({Bucket:bucket,Key:objectKey,ContentType:contentType,ContentLength:size}),{expiresIn:300});
   return uploadResult(200,{id:inserted.rows[0].id,uploadUrl,expiresIn:300});
  }catch(err){
-  if(!desktop)await pool.query("DELETE FROM library_files WHERE id=$1 AND user_id=$2 AND status='pending'",[inserted.rows[0].id,ownerId]);
+  if(!resume)await pool.query("DELETE FROM library_files WHERE id=$1 AND user_id=$2 AND status='pending'",[inserted.rows[0].id,ownerId]);
   throw err;
  }
 }

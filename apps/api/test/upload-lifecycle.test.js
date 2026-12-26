@@ -66,6 +66,12 @@ function setup(){
    const row=[...files.values()].find(file=>file.user_id===args[0]&&file.kind===args[1]&&file.sha256===args[2]&&file.status==='ready');
    return {rows:row?[{id:row.id}]:[],rowCount:row?1:0};
   }
+  if(sql.startsWith('SELECT id,object_key FROM library_files')){
+   const [user_id,kind,sha256,content_type,byte_size]=args;
+   const row=[...files.values()].find(file=>file.status==='pending'&&file.pendingValid!==false&&
+    file.user_id===user_id&&file.kind===kind&&file.sha256===sha256&&file.content_type===content_type&&file.byte_size===byte_size);
+   return {rows:row?[{id:row.id,object_key:row.object_key}]:[],rowCount:row?1:0};
+  }
   if(sql.startsWith('INSERT INTO library_files(')){
    const [user_id,kind,object_key,original_name,content_type,byte_size,sha256]=args;
    const file={id:nextId++,user_id,kind,object_key,original_name,content_type,byte_size,sha256,status:'pending'};
@@ -148,9 +154,9 @@ function setup(){
    return 'https://r2-signature.invalid/upload';
   }
  };
- async function invoke(path,body,user={id:42}){
+ async function invoke(path,body,user={id:42},headers={}){
   const req=Readable.from(body===undefined?[]:[Buffer.from(typeof body==='string'?body:JSON.stringify(body))]);
-  req.method='POST';req.headers={};
+  req.method='POST';req.headers=headers;
   const res={status:0,headers:{},body:null,
    writeHead(status,headers){this.status=status;this.headers=headers;},
    end(raw){this.body=raw?JSON.parse(raw):null;}};
@@ -218,6 +224,23 @@ test('valid init scopes object key to owner, signs 300-second URL and only dedup
  const sameOwner=await h.invoke('/api/library/files/init',body);
  assert.equal(sameOwner.status,200);
  assert.deepEqual(sameOwner.body,{id:ready.id,reused:true});
+});
+
+test('the signed-in Desktop app goes on with its interrupted upload, the browser starts a new one',async()=>{
+ const h=setup(),body=uploaded(),init='/api/library/files/init';
+ const desktop={authorization:'Bearer dsk_a_'+'A'.repeat(43)};
+ const first=await h.invoke(init,body,{id:42},desktop);
+ const again=await h.invoke(init,body,{id:42},desktop);
+ assert.equal(first.status,200);assert.equal(again.status,200);
+ assert.equal(again.body.id,first.body.id);
+ assert.equal(again.body.reused,undefined); // the bytes are still needed
+ assert.equal(h.signed[1].input.Key,h.signed[0].input.Key);
+ assert.equal(h.files.size,1);
+ // Another account, an expired upload and the browser never get that row.
+ assert.notEqual((await h.invoke(init,body,{id:99},desktop)).body.id,first.body.id);
+ assert.notEqual((await h.invoke(init,body)).body.id,first.body.id);
+ h.files.get(first.body.id).pendingValid=false;
+ assert.notEqual((await h.invoke(init,body,{id:42},desktop)).body.id,first.body.id);
 });
 
 test('a failed R2 presign removes the pending metadata row instead of leaving a dangling upload',async()=>{
