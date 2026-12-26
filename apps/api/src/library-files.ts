@@ -178,6 +178,13 @@ export async function handleLibraryFiles(
    await client.query('COMMIT');send(res,201,{id});return true;
   }catch(err){await client.query('ROLLBACK');throw err;}finally{client.release();}
  }
+ // T203: keeps the WAV master next to the MP3 that plays. Repeating it is safe.
+ if(req.method==='POST'&&segments.length===5&&segments[4]==='wav'&&validStoredFileId(segments[3])){
+  const data=await readJsonObject(req,1024),audioFileId=Number(segments[3]),wavFileId=data?.wavFileId;
+  if(typeof wavFileId!=='number'||!Number.isSafeInteger(wavFileId)||wavFileId<1||wavFileId===audioFileId){send(res,400,{error:'Specify the uploaded WAV'});return true;}
+  const out=await attachWavV2(pool,user.id,audioFileId,wavFileId);
+  send(res,out.status,out.data);return true;
+ }
  // Streaming byte reads move as one unit; method/session/storage checks remain above.
  if(req.method==='GET'&&await handlePrivateLibraryStream(req,res,segments,pool,user.id,s3,cfg.bucket,send))return true;
  // Only metadata reads move; method/session/storage checks remain above.
@@ -204,6 +211,32 @@ type UploadDepsV2={pool:TransactionPoolV2;s3:S3Client;bucket:string;signUrl?:typ
  */
 type UploadOptionsV2={desktop?:boolean;initScope?:string;completeScope?:string;allowReuse?:boolean};
 const uploadResult=(status:number,data:Record<string,unknown>):UploadResultV2=>({status,data});
+
+const wavContentTypes=['audio/wav','audio/x-wav','audio/wave'];
+/** Links an uploaded WAV to the current audio of one live beat of the owner. */
+async function attachWavV2(pool:TransactionPoolV2,ownerId:number,audioFileId:number,wavFileId:number):Promise<UploadResultV2>{
+ const db=await pool.connect();
+ const refuse=async(status:number,data:Record<string,unknown>)=>{await db.query('ROLLBACK');return uploadResult(status,data);};
+ try{
+  await db.query('BEGIN');
+  // Same owner lock as Trash and Trim: they retire a pair and its files together.
+  await db.query('SELECT pg_advisory_xact_lock($1::bigint)',[ownerId]);
+  const beat=(await db.query('SELECT b.id,b.deleted_at,a.content_type FROM library_beats b JOIN library_files a ON a.id=b.audio_file_id WHERE b.user_id=$1 AND b.audio_file_id=$2 ORDER BY b.deleted_at NULLS FIRST LIMIT 1',[ownerId,audioFileId])).rows[0];
+  if(!beat)return await refuse(404,{error:'Beat not found'});
+  if(beat.deleted_at)return await refuse(409,{error:'Beat is in Trash. Restore it first.'});
+  if(wavContentTypes.includes(String(beat.content_type)))return await refuse(409,{error:'The audio of this beat is already a WAV'});
+  const wav=await db.query("SELECT 1 FROM library_files WHERE id=$1 AND user_id=$2 AND kind='audio' AND status='ready' AND content_type=ANY($3::text[])",[wavFileId,ownerId,wavContentTypes]);
+  if(!wav.rowCount)return await refuse(400,{error:'The WAV must be owned by you and ready'});
+  const created=await db.query('INSERT INTO library_audio_wavs(audio_file_id,wav_file_id,user_id) VALUES($1,$2,$3) ON CONFLICT(audio_file_id) DO NOTHING RETURNING audio_file_id',[audioFileId,wavFileId,ownerId]);
+  if(!created.rowCount){
+   const existing=await db.query('SELECT 1 FROM library_audio_wavs WHERE audio_file_id=$1 AND wav_file_id=$2 AND user_id=$3',[audioFileId,wavFileId,ownerId]);
+   if(!existing.rowCount)return await refuse(409,{error:'This beat already has a different WAV'});
+  }
+  await db.query('COMMIT');
+  return uploadResult(200,{audioFileId,wavFileId,attached:Boolean(created.rowCount)});
+ }catch(err){try{await db.query('ROLLBACK');}catch{}throw err;}
+ finally{db.release();}
+}
 
 /**
  * Reserves a private staging key in the owner's account (owner quota) and

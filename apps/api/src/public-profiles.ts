@@ -216,11 +216,17 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
   // T198: optional person this link is for. Fixed at creation, shown to the owner only.
   const body=await readJsonObject(req,2048),recipient=body?shareRecipientV2(body.recipient):undefined;
   if(recipient===undefined){send(res,400,{error:'Enter a name with up to 80 characters'});return true;}
-  const token=randomBytes(32).toString('base64url');
+  // T203: an app that saved its token first can repeat the call after a lost answer.
+  if(body?.token!=null&&(typeof body.token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.token))){send(res,400,{error:'Invalid link token'});return true;}
+  const token=typeof body?.token==='string'?body.token:randomBytes(32).toString('base64url'),hash=createHash('sha256').update(token).digest('hex');
   const response=await ownerMutation(pool,user.id,async db=>{
    const owned=await db.query('SELECT 1 FROM '+table+' WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL',[id,user.id]);
    if(!owned.rowCount)return ownerResult(404,{error:'Project not found'});
-   await db.query('INSERT INTO v2_project_share_links(token_hash,owner_id,kind,project_id,recipient) VALUES($1,$2,$3,$4,$5)',[createHash('sha256').update(token).digest('hex'),user.id,kind,id,recipient]);
+   const created=await db.query('INSERT INTO v2_project_share_links(token_hash,owner_id,kind,project_id,recipient) VALUES($1,$2,$3,$4,$5) ON CONFLICT(token_hash) DO NOTHING RETURNING token_hash',[hash,user.id,kind,id,recipient]);
+   if(!created.rowCount){
+    const same=await db.query('SELECT 1 FROM v2_project_share_links WHERE token_hash=$1 AND owner_id=$2 AND kind=$3 AND project_id=$4',[hash,user.id,kind,id]);
+    if(!same.rowCount)return ownerResult(409,{error:'This link token is already in use'});
+   }
    return ownerResult(200,{token});
   });
   send(res,response.status,response.data);return true;
