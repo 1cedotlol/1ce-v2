@@ -28,6 +28,17 @@ a.v2-notification{box-sizing:border-box;text-decoration:none}
 .v2-notifications-empty{display:flex;flex-direction:column;align-items:center;gap:5px;padding:26px 20px;color:var(--1ce-n-8f899e);text-align:center}
 .v2-notifications-empty p{margin:0;color:var(--1ce-n-d6d0de);font-size:12px}
 .v2-notifications-empty small{max-width:220px;font-size:10.5px;line-height:1.45}
+/* T198 light themes: the panel uses the same light surface as the project menus.
+   Its dark shades are fixed on purpose, so dark themes stay unchanged. */
+html[data-theme$="-light"] .v2-notifications-panel{border-color:var(--1ce-border);background:var(--1ce-n-18171b);box-shadow:0 18px 44px #00000029}
+html[data-theme$="-light"] .v2-notifications-panel header{border-bottom-color:var(--1ce-border)}
+html[data-theme$="-light"] .v2-notifications-panel header button,
+html[data-theme$="-light"] .v2-notifications-note button{background:var(--1ce-n-302c35)}
+html[data-theme$="-light"] .v2-notification:hover{background:var(--1ce-n-302c35)}
+html[data-theme$="-light"] .v2-notification-body b{color:var(--1ce-text)}
+html[data-theme$="-light"] .v2-notifications-list::-webkit-scrollbar-thumb{background:var(--1ce-border-strong)}
+html[data-theme$="-light"] .v2-notifications-list::-webkit-scrollbar-thumb:hover{background:var(--1ce-text-muted)}
+@supports not selector(::-webkit-scrollbar){html[data-theme$="-light"] .v2-notifications-list{scrollbar-color:var(--1ce-border-strong) transparent}}
 /* Phone: the panel opens under the header, aligned to its right edge (the header
    icons are moved with a transform, so a fixed panel would end up off screen). */
 @media(max-width:600px){.onece-workspace-actions{position:relative}.v2-notifications{position:static}}
