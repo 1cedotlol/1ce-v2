@@ -62,7 +62,9 @@ test('guest link reads per-track downloads, unlocks with a tab-scoped key and se
   assert.deepEqual([...link.downloadable],[beatA]);
   assert.deepEqual(link.link,{downloads:'custom',downloadAccess:'free',ownerName:null,comments:false,protected:true});
   assert.match(shared.sharedMediaUrlV2(token,'audio',11),new RegExp('/api/public/shared/'+token+'/audio/11\\?k='+key+'$'));
-  assert.match(shared.sharedDownloadUrlV2(token,beatA),new RegExp('/download/'+beatA+'\\?k='+key+'&v=[0-9a-f-]{36}$'));
+  const project={ownerId:7,kind:'pack',projectId:pack};
+  assert.match(shared.sharedDownloadUrlV2(token,beatA,project),new RegExp('/download/'+beatA+'\\?k='+key+'&v=[0-9a-f-]{36}$'));
+  assert.match(shared.sharedDownloadUrlV2(token,null,project),new RegExp('/shared/'+token+'/download\\?k='+key+'&v=[0-9a-f-]{36}$'),'whole pack');
   assert.equal(new Set(calls.filter(call=>call.method==='GET').map(call=>new URL(call.url).searchParams.get('v'))).size,1,'one visit id per tab');
   assert.throws(()=>shared.sharedDownloadUrlV2(token,'../x'),/Invalid track/);
   // A changed password revokes the key: the next 401 forgets it.

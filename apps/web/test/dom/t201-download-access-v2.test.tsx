@@ -34,12 +34,20 @@ function serve(answer:(call:Call)=>Answer|undefined){
  return (method:string,path:string)=>calls.filter(call=>call.method===method&&call.path.startsWith(path));
 }
 const file={body:new Uint8Array(8)};
+/** The guest page asks this first; the browser then opens the same address without check=1. */
+const ready={body:{ok:true,files:1,bytes:8}};
 /** A `contact` link: only the given key opens the downloads. */
 const contactServer=(valid:()=>string)=>serve(({method,path,query})=>
  method==='POST'&&path===SHARED+'/contact'?{status:201,body:{key:valid(),expiresAt:'2027-01-25T00:00:00Z'}}
- :path.startsWith(SHARED+'/download/')?query.get('d')===valid()?file:{status:403,body:{error:'Enter your name and e-mail to download',downloadAccess:'contact'}}
+ :path.startsWith(SHARED+'/download')?query.get('d')===valid()?ready:{status:403,body:{error:'Enter your name and e-mail to download',downloadAccess:'contact'}}
  :path==='/api/public/share-contact/delete'?{body:{ok:true}}:undefined);
 const saved=()=>vi.mocked(URL.createObjectURL).mock.calls.length;
+/** The addresses that the page opened, as [path after the link, key]. */
+const opened=()=>vi.mocked(HTMLAnchorElement.prototype.click).mock.contexts.map(anchor=>{
+ const url=new URL((anchor as HTMLAnchorElement).href);
+ expect([url.origin,url.searchParams.has('check'),(anchor as HTMLAnchorElement).hasAttribute('download')]).toEqual(['https://api.test',false,false]);
+ return [url.pathname.slice(SHARED.length),url.searchParams.get('d')];
+});
 const button=(name:string|RegExp)=>screen.getByRole('button',{name});
 const dialog=()=>screen.queryByRole('dialog');
 const link=(downloadAccess:'free'|'contact'|'account')=>({downloads:'all' as const,downloadAccess,ownerName:'Alice',comments:false,protected:false});
@@ -65,28 +73,31 @@ describe('Guest page of a link that asks for a name and an e-mail',()=>{
   fireEvent.click(button('Download Track One'));
   expect(dialog()?.textContent).toContain('Alice asks who is downloading');
   expect(dialog()?.textContent).toContain('go to Alice, who made this link,');
-  expect(calls('GET',SHARED+'/download/')).toHaveLength(0);
+  expect(calls('GET',SHARED+'/download')).toHaveLength(0);
   fillForm();
-  await waitFor(()=>expect(saved()).toBe(1));
+  await waitFor(()=>expect(opened()).toEqual([['/download/'+ONE,KEY]]));
   expect(dialog()).toBeNull();
   const [form]=calls('POST',SHARED+'/contact');
   expect(form.body).toEqual({name:'Nina',email:'nina@example.com',accepted:true,website:''});
   expect(form.query.get('v')).toMatch(/^[0-9a-f-]{36}$/);
-  expect(calls('GET',SHARED+'/download/').map(call=>[call.path.slice(-36),call.query.get('d')])).toEqual([[ONE,KEY]]);
+  expect(calls('GET',SHARED+'/download').map(call=>[call.path.slice(-36),call.query.get('d'),call.query.get('check')])).toEqual([[ONE,KEY,'1']]);
+  await waitFor(()=>expect(button('Download Track Two').hasAttribute('disabled')).toBe(false));
   fireEvent.click(button('Download Track Two'));
-  await waitFor(()=>expect(saved()).toBe(2));
+  await waitFor(()=>expect(opened()).toHaveLength(2));
+  expect(opened()[1]).toEqual(['/download/'+TWO,KEY]);
   expect(calls('POST',SHARED+'/contact')).toHaveLength(1);
   // Only the key stays in the browser.
   expect(JSON.stringify({...localStorage})).not.toMatch(/nina/i);
  });
 
- it('sends every track of Download all with the key',async()=>{
+ it('opens the whole pack as one file with the key, and nothing is built in the page',async()=>{
   const calls=contactServer(()=>KEY);
   openGuest('contact');
   fireEvent.click(button('Download all'));
   fillForm();
-  await waitFor(()=>expect(saved()).toBe(1));
-  expect(calls('GET',SHARED+'/download/').map(call=>call.query.get('d'))).toEqual([KEY,KEY]);
+  await waitFor(()=>expect(opened()).toEqual([['/download',KEY]]));
+  expect(calls('GET',SHARED+'/download').map(call=>[call.path,call.query.get('d')])).toEqual([[SHARED+'/download',KEY]]);
+  expect(saved()).toBe(0);
  });
 
  it('asks again when the server refuses an old key, and shows what the server says',async()=>{
@@ -96,8 +107,9 @@ describe('Guest page of a link that asks for a name and an e-mail',()=>{
   fireEvent.click(button('Download Track One'));
   expect(await screen.findByRole('dialog',{name:'Name and e-mail to download'})).toBeTruthy();
   expect(contactKeyV2(project)).toBeNull();
+  expect(opened()).toHaveLength(0);
   fillForm();
-  await waitFor(()=>expect(saved()).toBe(1));
+  await waitFor(()=>expect(opened()).toEqual([['/download/'+ONE,KEY2]]));
   cleanup();localStorage.clear();
   serve(({path})=>path===SHARED+'/contact'?{status:400,body:{error:'Enter a valid e-mail address'}}:undefined);
   openGuest('contact');
@@ -149,15 +161,14 @@ describe('Guest page of the other modes',()=>{
   expect(asked.getByRole('link',{name:'Request an invite'}).getAttribute('href')).toBe('/register');
   fireEvent.click(asked.getByRole('button',{name:'Not now'}));
   expect(dialog()).toBeNull();
-  expect(calls('GET',SHARED+'/download/')).toHaveLength(0);
+  expect(calls('GET',SHARED+'/download')).toHaveLength(0);
  });
 
- it('downloads as before when everyone can',()=>{
-  serve(()=>undefined);
+ it('downloads without a question when everyone can',async()=>{
+  serve(({path})=>path.startsWith(SHARED+'/download')?ready:undefined);
   openGuest('free');
-  const clicked=vi.mocked(HTMLAnchorElement.prototype.click);
   fireEvent.click(button('Download Track One'));
-  expect(clicked).toHaveBeenCalledTimes(1);
+  await waitFor(()=>expect(opened()).toEqual([['/download/'+ONE,null]]));
   expect(dialog()).toBeNull();
   expect(screen.queryByRole('button',{name:'Delete my details'})).toBeNull();
  });

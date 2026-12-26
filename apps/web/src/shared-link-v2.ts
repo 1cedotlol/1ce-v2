@@ -5,7 +5,7 @@ import {parseSharedPlayableProjectV2,type PlayableProjectV2} from './playable-ma
 import {validShareTokenV2} from './shared-project-navigation-v2';
 import {apiBase,apiRequest,apiUrl} from './api-client-v2';
 import {withVisitIdV2} from './listen-report-v2';
-import {downloadAccessV2,withContactKeyV2,type ContactProjectV2,type DownloadAccessV2} from './share-contact-v2';
+import {downloadAccessV2,downloadFailureV2,withContactKeyV2,type ContactProjectV2,type DownloadAccessV2} from './share-contact-v2';
 
 const keyName=(token:string)=>'onece:share-key:'+token;
 const validKey=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
@@ -76,11 +76,18 @@ export function sharedWaveformUrlV2(token:string,fileId:number):string{
  if(!Number.isSafeInteger(fileId)||fileId<1)throw Error('Invalid shared media');
  return apiUrl(withShareKeyV2(base(token)+'/waveform/'+fileId,token));
 }
-/** Server-checked download (per-track rule, rate limit, Activity event). */
-export function sharedDownloadUrlV2(token:string,beatId:string,project?:ContactProjectV2):string{
- if(!uuid.test(beatId))throw Error('Invalid track');
- const url=withShareKeyV2(base(token)+'/download/'+beatId,token);
- return apiUrl(withVisitIdV2(project?withContactKeyV2(url,project):url));
+/** Server-checked download (per-track rule, rate limit, Activity event): one track, or null for the whole pack as a ZIP. */
+export function sharedDownloadUrlV2(token:string,beatId:string|null,project:ContactProjectV2):string{
+ if(beatId!==null&&!uuid.test(beatId))throw Error('Invalid track');
+ const url=withShareKeyV2(base(token)+'/download'+(beatId===null?'':'/'+beatId),token);
+ return apiUrl(withVisitIdV2(withContactKeyV2(url,project)));
+}
+/** Asks the server whether the download can start, with the same rules and nothing counted, and returns the address the browser then opens (T207). */
+export async function checkSharedDownloadV2(token:string,beatId:string|null,project:ContactProjectV2,signal?:AbortSignal):Promise<string>{
+ const url=sharedDownloadUrlV2(token,beatId,project);
+ const response=await fetch(url+(url.includes('?')?'&':'?')+'check=1',{credentials:'include',cache:'no-store',signal});
+ if(!response.ok)throw await downloadFailureV2(response,project,'Unable to download. Try again.');
+ return url;
 }
 /** Where a guest sends the name and e-mail the owner asked for (T201). */
 export const sharedContactPathV2=(token:string):string=>withShareKeyV2(base(token)+'/contact',token);

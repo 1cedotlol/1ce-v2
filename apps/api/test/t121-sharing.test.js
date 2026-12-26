@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {Readable} from 'node:stream';
+import {Readable,Writable} from 'node:stream';
 import {handlePublicProfiles} from '../dist/public-profiles.js';
 import {handleProjectSharing,hashSharePasswordV2,verifySharePasswordV2} from '../dist/project-sharing.js';
 import {handleLibraryOrganization} from '../dist/library-organization.js';
@@ -60,10 +60,11 @@ function sharedPackDb({settings=null,trackDownloads={},unlocks=[],collaborators=
 async function call(handler,db,path,{method='GET',viewer=null,body,search=''}={}){
  const req=Readable.from(body===undefined?[]:[JSON.stringify(body)]);
  req.method=method;req.headers={};req.url=path+search;
- const res={status:0,headers:{},chunks:[],writeHead(status,headers={}){this.status=status;this.headers=headers;},
-  write(chunk){this.chunks.push(Buffer.from(chunk));},end(chunk){if(chunk)this.chunks.push(Buffer.from(chunk));}};
+ const chunks=[];
+ const res=Object.assign(new Writable({write(chunk,_encoding,done){chunks.push(Buffer.from(chunk));done();}}),
+  {status:0,headers:{},writeHead(status,headers={}){this.status=status;this.headers=headers;}});
  const handled=await handler(req,res,path,db,async()=>viewer===null?null:{id:viewer},{storageFactory:()=>({bucket:'unit',s3:{async send(){return {Body:Readable.from([Buffer.from('ID3!')])};}}})});
- const text=Buffer.concat(res.chunks).toString('utf8');
+ const text=Buffer.concat(chunks).toString('utf8');
  let json=null;try{json=JSON.parse(text);}catch{}
  return {handled,status:res.status,headers:res.headers,text,body:json};
 }
