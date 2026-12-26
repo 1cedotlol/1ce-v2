@@ -22,7 +22,9 @@ log line is `BACKUP_OK …` with the counts. Anything else is a failed run:
 ## Settings
 
 These live in the Railway service, not in Git: root directory `/ops/db-backup`,
-watch path `/ops/db-backup/**`, the schedule, and restart on failure (2 retries).
+watch path `/ops/db-backup/**`, the schedule, and no restart. A failed run is not
+retried until the next day, unless somebody runs it by hand. Railway marks it as
+crashed and sends its `Deployment Crashed` notification.
 
 Variables: `DATABASE_URL` (reference to the Postgres service),
 `BACKUP_R2_ACCOUNT_ID`, `BACKUP_R2_BUCKET`, `BACKUP_R2_ACCESS_KEY_ID` and
