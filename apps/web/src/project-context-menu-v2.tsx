@@ -5,10 +5,12 @@ import './project-context-menu-v2.css';
 import CopyLinkIconV2 from './copy-link-icon-v2';
 import {useOwnedStemsV2} from './use-owned-stems-v2';
 import {placeMenuV2} from './place-menu-v2';
-export default function ProjectContextMenuV2({project,x,y,owner,published,saved,onPublish,onSave,onShare,onQueue,onDownload,onDeleteDetails,onRemoveFromPack,onHomeVisibility,homeVisible,onRemoveFromFolder,onSelect,songActions,onAction}:{project:ContextProject;onSelect?:()=>void;x?:number;y?:number;owner:boolean;published:boolean;saved:boolean;onPublish?:()=>void;onSave?:()=>void;onShare?:()=>void;onQueue?:()=>void;onDownload?:()=>void;onDeleteDetails?:()=>void;onRemoveFromPack?:()=>void;onHomeVisibility?:()=>void;homeVisible?:boolean;onRemoveFromFolder?:()=>void;songActions?:boolean;onAction:(action:ProjectAction)=>void}){
+export default function ProjectContextMenuV2({project,x,y,owner,published,saved,onPublish,onSave,onShare,onQueue,onDownload,onDownloadWav,onDeleteDetails,onRemoveFromPack,onHomeVisibility,homeVisible,onRemoveFromFolder,onSelect,songActions,onAction}:{project:ContextProject;onSelect?:()=>void;x?:number;y?:number;owner:boolean;published:boolean;saved:boolean;onPublish?:()=>void;onSave?:()=>void;onShare?:()=>void;onQueue?:()=>void;onDownload?:()=>void;onDownloadWav?:()=>void;onDeleteDetails?:()=>void;onRemoveFromPack?:()=>void;onHomeVisibility?:()=>void;homeVisible?:boolean;onRemoveFromFolder?:()=>void;songActions?:boolean;onAction:(action:ProjectAction)=>void}){
  const inline=x===undefined||y===undefined;
  const ownsBeat=owner&&project.kind==='beat';
  const {state:stems,refresh}=useOwnedStemsV2(ownsBeat?project.id:undefined);
+ // The row already knows about the WAV, so the item does not appear late; the fresh read decides.
+ const hasWav=ownsBeat&&(stems.status==='ready'?stems.wavFileId:project.wav_file_id??null)!==null;
  const item=(label:string,icon:React.ReactNode,click?:()=>void,disabled=false,danger=false,trailingIcon?:React.ReactNode)=><button type="button" role={inline?undefined:'menuitem'} className={'v2-context-action'+(danger?' v2-context-danger':'')} disabled={disabled} onClick={click}>{icon}<span>{label}</span>{trailingIcon}</button>;
  // The ref runs after every render, so the menu is placed again when its items change.
  return <div ref={inline?undefined:node=>placeMenuV2(node,x,y)} className={'v2-context-menu'+(inline?' v2-context-inline':'')} role={inline?'group':'menu'} aria-label={'Actions for '+project.title} style={inline?undefined:{position:'fixed',left:x,top:y,zIndex:1000}} onPointerDown={e=>e.stopPropagation()} onContextMenu={e=>e.preventDefault()}>
@@ -35,6 +37,7 @@ export default function ProjectContextMenuV2({project,x,y,owner,published,saved,
     {item('Mark as song with vocals…',<Mic size={17}/>,()=>onAction('mark-song'))}
    </>)}
    {item(project.kind==='pack'?'Download':'Download MP3',<Download size={17}/>,onDownload,!onDownload)}
+   {hasWav&&item('Download WAV',<Download size={17}/>,onDownloadWav,!onDownloadWav)}
    {ownsBeat&&(stems.status==='ready'
     ?item(stems.fileId===null?'Upload Stems':'Download Stems',<Layers size={17}/>,()=>onAction('stems'))
     :stems.status==='error'

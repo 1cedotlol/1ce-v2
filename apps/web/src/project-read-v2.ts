@@ -9,6 +9,8 @@ export type LibraryBeatV2=ProjectIdentityV2 & {
  /** T167: a song with vocals is its own item linked to at most one beat. */
  track_type?:'beat'|'song';base_beat_id?:string|null;artist_name?:string|null;
  base_beat_title?:string|null;base_beat_in_trash?:boolean;song_count?:number;
+ /** T203: the WAV master kept next to the MP3; only the owner's own reads have it. */
+ wav_file_id?:number|null;
  /** T201: a shared track that its link does not offer for download. */
  download?:false;
 };
@@ -74,6 +76,7 @@ export function normalizeLibraryProjectsV2(payload:unknown,viewerId:number):Libr
    song_count:zeroOrPositiveInteger(row.song_count)
   };
   if(row.cover_style!==undefined)beat.cover_style=coverStyleValue(row.cover_style);
+  const wavFileId=nullableFileId(row.wav_file_id);if(wavFileId!==null)beat.wav_file_id=wavFileId;
   const version=optionalVersion(row.version);if(version!==null)beat.version=version;
   const folderIds=folderIdsValue(row.folder_ids);if(folderIds)beat.folder_ids=folderIds;
   const submittedBy=submittedByValue(row.submitted_by);if(submittedBy)beat.submitted_by=submittedBy;

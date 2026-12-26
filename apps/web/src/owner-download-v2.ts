@@ -2,8 +2,9 @@
 // Original file IDs remain in the API/database, and no new media objects are created.
 import {safeZipSegmentV2,saveBlobV2,zipArchiveV2,type ZipEntryV2} from './zip-archive-v2';
 import {apiBase,apiRequest} from './api-client-v2';
-type OwnedBeatFilesV2={id:string;title:string;audio_file_id:number;stems_file_id:number|null};
-export type OwnedProjectV2={kind:'beat'|'pack';id:string;title:string};
+type OwnedBeatFilesV2={id:string;title:string;audio_file_id:number;stems_file_id:number|null;wav_file_id:number|null};
+/** `wav` asks for the WAV master of a beat (T203) instead of the audio that plays. */
+export type OwnedProjectV2={kind:'beat'|'pack';id:string;title:string;wav?:boolean};
 function fileId(value:unknown):number|null{
  if(typeof value!=='string'&&typeof value!=='number')return null;
  if(typeof value==='string'&&!/^[1-9]\d*$/.test(value))return null;
@@ -16,7 +17,7 @@ function decodeBeat(value:unknown):OwnedBeatFilesV2{
  const stems=row?.stems_file_id===null?null:fileId(row?.stems_file_id);
  if(!row||typeof row.id!=='string'||typeof row.title!=='string'||!audio||
   (row.stems_file_id!==null&&!stems))throw Error('Invalid beat file metadata');
- return {id:row.id,title:row.title,audio_file_id:audio,stems_file_id:stems};
+ return {id:row.id,title:row.title,audio_file_id:audio,stems_file_id:stems,wav_file_id:fileId(row.wav_file_id)};
 }
 async function apiJson(path:string,signal?:AbortSignal):Promise<Record<string,unknown>>{
  if(!apiBase)throw Error('API is not configured');
@@ -62,7 +63,9 @@ export async function downloadOwnedProjectV2(project:OwnedProjectV2,signal?:Abor
  if(project.kind==='beat'){
   onProgress?.('Loading original beat…');
   const beat=await ownedBeatFilesV2(project.id,signal);
-  const file=await media(beat.audio_file_id,'audio',signal);
+  const source=project.wav?beat.wav_file_id:beat.audio_file_id;
+  if(!source)throw Error('This beat has no WAV file');
+  const file=await media(source,'audio',signal);
   saveBlobV2(file.blob,safeZipSegmentV2(beat.title)+'.'+file.extension);
   return;
  }

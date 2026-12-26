@@ -4,7 +4,7 @@ import {ownedBeatFilesV2} from './owner-download-v2';
 type StemsState =
  | {status:'loading'}
  | {status:'error';message:string}
- | {status:'ready';fileId:number|null};
+ | {status:'ready';fileId:number|null;wavFileId:number|null};
 
 const loading:StemsState={status:'loading'};
 
@@ -20,7 +20,7 @@ export function useOwnedStemsV2(beatId:string|undefined){
    if(!request.signal.aborted)setResult({beatId,revision,state});
   };
   void ownedBeatFilesV2(beatId,request.signal).then(
-   beat=>finish({status:'ready',fileId:beat.stems_file_id}),
+   beat=>finish({status:'ready',fileId:beat.stems_file_id,wavFileId:beat.wav_file_id}),
    error=>finish({status:'error',message:error instanceof Error?error.message:'Unable to load stems'})
   );
   return()=>request.abort();

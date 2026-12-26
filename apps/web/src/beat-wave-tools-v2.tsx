@@ -6,6 +6,7 @@ import {uploadPublishingFile} from './upload-file-v2';
 import {notifyV2DataChanged} from './data-refresh-v2';
 import {parseCommentsV2,formatCommentTimeV2,type SharedCommentV2} from './shared-link-v2';
 import {apiBase,apiFetch,apiRequest} from './api-client-v2';
+import {useOwnedStemsV2} from './use-owned-stems-v2';
 
 export type AudioLoopV2={key:string;start:number;end:number;on:boolean};
 
@@ -62,6 +63,8 @@ export default function BeatWaveToolsV2({beat,trackKey,owner,viewerId,bars,elaps
   return()=>controller.abort();
  },[owner,beat.id]);
  const region=loop?.key===trackKey?loop:null;
+ // Trim also removes the WAV of the uncut audio (T203). Read with the selection, so the confirmation says it at once.
+ const {state:files}=useOwnedStemsV2(region&&owner&&onReplaced?beat.id:undefined);
  const shown=draft??region;
  const timeAt=(clientX:number)=>{
   const box=surface.current?.getBoundingClientRect();
@@ -193,7 +196,7 @@ export default function BeatWaveToolsV2({beat,trackKey,owner,viewerId,bars,elaps
    {region&&owner&&onMakeVideo&&<button type="button" className="v2-beat-wave-button is-video" disabled={busy} title={length>60?'Opens 1CE Upload with the first 60 s of this loop':'Opens 1CE Upload with this loop'} onClick={()=>onMakeVideo({start:region.start,end:region.end})}><Clapperboard size={14} aria-hidden="true"/>Make video</button>}
   </div>
   {confirmTrim&&region&&<div className="v2-beat-wave-confirm" role="alertdialog" aria-label="Trim audio">
-   <p>Replace the original audio with only the selected part? This removes everything outside {formatCommentTimeV2(region.start)} – {formatCommentTimeV2(region.end)} and can't be undone.</p>
+   <p>Replace the original audio with only the selected part? This removes everything outside {formatCommentTimeV2(region.start)} – {formatCommentTimeV2(region.end)} and can't be undone.{files.status==='ready'&&files.wavFileId!==null&&<><br/>The WAV of this beat is also removed from 1CE.</>}</p>
    <button type="button" className="v2-beat-wave-button is-on" onClick={()=>void trim()}>Trim</button>
    <button type="button" className="v2-beat-wave-button" onClick={()=>setConfirmTrim(false)}>Cancel</button>
   </div>}
