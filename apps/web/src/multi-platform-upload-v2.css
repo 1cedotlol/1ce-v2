@@ -249,6 +249,14 @@
  color: #fff; border-color: var(--1ce-accent-9c83d6); background: var(--1ce-n-261e34);
 }
 .onece-multi-destination-more:disabled { opacity: .45; cursor: not-allowed; }
+/* T194: allow 1CE Desktop to read the Instagram DMs, under the Instagram row. */
+.onece-multi-destination-messages {
+ display: flex; align-items: center; justify-content: space-between; gap: 8px;
+ min-height: 32px; padding: 0 0 6px 62px;
+ font-size: 11px; color: var(--1ce-n-a99eb9);
+}
+.onece-multi-destination-messages small { font-size: 10px; }
+.onece-multi-destination-messages span { display: inline-flex; align-items: center; gap: 5px; padding-right: 10px; white-space: nowrap; }
 .onece-multi-youtube-formats {
  display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px;
  padding: 6px 6px 10px 29px;

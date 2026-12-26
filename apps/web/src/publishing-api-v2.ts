@@ -2,6 +2,8 @@ import type {TikTokDraftUpload} from './tiktok-draft-v2.ts';
 
 export type PublishingTarget={id:string;platform:string;variant:string;state:string;remoteId?:string|null;errorCode?:string|null};
 export type InstagramPublishingStatus={available:boolean;connected:boolean;username:string|null;publishingEnabled:boolean};
+/** T194: whether this account may read its Instagram DMs in 1CE Desktop. */
+export type InstagramInboxStatus={available:boolean;connected:boolean;username:string|null;messagesGranted:boolean};
 export type TikTokPublishingStatus={available:boolean;connected:boolean;publishingEnabled:boolean;nickname?:string|null;connectionId?:string|null};
 export type PublishingStatus={available:boolean;connected:boolean;channelTitle?:string;instagram?:InstagramPublishingStatus;tiktok?:TikTokPublishingStatus;jobs:{id:string;requestId:string;title:string;state:string;targets:PublishingTarget[]}[]};
 export function publishingErrorMessage(code:unknown):string{
@@ -83,6 +85,7 @@ export function publishingErrorMessage(code:unknown):string{
   publishing_unavailable:'Publishing is unavailable on this server. Please try again later.',
   audio_too_long:'Audio must be 20 minutes or less.',
   cover_too_large:'Use an image up to 15 MiB, 32 megapixels and 8192 pixels per side.',
+  instagram_messages_unavailable:'Reading Instagram messages is not enabled for this account yet.',
   unauthorized:'Sign in again to continue.',
   forbidden:'This account does not have permission for this action.'
  };
@@ -127,4 +130,12 @@ export async function publishingRequest<T>(api:string,path:string,signal:AbortSi
  }
  if(path==='/jobs'&&(typeof result.id!=='string'||typeof result.state!=='string'))throw Error('Invalid queue response; retry without editing');
  return result as T;
+}
+/** T194: null on any failure, so the option only shows when the server offers it. */
+export async function instagramInboxStatus(api:string,signal:AbortSignal):Promise<InstagramInboxStatus|null>{
+ try{
+  const response=await fetch(api+'/api/instagram/inbox/status',{credentials:'include',cache:'no-store',signal});
+  const value=response.ok?await response.json() as InstagramInboxStatus|null:null;
+  return value&&typeof value.available==='boolean'&&typeof value.messagesGranted==='boolean'?value:null;
+ }catch{return null;}
 }
