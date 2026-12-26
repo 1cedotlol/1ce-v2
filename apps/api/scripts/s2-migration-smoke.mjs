@@ -35,6 +35,7 @@ const themeEnglishSql=await migration('032_theme_ids_english.sql');
 const themeLightSql=await migration('033_theme_light_variants.sql');
 const songSql=await migration('037_library_song_tracks.sql');
 const downloadAccessSql=await migration('045_share_download_access.sql');
+const audioWavsSql=await migration('046_audio_wavs.sql');
 const pool=new pg.Pool({connectionString,max:8,connectionTimeoutMillis:5000});
 try{
  // Base schema is created ONLY in this disposable local PostgreSQL database.
@@ -64,6 +65,9 @@ try{
  // T200: the Trash purge also removes the names left on the project's links.
  await pool.query(downloadAccessSql);
  await pool.query(downloadAccessSql);
+ // T203: library metadata reads the WAV of a beat, and the purge retires it.
+ await pool.query(audioWavsSql);
+ await pool.query(audioWavsSql);
  // T134/T143/T150 themes, from the migration files (the only schema path since T156).
  // Worst case: the column already exists without CHECK/default and holds an
  // unknown value; 030 resets it to Original and adds both.

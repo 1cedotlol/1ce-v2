@@ -69,6 +69,17 @@ export async function moveProjectToTrash(db:QueryableV2,{owner,kind,id}:{owner:n
  return true;
 }
 
+/** Drops the WAV pair of audio no beat or version uses any more; returns the WAV file ids. */
+export async function unpairWavs(db:QueryableV2,owner:number,audioIds:readonly unknown[]):Promise<unknown[]>{
+ const q=await db.query('DELETE FROM library_audio_wavs w WHERE w.user_id=$1 AND w.audio_file_id=ANY($2::bigint[]) AND NOT EXISTS (SELECT 1 FROM library_beats b WHERE b.audio_file_id=w.audio_file_id) AND NOT EXISTS (SELECT 1 FROM library_beat_versions v WHERE v.audio_file_id=w.audio_file_id) RETURNING w.wav_file_id',[owner,audioIds]);
+ return q.rows.map(row=>row.wav_file_id);
+}
+/** Deletes unused verified media rows and queues their storage objects; returns how many were queued. */
+export async function retireMedia(db:QueryableV2,owner:number,fileIds:readonly unknown[]):Promise<number>{
+ const q=await db.query("WITH retired AS (DELETE FROM library_files f WHERE f.user_id=$1 AND f.id=ANY($2::bigint[]) AND f.status='ready' AND f.object_key ~ ('^users/' || $1::text || '/assets/(audio|cover|stems)/verified/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}[.](mp3|wav|jpg|jpeg|png|webp|zip)$') AND NOT EXISTS (SELECT 1 FROM library_beats b WHERE b.audio_file_id=f.id OR b.cover_file_id=f.id OR b.stems_file_id=f.id) AND NOT EXISTS (SELECT 1 FROM library_packs p WHERE p.cover_file_id=f.id) AND NOT EXISTS (SELECT 1 FROM library_beat_versions v WHERE v.audio_file_id=f.id) AND NOT EXISTS (SELECT 1 FROM library_audio_wavs w WHERE w.audio_file_id=f.id OR w.wav_file_id=f.id) RETURNING f.user_id,f.object_key), queued AS (INSERT INTO v2_r2_delete_jobs(user_id,object_key) SELECT user_id,object_key FROM retired ON CONFLICT (object_key) DO NOTHING RETURNING id) SELECT count(*)::int AS total FROM queued",[owner,fileIds]);
+ return Number(q.rows[0]?.total||0);
+}
+
 export async function purgeTrashMetadata(db:QueryableV2,owner:number):Promise<{removedProjects:number;queuedMedia:number}>{
  // Serialize purges for this account. Concurrent project INSERTs are also
  // protected by the FK references to library_files at the final DELETE.
@@ -99,8 +110,9 @@ export async function purgeTrashMetadata(db:QueryableV2,owner:number):Promise<{r
  if(assetIds.length){
   // FK ON DELETE RESTRICT prevents a concurrent beat/pack from acquiring a
   // reference while retiring media. The queue and DB retirement commit as one.
-  const q=await db.query("WITH retired AS (DELETE FROM library_files f WHERE f.user_id=$1 AND f.id=ANY($2::bigint[]) AND f.status='ready' AND f.object_key ~ ('^users/' || $1::text || '/assets/(audio|cover|stems)/verified/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}[.](mp3|wav|jpg|jpeg|png|webp|zip)$') AND NOT EXISTS (SELECT 1 FROM library_beats b WHERE b.audio_file_id=f.id OR b.cover_file_id=f.id OR b.stems_file_id=f.id) AND NOT EXISTS (SELECT 1 FROM library_packs p WHERE p.cover_file_id=f.id) AND NOT EXISTS (SELECT 1 FROM library_beat_versions v WHERE v.audio_file_id=f.id) RETURNING f.user_id,f.object_key), queued AS (INSERT INTO v2_r2_delete_jobs(user_id,object_key) SELECT user_id,object_key FROM retired ON CONFLICT (object_key) DO NOTHING RETURNING id) SELECT count(*)::int AS total FROM queued",[owner,assetIds]);
-  queuedMedia=Number(q.rows[0]?.total||0);
+  // A purged audio takes its WAV master with it (T203).
+  assetIds.push(...await unpairWavs(db,owner,assetIds));
+  queuedMedia=await retireMedia(db,owner,assetIds);
  }
  return {removedProjects:(beats.rowCount??0)+(packs.rowCount??0),queuedMedia};
 }
