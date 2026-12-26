@@ -153,7 +153,7 @@ export function PrivacyPage() {
   const [params]=useSearchParams();
   const codes=params.getAll('deletion');
   return (
-    <LegalLayout title="Privacy Policy" updated="December 6, 2026">
+    <LegalLayout title="Privacy Policy" updated="December 26, 2026">
       {codes.length===1&&/^[a-f0-9]{32}$/.test(codes[0])&&<LegacyDeletionReceipt key={codes[0]} code={codes[0]}/>}
       <LegalSection id="overview" title="1. Overview">
         <p>
@@ -175,6 +175,19 @@ export function PrivacyPage() {
           invited you, and that account sees your name (not your e-mail) in its invites. To stop abuse, the service briefly keeps a one-way hash of your
           network address and e-mail to limit repeated requests. You may ask for your request to be deleted
           at any time through the contact information below.
+        </p>
+        <p id="shared-links">
+          When you open a share link, or a project shared with your username, the person who shared it can
+          see your visit: when it happened, which tracks you played and for how long, and whether you
+          downloaded them. If you are signed in, they also see your 1ce name, username and photo. If you
+          are not, the visit has no name, unless the link was made for a specific person or you give your
+          name to download. Your network address is not stored with the visit.
+        </p>
+        <p>
+          The person who made a link may ask for a name and an e-mail before a download. Listening never
+          needs them. What you type goes to that person, to know who downloaded and to contact you. 1ce
+          does not check it, does not e-mail you and does not sell it. To stop abuse, the service briefly
+          keeps a one-way hash of your network address to limit repeated requests.
         </p>
         <p>
           When you connect a third-party platform, 1ce may also process authorization tokens,
@@ -213,13 +226,21 @@ export function PrivacyPage() {
           Information may be retained only for as long as reasonably necessary to provide the service,
           maintain authorized connections, secure the application, or satisfy legal requirements.
         </p>
+        <p>
+          For visits to shared projects since December 26, 2026, the account or name connected to a visit is
+          removed after 90 days, and only the totals remain. A name and e-mail given to download are
+          deleted after 12 months, or earlier if you or the person who made the link delete them, or if
+          the project or that person's account is permanently deleted. Backup copies are gone within
+          28 days after that.
+        </p>
       </LegalSection>
 
       <LegalSection id="sharing" title="7. Sharing of Information">
         <p>
           1ce does not sell personal information. Information may be shared with service
           providers and connected platforms only as necessary to operate the service, complete actions
-          requested by you, maintain security, or comply with law.
+          requested by you, maintain security, or comply with law. What the person who shared a
+          project with you can see about your visit is described in section 2.
         </p>
       </LegalSection>
 
@@ -234,6 +255,11 @@ export function PrivacyPage() {
         <p>
           You may choose not to connect a third-party account, may disconnect or revoke access through
           the relevant platform, and may stop using 1ce at any time.
+        </p>
+        <p>
+          If you gave a name and e-mail to download from a share link, choose “Delete my details” on the
+          page of that link, or in the track menu if you are signed in, in the same browser. In another
+          browser, ask the person who made the link or use the contact information below.
         </p>
       </LegalSection>
 
