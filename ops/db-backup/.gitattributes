@@ -1,0 +1,2 @@
+# The container runs this script, so it must keep LF endings on Windows too.
+*.sh text eol=lf
