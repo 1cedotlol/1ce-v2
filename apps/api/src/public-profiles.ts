@@ -100,7 +100,7 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
    coverStylesFor(pool,project.owner_id,project.kind,project.id,trackIds),
    user?appDownloadsV2(pool,{ownerId:project.owner_id,kind:project.kind,projectId:project.id},user.id,trackIds):null
   ]);
-  // T200: null = download as before (own, published or saved). Otherwise the app uses /api/activity/download.
+  // T200: null = download as before (own, published or saved). Otherwise the rules of the link or invite hold on /api/public/download too.
   const downloads=rule&&!rule.published?{access:rule.access}:null;
   if(user?.id!==project.owner_id)void warmPublicMp3s(pool,r2Storage(),project.owner_id,project.tracks.map(track=>track.audio_file_id));
   send(res,200,{project:{...project,downloads,cover_style:styles.project,tracks:project.tracks.map(track=>({...track,...(downloads?{download:rule?.tracks[track.id]===true}:{}),cover_style:styles.tracks.get(track.id)??null}))}});return true;

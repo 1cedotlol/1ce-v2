@@ -29,11 +29,10 @@ function serve(answer:(call:Call)=>Answer|undefined){
   const url=new URL(String(input)),call={method:(init.method??'GET').toUpperCase(),path:url.pathname,query:url.searchParams,body:typeof init.body==='string'?JSON.parse(init.body):undefined};
   calls.push(call);
   const {status=200,body}=answer(call)??{status:404,body:{error:'Not found'}};
-  return body instanceof Uint8Array?new Response(body as BodyInit,{status,headers:{'Content-Type':'audio/mpeg'}}):new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
+  return new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
  }));
  return (method:string,path:string)=>calls.filter(call=>call.method===method&&call.path.startsWith(path));
 }
-const file={body:new Uint8Array(8)};
 /** The guest page asks this first; the browser then opens the same address without check=1. */
 const ready={body:{ok:true,files:1,bytes:8}};
 /** A `contact` link: only the given key opens the downloads. */
@@ -175,17 +174,33 @@ describe('Guest page of the other modes',()=>{
 });
 
 describe('Download in the app',()=>{
- const FILE='/api/activity/download/'+OWNER+'/pack/'+PACK+'/';
+ const FILE='/api/public/download/'+OWNER+'/pack/'+PACK+'/';
+ const addresses=()=>vi.mocked(HTMLAnchorElement.prototype.click).mock.contexts.map(anchor=>new URL((anchor as HTMLAnchorElement).href));
  const linked:PlayableProjectV2={...manifest,link_downloads:'contact',tracks:[manifest.tracks[0],{...manifest.tracks[1],download:false}]};
  it('refuses before the request without a key, and sends the key when there is one',async()=>{
-  const calls=serve(({path,query})=>path.startsWith(FILE)&&query.get('d')===KEY?file:undefined);
-  await expect(downloadProjectTrackV2(linked,ONE,true)).rejects.toMatchObject({access:'contact'});
-  await expect(downloadProjectTrackV2(linked,TWO,true)).rejects.toThrow('Downloads are off for this track');
+  const calls=serve(({path,query})=>path.startsWith(FILE)&&query.get('d')===KEY?ready:undefined);
+  await expect(downloadProjectTrackV2(linked,ONE)).rejects.toMatchObject({access:'contact'});
+  await expect(downloadProjectTrackV2(linked,TWO)).rejects.toThrow('Downloads are off for this track');
   expect(calls('GET',FILE)).toHaveLength(0);
   saveContactKeyV2(project,KEY);
-  await downloadProjectTrackV2(linked,ONE,true);
-  expect(calls('GET',FILE)[0].query.get('d')).toBe(KEY);
-  expect(saved()).toBe(1);
+  await downloadProjectTrackV2(linked,ONE);
+  expect(calls('GET',FILE).map(call=>[call.path,call.query.get('d'),call.query.get('check')])).toEqual([[FILE+ONE,KEY,'1']]);
+  // The browser opens the same address without check=1, and nothing is built in the page.
+  expect(addresses().map(url=>[url.origin+url.pathname,url.searchParams.get('d'),url.searchParams.has('check')])).toEqual([['https://api.test'+FILE+ONE,KEY,false]]);
+  expect(addresses()[0].searchParams.get('v')).toMatch(/^[0-9a-f-]{36}$/);
+  expect(saved()).toBe(0);
+ });
+ it('keeps a refusal in the page: a used-up key is forgotten, and a cancelled download never opens',async()=>{
+  saveContactKeyV2(project,KEY);
+  serve(()=>({status:403,body:{error:'Enter your name and e-mail to download',downloadAccess:'contact'}}));
+  await expect(downloadProjectTrackV2(linked,ONE)).rejects.toMatchObject({access:'contact'});
+  expect(contactKeyV2(project)).toBeNull();
+  serve(()=>({status:404,body:{error:'Track not found'}}));
+  await expect(downloadProjectTrackV2(manifest,ONE)).rejects.toThrow('Track not found');
+  const cancel=new AbortController();
+  serve(()=>{cancel.abort();return ready;});
+  await expect(downloadProjectTrackV2(manifest,ONE,cancel.signal)).rejects.toThrow('Download cancelled');
+  expect(addresses()).toHaveLength(0);
  });
 });
 

@@ -9,6 +9,7 @@
 // Link routes:    /api/public/shared/:token/(unlock|download|contact|play|listens|comments)
 //                 /download/:beatId is one MP3, /download the whole pack as a ZIP (T207);
 //                 https://1ce.lol/d/:token/:beatId in an e-mail opens the first one (T205)
+// App and public profile:  /api/public/download/:ownerId/:kind/:projectId/:beatId  (session or nobody: one MP3, T208)
 import {randomBytes,createHash,scrypt as scryptCallback,timingSafeEqual} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
 import {promisify} from 'node:util';
@@ -17,7 +18,7 @@ import {S3Client,GetObjectCommand} from '@aws-sdk/client-s3';
 import type {ProjectKindV2,QueryableV2} from '../../../packages/shared/contracts.js';
 import {betaRequestNotificationsV2} from './beta-invites.js';
 import {rateLimitExceeded,rateLimitWouldExceed} from './api-rate-limits.js';
-import {resolveAuthorizedMediaFile} from './project-media.js';
+import {resolveAuthorizedMediaFile,resolvePlayableProject} from './project-media.js';
 import {isR2ReadableBody,type R2ReadableBody} from './r2-body.js';
 import {sendJson as send,readJsonObject} from './http.js';
 import {r2Storage} from './storage.js';
@@ -331,6 +332,38 @@ const linkRefusal=(req:IncomingMessage,res:ServerResponse,token:string):RefuseV2
  if(!shareToken.test(token)||querySearch(req).get('check')==='1'||!/text\/html/i.test(String(req.headers.accept??'')))return answer();
  res.writeHead(303,{Location:(process.env.WEB_ORIGIN||'http://localhost:5173')+'/shared/'+token,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});res.end();
 };
+const isProjectDownload=(parts:readonly string[])=>parts.length===7&&parts[2]==='download'&&/^\d+$/.test(parts[3])&&(parts[4]==='beat'||parts[4]==='pack')&&uuid.test(parts[5])&&uuid.test(parts[6]);
+/**
+ * T208: one track of a project the person can open in the app or on a public
+ * profile, as an MP3 the browser saves by itself. ?check=1 answers as in T207.
+ * Published, saved and own projects are free. Who came through a link or an
+ * @username invite follows its rules (T200), and only those downloads count.
+ */
+async function projectDownload(req:IncomingMessage,res:ServerResponse,pool:TxPoolV2,viewerId:number|null,parts:readonly string[],storageFactory:StorageFactoryV2):Promise<void>{
+ const project={ownerId:Number(parts[3]),kind:parts[4] as ProjectKindV2,projectId:parts[5].toLowerCase()},beatId=parts[6].toLowerCase(),search=querySearch(req);
+ // The project itself must be open to the person: a file they can hear through another project is not enough.
+ const track=validOwner(project.ownerId)?(await resolvePlayableProject(pool,{...project,viewerId}))?.tracks.find(item=>item.id===beatId):undefined;
+ if(!track){send(res,404,{error:'Track not found'});return;}
+ const rule=viewerId===null?null:await appDownloadsV2(pool,project,viewerId,[beatId]);
+ let contactId:string|null=null;
+ if(rule&&!rule.published){
+  if(!rule.tracks[beatId]){send(res,403,{error:'Downloads are off for this track'});return;}
+  const decision=await authorizeShareDownloadV2(pool,{...project,access:rule.access},viewerId,search.get('d'));
+  if(!decision.ok){send(res,decision.refusal.status,decision.refusal.data);return;}
+  contactId=decision.contactId;
+ }
+ const file=await resolveAuthorizedMediaFile(pool,{ownerId:project.ownerId,viewerId,fileId:track.audio_file_id,kind:'audio'});
+ if(!file){send(res,404,{error:'Track not found'});return;}
+ const check=search.get('check')==='1';
+ if(rule&&viewerId!==null&&await (check?rateLimitWouldExceed:rateLimitExceeded)(pool,'activity-download',viewerId,DOWNLOADS_PER_HOUR,60)){send(res,429,{error:'Too many downloads. Try again later.'});return;}
+ const r2=storageFactory();
+ if(!r2){send(res,503,{error:'Storage unavailable'});return;}
+ const mp3=await publicMp3(pool,r2,project.ownerId,track.audio_file_id,file);
+ if(!mp3){sendMp3Unavailable(res);return;}
+ if(check){send(res,200,{ok:true,files:1,bytes:Number(mp3.byte_size)});return;}
+ if(rule)await recordEvent(pool,{...project,viewerId,event:'download',beatId,tokenHash:rule.tokenHash,visitId:visitIdOfV2(req),contactId});
+ await sendTrack(res,r2,mp3,track.title);
+}
 /**
  * T207: one track as MP3, or without a track the whole pack as a ZIP. Both go
  * out as a file the browser saves by itself, because the browsers of a phone
@@ -504,6 +537,10 @@ export async function handleProjectSharing(req:IncomingMessage,res:ServerRespons
  const parts=pathname.split('/').filter(Boolean);
  if(parts[0]!=='api')return false;
  if(parts[1]==='public'&&parts[2]==='shared'&&parts.length>=5)return publicLinkRoute(req,res,parts,pool,currentUser,storageFactory);
+ if(parts[1]==='public'&&req.method==='GET'&&isProjectDownload(parts)){
+  const viewer=await currentUser(req);
+  await projectDownload(req,res,pool,viewer?Number(viewer.id):null,parts,storageFactory);return true;
+ }
  if(!['sharing','notifications','activity'].includes(parts[1]))return false;
  const user=await currentUser(req);
  if(!user){send(res,401,{error:'Not authenticated'});return true;}
@@ -555,26 +592,8 @@ export async function handleProjectSharing(req:IncomingMessage,res:ServerRespons
     [ownerId,kind,projectId,owner,beatId,playId,Math.round(seconds),Math.round(duration)]);
    send(res,200,{ok:true,recorded:true});return true;
   }
-  // In-app download: an @username invite with download (or edit), or a link the
-  // person opened, with that link's own rules (T200).
-  if(parts.length===7&&parts[2]==='download'&&/^\d+$/.test(parts[3])&&(parts[4]==='beat'||parts[4]==='pack')&&uuid.test(parts[5])&&req.method==='GET'){
-   const project={ownerId:Number(parts[3]),kind:parts[4] as ProjectKindV2,projectId:parts[5].toLowerCase()};
-   const beat=validOwner(project.ownerId)?await sharedBeat(pool,project,parts[6]):null;
-   const rule=beat?await appDownloadsV2(pool,project,owner,[beat.id]):null;
-   if(!beat||!rule){send(res,404,{error:'Track not found'});return true;}
-   if(!rule.tracks[beat.id]){send(res,403,{error:'Downloads are off for this track'});return true;}
-   const decision=await authorizeShareDownloadV2(pool,{...project,access:rule.access},owner,querySearch(req).get('d'));
-   if(!decision.ok){send(res,decision.refusal.status,decision.refusal.data);return true;}
-   const file=await resolveAuthorizedMediaFile(pool,{ownerId:project.ownerId,viewerId:owner,fileId:beat.audio_file_id,kind:'audio'});
-   if(!file){send(res,404,{error:'Track not found'});return true;}
-   if(await rateLimitExceeded(pool,'activity-download',owner,200,60)){send(res,429,{error:'Too many downloads. Try again later.'});return true;}
-   const r2=storageFactory();
-   if(!r2){send(res,503,{error:'Storage unavailable'});return true;}
-   const mp3=await publicMp3(pool,r2,project.ownerId,beat.audio_file_id,file);
-   if(!mp3){sendMp3Unavailable(res);return true;}
-   await recordEvent(pool,{...project,viewerId:owner,event:'download',beatId:beat.id,tokenHash:rule.tokenHash,visitId:visitIdOfV2(req),contactId:decision.contactId});
-   await sendTrack(res,r2,mp3,beat.title);return true;
-  }
+  // Pages opened before T208 still ask here.
+  if(req.method==='GET'&&isProjectDownload(parts)){await projectDownload(req,res,pool,owner,parts,storageFactory);return true;}
   // The same form as the guest page, for a signed-in person who came through a link.
   if(parts.length===3&&parts[2]==='contact'&&req.method==='POST'){
    const body=await readBody(req),ownerId=body?.ownerId,kind=body?.kind,projectId=typeof body?.projectId==='string'?body.projectId.toLowerCase():'';
