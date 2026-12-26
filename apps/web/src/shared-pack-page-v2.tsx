@@ -4,7 +4,7 @@ import './workspace-v1.css';
 import './library-items-v2.css';
 import './shared-pack-page-v2.css';
 import {safeMp3NameV2,type PlayableProjectV2} from './public-project-actions-v2';
-import {sharedMediaUrlV2,sharedDownloadUrlV2,sharedWaveformUrlV2,reportSharedPlayV2,type SharedLinkInfoV2} from './shared-link-v2';
+import {sharedMediaUrlV2,sharedDownloadUrlV2,sharedWaveformUrlV2,sharedListensPathV2,type SharedLinkInfoV2} from './shared-link-v2';
 import SharedCommentsPanelV2,{useSharedTrackCommentsV2} from './shared-track-comments-v2';
 import {zipArchiveV2} from './zip-archive-v2';
 import ProjectCoverV2,{ProjectCoverCacheProviderV2,useProjectCoverUrlV2,useRecordDiscColorV2} from './project-cover-v2';
@@ -16,10 +16,10 @@ import {PlayerPreviewV2} from './player-preview-v2';
 import {formatPackDurationV2,readMediaDurationV2} from './pack-detail-metadata-v2';
 import {appendDistinctQueueV2,nextPreviewQueueTrackV2,nextQueueTrackV2,queueTrackKeyV2,tracksFromPlayableProjectV2,upcomingTrackToPreloadV2,type PlaybackQueueTrackV2} from './playback-queue-v2';
 import {preloadNearEndV2,useNextTrackPreloadV2} from './next-track-preload-v2';
+import {useListenReportV2} from './listen-report-v2';
 
 type Props={token:string;manifest:PlayableProjectV2;link?:SharedLinkInfoV2;downloadable?:ReadonlySet<string>};
 const allLink:SharedLinkInfoV2={downloads:'all',comments:true,protected:false};
-const playId=()=>typeof crypto.randomUUID==='function'?crypto.randomUUID():'00000000-0000-4000-8000-'+String(Date.now()).slice(-12).padStart(12,'0');
 
 // Anonymous view opened from a revocable share link (T144): the same opened
 // pack and bottom player as the app. Playback, covers, waveforms, downloads and
@@ -38,7 +38,6 @@ export default function SharedPackPageV2(props:Props){
 function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
  const audioRef=useRef<HTMLAudioElement|null>(null);
  const abortRef=useRef<AbortController|null>(null);
- const playRef=useRef<{beatId:string;playId:string;reported:number}|null>(null);
  const playerDock=useRef<HTMLDivElement|null>(null);
  const [tracks]=useState(()=>tracksFromPlayableProjectV2(manifest).map(track=>({...track,queue_pack_id:manifest.id,queue_pack_cover_file_id:manifest.cover_file_id,queue_pack_cover_style:manifest.cover_style})));
  const [current,setCurrent]=useState<PlaybackQueueTrackV2|null>(null);
@@ -54,6 +53,7 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
  const [repeat,setRepeat]=useState<'off'|'all'|'one'>('off');
  const [preview,setPreview]=useState(false);
  const [previewClock]=useState(()=>new PlayerPreviewV2());
+ const [restarts,setRestarts]=useState(0);
  const [playerError,setPlayerError]=useState('');
  const [commentsOpen,setCommentsOpen]=useState(false);
  const [focusedComment,setFocusedComment]=useState<string|null>(null);
@@ -107,21 +107,12 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
   return()=>controller.abort();
  },[token,tracks]);
 
- // How far the visitor listened goes to the owner's Activity (best effort).
- const report=(force=false)=>{
-  const audio=audioRef.current,play=playRef.current;
-  if(!audio||!play)return;
-  const seconds=audio.currentTime;
-  if(!force&&seconds-play.reported<15)return;
-  play.reported=seconds;
-  reportSharedPlayV2(token,{beatId:play.beatId,playId:play.playId,seconds,duration:Number.isFinite(audio.duration)?audio.duration:0});
- };
- // A new track starts from the top as a new reported play.
+ // How long the visitor listened goes to the owner's Activity (best effort).
+ // A new track, or the same one from the top again, is a new play.
+ useListenReportV2({audioRef,path:sharedListensPathV2(token),trackKey:current?current.id+':'+restarts:null,target:current?{beatId:current.id}:null});
  useEffect(()=>{
   const audio=audioRef.current;
   if(!current||!audio)return;
-  report(true);
-  playRef.current={beatId:current.id,playId:playId(),reported:0};
   previewClock.resetTrack();
   audio.load();
   audio.play().then(()=>setPlaying(true)).catch(()=>{setPlaying(false);setPlayerError('Unable to play audio')});
@@ -141,7 +132,7 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
   if(!previewClock.claimTransition())return;
   if(queueTrackKeyV2(target)===queueTrackKeyV2(current)){
    const audio=audioRef.current;
-   if(audio){report(true);if(playRef.current)playRef.current={beatId:current.id,playId:playId(),reported:0};audio.currentTime=0;setElapsed(0);audio.play().catch(()=>{});}
+   if(audio){setRestarts(count=>count+1);audio.currentTime=0;setElapsed(0);audio.play().catch(()=>{});}
    previewClock.resetTrack();
    return;
   }
@@ -149,7 +140,7 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
  };
  const next=()=>advance(nextQueueTrackV2);
  const advanceAutomatically=()=>advance(preview?nextPreviewQueueTrackV2:nextQueueTrackV2);
- const previous=()=>{if(!current)return;const index=queue.findIndex(b=>b.id===current.id);if(index>0){setCurrent(queue[index-1]);setElapsed(0)}else if(audioRef.current){previewClock.resetTrack();audioRef.current.currentTime=0}};
+ const previous=()=>{if(!current)return;const index=queue.findIndex(b=>b.id===current.id);if(index>0){setCurrent(queue[index-1]);setElapsed(0)}else if(audioRef.current){previewClock.resetTrack();setRestarts(count=>count+1);audioRef.current.currentTime=0}};
  const canCountPreview=(audio:HTMLAudioElement)=>!audio.paused&&!audio.ended&&!audio.seeking&&audio.readyState>=HTMLMediaElement.HAVE_FUTURE_DATA;
  const togglePreview=()=>{
   const audio=audioRef.current;
@@ -245,18 +236,18 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
   {playerError&&!current&&<p className="v2-player-error v2-player-notice" role="alert">{playerError}</p>}
   <audio ref={audioRef} preload="metadata" src={audioSrc??undefined} aria-label={isBeat?'Beat player':'Pack player'}
    onTimeUpdate={event=>{
-    const audio=event.currentTarget;setElapsed(audio.currentTime);report();
+    const audio=event.currentTarget;setElapsed(audio.currentTime);
     if(canCountPreview(audio)&&previewClock.sample(audio.currentTime)){advanceAutomatically();return;}
     const upcoming=current&&upcomingTrackToPreloadV2(queue,current,repeat,shuffle,preview);
     preloadNearEndV2(preloader,audio,upcoming?audioUrlFor(upcoming):null);
    }}
    onLoadedMetadata={event=>setDuration(Number.isFinite(event.currentTarget.duration)?event.currentTarget.duration:0)}
-   onEnded={event=>{report(true);if(event.currentTarget.ended)advanceAutomatically()}}
+   onEnded={event=>{if(event.currentTarget.ended)advanceAutomatically()}}
    onPlaying={event=>previewClock.resume(event.currentTarget.currentTime)}
    onWaiting={event=>previewClock.suspend(event.currentTarget.seeking?undefined:event.currentTarget.currentTime)}
    onSeeking={()=>previewClock.suspend()}
    onSeeked={event=>{if(canCountPreview(event.currentTarget))previewClock.resume(event.currentTarget.currentTime)}}
-   onPause={event=>{previewClock.suspend(event.currentTarget.seeking?undefined:event.currentTarget.currentTime);setPlaying(false);report(true);}}
+   onPause={event=>{previewClock.suspend(event.currentTarget.seeking?undefined:event.currentTarget.currentTime);setPlaying(false);}}
    onPlay={()=>{setPlaying(true);setPlayerError('');}}
    onError={()=>{if(!current)return;previewClock.suspend();setPlaying(false);setPlayerError('Audio could not be loaded')}}/>
  </div>;

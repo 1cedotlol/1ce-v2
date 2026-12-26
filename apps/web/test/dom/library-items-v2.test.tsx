@@ -430,6 +430,56 @@ describe('Library Home: play',()=>{
  });
 });
 
+describe('Listening report to the owner of a shared project',()=>{
+ const ARTIST=9,LISTENS='/api/activity/listens';
+ const shared=(tracks=packTracks)=>{const {project}=manifest('pack',PACK_ID,'Artist Pack',tracks);return {project:{...project,owner_id:ARTIST,tracks:project.tracks.map(track=>({...track,owner_id:ARTIST}))}};};
+ const clock=()=>{let now=0;vi.spyOn(performance,'now').mockImplementation(()=>now);return (seconds:number)=>{const player=audio()!;for(let at=0;at<=seconds;at++){player.currentTime=at;now+=1000;fireEvent.timeUpdate(player);}};};
+
+ it("reports the time listened in someone else's pack",async()=>{
+  const run=clock();
+  const api=serveApi({['GET /api/public/play/'+ARTIST+'/pack/'+PACK_ID]:{body:shared()},['POST '+LISTENS]:{body:{ok:true,recorded:1}}});
+  const view=renderLibrary();
+  await findButton('Play Night Drive');
+  view.update({playRequest:{ownerId:ARTIST,kind:'pack',id:PACK_ID,nonce:1}});
+  await waitFor(()=>expect(audio()?.getAttribute('src')).toBe('https://api.test/api/public/audio/'+ARTIST+'/201'));
+  await waitFor(()=>expect(audio()?.paused).toBe(false));
+  run(8);
+  fireEvent.click(within(screen.getByLabelText('Audio player')).getByRole('button',{name:'Next'}));
+  await waitFor(()=>expect(api.calls('POST',LISTENS)).toHaveLength(1));
+  expect(api.calls('POST',LISTENS)[0].body).toEqual({visitId:expect.any(String),items:[{ownerId:ARTIST,kind:'pack',projectId:PACK_ID,beatId:TRACK1_ID,playId:expect.any(String),listened:8,heard:8,duration:expect.any(Number)}]});
+ });
+
+ it('downloads a track of a linked pack through the link rules, which count it',async()=>{
+  const pack=shared(),FILE='/api/activity/download/'+ARTIST+'/pack/'+PACK_ID+'/';
+  vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:https://app.test/track');
+  vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+  const api=serveApi({['GET /api/public/play/'+ARTIST+'/pack/'+PACK_ID]:{body:{project:{...pack.project,downloads:{access:'free'}}}},
+   ['GET '+FILE+TRACK1_ID]:{body:{audio:true}},['GET '+FILE+TRACK2_ID]:{status:403,body:{error:'Downloads are off for this track'}}});
+  const view=renderLibrary({profileRouteKey:'artist'});
+  view.update({openRequest:{ownerId:ARTIST,kind:'pack',id:PACK_ID,nonce:1}});
+  const download=async(title:string)=>{fireEvent.contextMenu(await findButton('Play '+title));fireEvent.click(await screen.findByRole('menuitem',{name:/^Download/}));};
+  await download('Track One');
+  await waitFor(()=>expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
+  expect(api.calls('GET',FILE+TRACK1_ID)[0].url.searchParams.get('v')).toMatch(/^[0-9a-f-]{36}$/);
+  await download('Track Two');
+  expect(await screen.findByText('Downloads are off for this track')).toBeTruthy();
+  expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+  expect(api.calls('POST',LISTENS)).toHaveLength(0);
+ });
+
+ it('reports nothing for your own projects',async()=>{
+  const run=clock();
+  const api=serveApi();
+  renderLibrary();
+  fireEvent.click(await findButton('Play Night Drive'));
+  await findButton('Pause Night Drive');
+  run(30);
+  fireEvent.click(button('Pause Night Drive'));
+  await findButton('Play Night Drive');
+  expect(api.calls('POST',LISTENS)).toHaveLength(0);
+ });
+});
+
 describe('Project opened from a Profile',()=>{
  const packStyle={template:'boss-pack-acrilico-brilho',color:'moss'};
  const discStyle={template:'edu-cd-ponto-vermelho',color:'wine'};

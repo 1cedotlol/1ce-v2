@@ -7,6 +7,7 @@ import ProjectContextMenuV2 from './project-context-menu-v2';
 import ProjectCardV2 from './project-card-v2';
 import {createProjectShareLinkV2} from './project-requests-v2';
 import {fetchPlayableProjectV2,downloadAuthorizedMp3V2,publicProjectLinkV2,type PlayableTrackV2} from './public-project-actions-v2';
+import {reportDownloadV2} from './listen-report-v2';
 import {downloadOwnedProjectV2} from './owner-download-v2';
 import ProjectActionDialogV2,{type ContextProject,type ProjectAction,type ChangedProject} from './project-action-dialog-v2';
 import {subscribeV2DataChanges,subscribeV2Resume} from './data-refresh-v2';
@@ -183,6 +184,7 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
     setDownloadPicker({project,tracks:manifest.tracks,busy:false,error:''});
    }else{
     await downloadAuthorizedMp3V2(manifest.tracks[0],controller.signal);
+    if(user)reportDownloadV2({ownerId:project.owner_id,kind:'beat',projectId:project.id,beatId:manifest.tracks[0].id});
    }
   }catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Unable to download MP3');}
   finally{if(downloadRequest.current===controller){setDownloadBusy(false);downloadRequest.current=null;}}
@@ -194,6 +196,7 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
   const controller=new AbortController();downloadRequest.current=controller;
   try{
    await downloadAuthorizedMp3V2(track,controller.signal);
+   if(user)reportDownloadV2({ownerId:downloadPicker.project.owner_id,kind:'pack',projectId:downloadPicker.project.id,beatId:track.id});
   }catch(e){
    if(!controller.signal.aborted)setDownloadPicker(previous=>previous?{...previous,error:e instanceof Error?e.message:'Unable to download MP3'}:previous);
   }finally{

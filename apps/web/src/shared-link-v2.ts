@@ -4,6 +4,7 @@
 import {parseSharedPlayableProjectV2,type PlayableProjectV2} from './playable-manifest-v2';
 import {validShareTokenV2} from './shared-project-navigation-v2';
 import {apiBase,apiRequest,apiUrl} from './api-client-v2';
+import {withVisitIdV2} from './listen-report-v2';
 
 const keyName=(token:string)=>'onece:share-key:'+token;
 const validKey=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
@@ -50,7 +51,7 @@ export function parseSharedLinkV2(payload:unknown):SharedLinkV2{
 }
 
 export async function fetchSharedLinkV2(token:string,signal?:AbortSignal):Promise<SharedLinkV2>{
- const response=await apiRequest(withShareKeyV2(base(token),token),{cache:'no-store',signal});
+ const response=await apiRequest(withVisitIdV2(withShareKeyV2(base(token),token)),{cache:'no-store',signal});
  if(response.status===401){saveShareKeyV2(token,null);throw new SharedLinkLockedErrorV2();}
  if(!response.ok)throw Error(response.status===404?'This shared project is no longer available.':'Unable to open this shared project');
  return parseSharedLinkV2(await response.json().catch(()=>null));
@@ -75,7 +76,7 @@ export function sharedWaveformUrlV2(token:string,fileId:number):string{
 /** Server-checked download (per-track rule, rate limit, Activity event). */
 export function sharedDownloadUrlV2(token:string,beatId:string):string{
  if(!uuid.test(beatId))throw Error('Invalid track');
- return apiUrl(withShareKeyV2(base(token)+'/download/'+beatId,token));
+ return apiUrl(withVisitIdV2(withShareKeyV2(base(token)+'/download/'+beatId,token)));
 }
 
 export async function listSharedCommentsV2(token:string,beatId:string,signal?:AbortSignal):Promise<{enabled:boolean;comments:SharedCommentV2[]}>{
@@ -104,12 +105,8 @@ export function parseCommentsV2(value:unknown):SharedCommentV2[]{
  }).sort((a,b)=>a.at-b.at);
 }
 
-/** Reports how far a guest listened; one row per play session. Best effort. */
-export function reportSharedPlayV2(token:string,play:{beatId:string;playId:string;seconds:number;duration:number}){
- if(!uuid.test(play.beatId)||!uuid.test(play.playId)||!Number.isFinite(play.seconds)||!Number.isFinite(play.duration))return;
- void apiRequest(withShareKeyV2(base(token)+'/play',token),{method:'POST',cache:'no-store',keepalive:true,
-  json:{...play,seconds:Math.max(0,Math.round(play.seconds)),duration:Math.max(0,Math.round(play.duration))}}).catch(()=>{});
-}
+/** Where the page reports how long a guest listened (T199). */
+export const sharedListensPathV2=(token:string):string=>withShareKeyV2(base(token)+'/listens',token);
 
 export const formatCommentTimeV2=(seconds:number)=>{
  const total=Math.max(0,Math.floor(seconds));

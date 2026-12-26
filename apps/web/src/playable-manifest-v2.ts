@@ -10,6 +10,8 @@ export type PlayableTrackV2={
 export type PlayableProjectV2={
  id:string;owner_id:number;kind:ProjectKindV2;title:string;
  cover_file_id:number|null;cover_style?:unknown;tracks:PlayableTrackV2[];
+ /** The person came through a share link: its own download rules apply. */
+ link_downloads?:true;
 };
 type ExpectedProjectV2={ownerId:number;kind:ProjectKindV2;id:string};
 const record=(value:unknown):Record<string,unknown>|null=>
@@ -50,7 +52,7 @@ export function parsePlayableProjectV2(payload:unknown,expected:ExpectedProjectV
  const coverStyle=record(project.cover_style);
  return {id:expected.id,kind:expected.kind,owner_id:expected.ownerId,
   title:project.title,cover_file_id:project.cover_file_id,
-  cover_style:coverStyle??null,tracks};
+  cover_style:coverStyle??null,tracks,...(record(project.downloads)?{link_downloads:true as const}:{})};
 }
 
 // A share token endpoint returns its own canonical owner/kind/id, so the

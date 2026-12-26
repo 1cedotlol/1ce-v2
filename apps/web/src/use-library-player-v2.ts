@@ -53,6 +53,8 @@ export function useLibraryPlayerV2({userId,openedBeat,setOpenedBeat,detailOrigin
  const [repeat,setRepeat]=useState<'off'|'all'|'one'>('off');
  const [preview,setPreview]=useState(false);
  const [previewClock]=useState(()=>new PlayerPreviewV2());
+ // Times a track went back to the top without changing: each one is a new play (T199).
+ const [restarts,setRestarts]=useState(0);
  const waveBars=useWaveform(current?.audio_file_id??null,current?.owner_id??userId??null,userId);
  const coverUrl=useProjectCoverUrlV2(current?.owner_id??userId??null,current?.cover_file_id??null);
  // A pack's disc must use its own cover, not the currently playing member's
@@ -150,7 +152,7 @@ export function useLibraryPlayerV2({userId,openedBeat,setOpenedBeat,detailOrigin
   if(!previewClock.claimTransition())return;
   if(queueTrackKeyV2(target)===queueTrackKeyV2(current)){
    const audio=audioRef.current;
-   if(audio){audio.currentTime=0;setElapsed(0);audio.play().catch(()=>{});}
+   if(audio){setRestarts(count=>count+1);audio.currentTime=0;setElapsed(0);audio.play().catch(()=>{});}
    previewClock.resetTrack();
    return;
   }
@@ -158,7 +160,7 @@ export function useLibraryPlayerV2({userId,openedBeat,setOpenedBeat,detailOrigin
  };
  const next=()=>advance(nextQueueTrackV2);
  const advanceAutomatically=()=>advance(preview?nextPreviewQueueTrackV2:nextQueueTrackV2);
- const previous=()=>{if(!current)return;const index=queue.findIndex(b=>b.id===current.id&&b.owner_id===current.owner_id);if(index>0){setCurrent(queue[index-1]);setActivePackId(queue[index-1].queue_pack_id??null);setElapsed(0)}else if(audioRef.current){previewClock.resetTrack();audioRef.current.currentTime=0}};
+ const previous=()=>{if(!current)return;const index=queue.findIndex(b=>b.id===current.id&&b.owner_id===current.owner_id);if(index>0){setCurrent(queue[index-1]);setActivePackId(queue[index-1].queue_pack_id??null);setElapsed(0)}else if(audioRef.current){previewClock.resetTrack();setRestarts(count=>count+1);audioRef.current.currentTime=0}};
  const canCountPreview=(audio:HTMLAudioElement)=>!audio.paused&&!audio.ended&&!audio.seeking&&audio.readyState>=HTMLMediaElement.HAVE_FUTURE_DATA;
  const togglePreview=()=>{
   const audio=audioRef.current;
@@ -237,7 +239,7 @@ export function useLibraryPlayerV2({userId,openedBeat,setOpenedBeat,detailOrigin
   elapsed,setElapsed,duration,setDuration,playerError,setPlayerError,popup,setPopup,
   playerDock,audioRef,audioSrc,audioLoop,setAudioLoop,playerSurfaces,
   volume,setVolume,muted,setMuted,shuffle,setShuffle,repeat,setRepeat,preview,
-  previewClock,waveBars,coverUrl,dockPackCoverUrl,dockDiscColor,currentTrackKey,
+  previewClock,restarts,waveBars,coverUrl,dockPackCoverUrl,dockDiscColor,currentTrackKey,
   openedIsCurrent,openedCoverUrl,toggle,choose,addToQueue,next,previous,playPack,
   togglePreview,countPreview,canCountPreview,advanceAutomatically,replaceTrackAudio,reset
  };

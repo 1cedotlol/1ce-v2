@@ -62,7 +62,8 @@ test('guest link reads per-track downloads, unlocks with a tab-scoped key and se
   assert.deepEqual([...link.downloadable],[beatA]);
   assert.deepEqual(link.link,{downloads:'custom',comments:false,protected:true});
   assert.match(shared.sharedMediaUrlV2(token,'audio',11),new RegExp('/api/public/shared/'+token+'/audio/11\\?k='+key+'$'));
-  assert.match(shared.sharedDownloadUrlV2(token,beatA),new RegExp('/download/'+beatA+'\\?k='+key+'$'));
+  assert.match(shared.sharedDownloadUrlV2(token,beatA),new RegExp('/download/'+beatA+'\\?k='+key+'&v=[0-9a-f-]{36}$'));
+  assert.equal(new Set(calls.filter(call=>call.method==='GET').map(call=>new URL(call.url).searchParams.get('v'))).size,1,'one visit id per tab');
   assert.throws(()=>shared.sharedDownloadUrlV2(token,'../x'),/Invalid track/);
   // A changed password revokes the key: the next 401 forgets it.
   locked=true;store.set('onece:share-key:'+token,'z'.repeat(43));
@@ -71,7 +72,7 @@ test('guest link reads per-track downloads, unlocks with a tab-scoped key and se
  }finally{globalThis.fetch=previous.fetch;globalThis.sessionStorage=previous.sessionStorage;}
 });
 
-test('time comments: parse/sort, post with name and time, play reports stay token-scoped',async()=>{
+test('time comments: parse/sort, post with name and time, listening reports stay token-scoped',async()=>{
  const previous=globalThis.fetch,calls=[];
  globalThis.fetch=async(url,options={})=>{
   calls.push({url:String(url),method:options.method||'GET',body:options.body?JSON.parse(options.body):null});
@@ -86,9 +87,7 @@ test('time comments: parse/sort, post with name and time, play reports stay toke
   const posted=await shared.postSharedCommentV2(token,beatA,{name:'Ana',body:'Nice drop',at:12.5});
   assert.equal(posted.at,12.5);
   assert.deepEqual(calls.at(-1).body,{name:'Ana',body:'Nice drop',at:12.5});
-  shared.reportSharedPlayV2(token,{beatId:beatA,playId:'0b9d2c3e-1f2a-4b5c-8d6e-7f8091a2b3c4',seconds:31.6,duration:120.2});
-  assert.match(calls.at(-1).url,new RegExp('/api/public/shared/'+token+'/play$'));
-  assert.deepEqual(calls.at(-1).body,{beatId:beatA,playId:'0b9d2c3e-1f2a-4b5c-8d6e-7f8091a2b3c4',seconds:32,duration:120});
+  assert.equal(shared.sharedListensPathV2(token),'/api/public/shared/'+token+'/listens');
   assert.equal(shared.formatCommentTimeV2(125.9),'2:05');
  }finally{globalThis.fetch=previous;}
 });
