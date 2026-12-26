@@ -24,6 +24,7 @@ import { handlePublicProfiles } from './public-profiles.js';
 import {handleProjectSharing} from './project-sharing.js';
 import {handleLibraryOrganization} from './library-organization.js';
 import {handleUploadPortal} from './upload-portal.js';
+import {startShareRetentionV2} from './share-listens.js';
 import {handleBetaInvites,betaEmailAllowedV2,betaRevokedV2,adminOriginAllowedV2} from './beta-invites.js';
 import {handleInviteCodes} from './invite-codes.js';
 import {handleThemePreferences} from './theme-preferences.js';
@@ -306,6 +307,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   catch(error){console.error('v2 api migrations failed',redactSensitiveLogText(String((error as Error)?.message||'')));process.exit(1);}
  }
  server.listen(Number(process.env.PORT||3001),()=>console.log('1CE v2 API listening'));
- if(process.env.DATABASE_URL){const stopPublishing=startPublicationWorker(pool);server.once('close',stopPublishing);}
+ if(process.env.DATABASE_URL){const stopPublishing=startPublicationWorker(pool);server.once('close',stopPublishing);
+  server.once('close',startShareRetentionV2(pool));}
 }
 export {server as apiServer,pool as apiPool};

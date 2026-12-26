@@ -7,7 +7,8 @@ import {streamAuthorizedAudio} from './audio-stream.js';
 import {readProfileLinksV2} from './profile-links.js';
 import {isR2ReadableBody} from './r2-body.js';
 import {downloadableTracksV2,recordShareOpenV2,resolveShareTokenV2,type ShareAccessV2} from './project-sharing.js';
-import {sendJson as send} from './http.js';
+import {shareRecipientV2} from './share-listens.js';
+import {sendJson as send,readJsonObject} from './http.js';
 import {checkPublishSongs} from './song-tracks.js';
 import {r2Storage} from './storage.js';
 // 1CE v2 public profile catalog and public saves. Metadata only; R2 objects are never duplicated.
@@ -118,7 +119,7 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
    coverStylesFor(pool,access.ownerId,access.kind,access.projectId,project.tracks.map(track=>track.id)),
    downloadableTracksV2(pool,access,project.tracks.map(track=>track.id))
   ]);
-  await recordShareOpenV2(pool,access,user?.id??null);
+  await recordShareOpenV2(pool,access,user?.id??null,req);
   send(res,200,{
    project:{...project,cover_style:styles.project,tracks:project.tracks.map(track=>({...track,cover_style:styles.tracks.get(track.id)??null,download:downloads[track.id]===true}))},
    link:{downloads:access.settings.downloads,comments:access.settings.comments,protected:!!access.settings.passwordHash}
@@ -197,11 +198,14 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
  if(!user){send(res,401,{error:'Not authenticated'});return true;}
  if(parts.length===5&&parts[2]==='share'&&['beat','pack'].includes(parts[3])&&uuid.test(parts[4])&&req.method==='POST'){
   const kind=parts[3],id=parts[4],table=kind==='beat'?'library_beats':'library_packs';
+  // T198: optional person this link is for. Fixed at creation, shown to the owner only.
+  const body=await readJsonObject(req,2048),recipient=body?shareRecipientV2(body.recipient):undefined;
+  if(recipient===undefined){send(res,400,{error:'Enter a name with up to 80 characters'});return true;}
   const token=randomBytes(32).toString('base64url');
   const response=await ownerMutation(pool,user.id,async db=>{
    const owned=await db.query('SELECT 1 FROM '+table+' WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL',[id,user.id]);
    if(!owned.rowCount)return ownerResult(404,{error:'Project not found'});
-   await db.query('INSERT INTO v2_project_share_links(token_hash,owner_id,kind,project_id) VALUES($1,$2,$3,$4)',[createHash('sha256').update(token).digest('hex'),user.id,kind,id]);
+   await db.query('INSERT INTO v2_project_share_links(token_hash,owner_id,kind,project_id,recipient) VALUES($1,$2,$3,$4,$5)',[createHash('sha256').update(token).digest('hex'),user.id,kind,id,recipient]);
    return ownerResult(200,{token});
   });
   send(res,response.status,response.data);return true;
@@ -224,11 +228,11 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
    const table=kind==='beat'?'library_beats':'library_packs';
    const exists=await db.query('SELECT 1 FROM '+table+' WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL',[owner_id,project_id]);
    if(!exists.rowCount)return ownerResult(404,{error:'Project not found'});
-   await db.query('INSERT INTO v2_project_access(owner_id,viewer_id,kind,project_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[owner_id,user.id,kind,project_id]);
+   await db.query('INSERT INTO v2_project_access(owner_id,viewer_id,kind,project_id,token_hash) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner_id,viewer_id,kind,project_id) DO UPDATE SET token_hash=EXCLUDED.token_hash',[owner_id,user.id,kind,project_id,hash]);
    opened=share.access;
    return ownerResult(200,{ok:true,owner_id,kind,id:project_id});
   });
-  if(opened)await recordShareOpenV2(pool,opened,user.id);
+  if(opened)await recordShareOpenV2(pool,opened,user.id,req);
   send(res,response.status,response.data);return true;
  }
  if(parts.length===3&&parts[2]==='mine'&&req.method==='GET'){
