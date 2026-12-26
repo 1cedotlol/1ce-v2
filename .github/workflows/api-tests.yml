@@ -123,6 +123,10 @@ jobs:
         env:
           S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci
         run: node apps/api/scripts/t203-wav-and-links.mjs
+      - name: T206 only the owner receives a WAV, everyone else gets MP3, on a fresh disposable database
+        env:
+          S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci
+        run: node apps/api/scripts/t206-public-mp3.mjs
       - name: T156 startup migrations (fresh, production baseline, failure, concurrent starts) on fresh disposable databases
         env:
           S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci

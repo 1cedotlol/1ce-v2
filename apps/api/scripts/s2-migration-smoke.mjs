@@ -36,6 +36,7 @@ const themeLightSql=await migration('033_theme_light_variants.sql');
 const songSql=await migration('037_library_song_tracks.sql');
 const downloadAccessSql=await migration('045_share_download_access.sql');
 const audioWavsSql=await migration('046_audio_wavs.sql');
+const publicMp3sSql=await migration('047_public_mp3s.sql');
 const pool=new pg.Pool({connectionString,max:8,connectionTimeoutMillis:5000});
 try{
  // Base schema is created ONLY in this disposable local PostgreSQL database.
@@ -68,6 +69,8 @@ try{
  // T203: library metadata reads the WAV of a beat, and the purge retires it.
  await pool.query(audioWavsSql);
  await pool.query(audioWavsSql);
+ await pool.query(publicMp3sSql);
+ await pool.query(publicMp3sSql);
  // T134/T143/T150 themes, from the migration files (the only schema path since T156).
  // Worst case: the column already exists without CHECK/default and holds an
  // unknown value; 030 resets it to Original and adds both.
