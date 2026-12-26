@@ -116,7 +116,8 @@ describe('1CE Desktop sign-in page',()=>{
 describe('Google Drive return page',()=>{
  it('only says how the picker ended and where to go next',()=>{
   for(const [status,title] of [['connected','Google Drive connected'],['cancelled','No files added'],['error','Google Drive could not connect'],
-   ['','Google Drive'],['other','Google Drive']]){
+   ['session_missing','Sign in to 1CE first'],['other_account','Another 1CE account is signed in'],
+   ['','Google Drive'],['other','Google Drive'],['constructor','Google Drive']]){
    render(<MemoryRouter initialEntries={['/app/desktop-google-drive'+(status?'?status='+status:'')]}><DesktopGoogleDrivePage/></MemoryRouter>);
    expect(screen.getByRole('heading').textContent).toBe(title);
    expect(screen.getByText('Return to 1CE Desktop. You can close this tab.')).toBeTruthy();
@@ -128,10 +129,21 @@ describe('Google Drive return page',()=>{
 describe('Gmail return page (T205)',()=>{
  it('only says how connecting ended and where to go next',()=>{
   for(const [status,title] of [['connected','Gmail connected'],['cancelled','Gmail not connected'],['error','Gmail could not connect'],
-   ['','Gmail'],['other','Gmail']]){
+   ['session_missing','Sign in to 1CE first'],['other_account','Another 1CE account is signed in'],
+   ['','Gmail'],['other','Gmail'],['constructor','Gmail']]){
    render(<MemoryRouter initialEntries={['/app/desktop-gmail'+(status?'?status='+status:'')]}><DesktopGmailPage/></MemoryRouter>);
    expect(screen.getByRole('heading').textContent).toBe(title);
    expect(screen.getByText('Return to 1CE Desktop. You can close this tab.')).toBeTruthy();
+   cleanup();
+  }
+ });
+});
+
+describe('Connecting from a browser with no session or another account (T205)',()=>{
+ it('offers to sign in only when nobody is signed in',()=>{
+  for(const Page of [DesktopGoogleDrivePage,DesktopGmailPage])for(const [status,link] of [['session_missing','/login'],['other_account',null],['error',null]]){
+   render(<MemoryRouter initialEntries={['/app/desktop-return?status='+status]}><Page/></MemoryRouter>);
+   expect(screen.queryByRole('link')?.getAttribute('href')??null).toBe(link);
    cleanup();
   }
  });

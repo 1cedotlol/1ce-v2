@@ -58,7 +58,8 @@ Object.assign(process.env,{
  GOOGLE_DRIVE_CLIENT_ID:DRIVE_CLIENT,GOOGLE_DRIVE_CLIENT_SECRET:DRIVE_SECRET,GOOGLE_DRIVE_REDIRECT_URI:REDIRECT,
  PUBLISH_TOKEN_KEY:'t165-sealing-key-not-real-0123456789',
  INSTAGRAM_CLIENT_ID:'1000196',INSTAGRAM_CLIENT_SECRET:'t196-instagram-secret-not-real',
- INSTAGRAM_REDIRECT_URI:API+'/auth/instagram/callback',INSTAGRAM_MESSAGES_ACCOUNTS:[alice.id,bob.id].join(',')
+ INSTAGRAM_REDIRECT_URI:API+'/auth/instagram/callback',INSTAGRAM_MESSAGES_ACCOUNTS:[alice.id,bob.id].join(','),
+ GMAIL_REDIRECT_URI:API+'/auth/gmail/callback',GMAIL_SEND_USERS:String(alice.id)
 });
 const {apiServer,apiPool}=await import('../dist/server.js');
 
@@ -336,10 +337,14 @@ async function pick(token=desk.accessToken){
  ok(out.json.authorizeUrl.startsWith(API+'/auth/google-drive/start?state='));
  return out.json;
 }
-/** The browser: opens the link, "consents and picks" at Google, comes back to the callback. */
-async function browser(flow,{account=ACCOUNTS.one,picked=[],error=null,scope=SCOPE,withCookie=true}={}){
+/** Opens the link in a browser signed in to 1CE as `user` (null: nobody). */
+const open=(flow,user=alice)=>{
  const link=new URL(flow.authorizeUrl);
- const start=await call('GET',link.pathname+link.search);
+ return call('GET',link.pathname+link.search,user?{cookie:web(user).cookie}:{});
+};
+/** Alice's browser: opens the link, "consents and picks" at Google, comes back to the callback, by then signed in as `returnAs`. */
+async function browser(flow,{account=ACCOUNTS.one,picked=[],error=null,scope=SCOPE,withCookie=true,returnAs=alice}={}){
+ const start=await open(flow);
  eq(start.status,302);
  const consentUrl=new URL(start.headers.get('location'));
  eq(consentUrl.origin+consentUrl.pathname,'https://accounts.google.com/o/oauth2/v2/auth');
@@ -349,12 +354,14 @@ async function browser(flow,{account=ACCOUNTS.one,picked=[],error=null,scope=SCO
  const back=new URLSearchParams({state:consentUrl.searchParams.get('state')});
  if(error)back.set('error',error);
  else{back.set('code',google.code);back.set('scope',scope);if(picked.length)back.set('picked_file_ids',picked.join(','));}
- const done=await call('GET','/auth/google-drive/callback?'+back,withCookie?{cookie:'onece_v2_gdrive_state='+cookie[1]}:{});
+ const cookies=[withCookie&&'onece_v2_gdrive_state='+cookie[1],returnAs&&web(returnAs).cookie].filter(Boolean).join('; ');
+ const finish=()=>call('GET','/auth/google-drive/callback?'+back,cookies?{cookie:cookies}:{});
+ const done=await finish();
  eq(done.status,302);
  eq(done.headers.get('set-cookie'),'onece_v2_gdrive_state=; HttpOnly; Secure; SameSite=Lax; Path=/auth/google-drive; Max-Age=0');
  const page=new URL(done.headers.get('location'));
  eq(page.origin+page.pathname,WEB+'/app/desktop-google-drive');
- return {page:page.search,consentUrl};
+ return {page:page.search,consentUrl,back,stateCookie:'onece_v2_gdrive_state='+cookie[1]};
 }
 const flowOf=async(flow,token=desk.accessToken)=>(await call('GET',drive+'/flows/'+flow.flowId,{bearer:token})).json;
 
@@ -375,7 +382,7 @@ for(const [key,value] of Object.entries({client_id:DRIVE_CLIENT,redirect_uri:RED
 ok(consentUrl.searchParams.get('mimetypes').split(',').includes('audio/mpeg'));
 ok(!consentUrl.searchParams.has('allow_folder_selection'));
 // The link works once; the callback is one use.
-const reopened=await call('GET',new URL(firstFlow.authorizeUrl).pathname+new URL(firstFlow.authorizeUrl).search);
+const reopened=await open(firstFlow);
 eq(reopened.headers.get('location'),WEB+'/app/desktop-google-drive?status=error');
 const done=await flowOf(firstFlow);
 eq(done.status,'connected');eq(done.error,null);
@@ -453,16 +460,67 @@ eq((await flowOf(noCookie)).status,'pending');
 const expired=await pick();
 await db.query("UPDATE google_drive_oauth_states SET expires_at=now()-interval '1 second' WHERE flow_hash=$1",[sha(expired.flowId)]);
 eq((await call('GET',drive+'/flows/'+expired.flowId,{bearer:desk.accessToken})).status,404);
-const expiredLink=new URL(expired.authorizeUrl);
-eq((await call('GET',expiredLink.pathname+expiredLink.search)).headers.get('location'),WEB+'/app/desktop-google-drive?status=error');
+eq((await open(expired)).headers.get('location'),WEB+'/app/desktop-google-drive?status=error');
 eq((await call('GET','/auth/google-drive/start?state=nope')).headers.get('location'),WEB+'/app/desktop-google-drive?status=error');
 eq((await call('GET','/auth/google-drive/callback?state=nope&code=x')).headers.get('location'),WEB+'/app/desktop-google-drive?status=error');
 eq((await call('POST','/auth/google-drive/start')).status,405);
 same((await call('GET',drive+'/files',{bearer:desk.accessToken})).json.files.map(file=>file.id),['fileWav01']);
 
+// ---------- Only the browser of the same 1CE account ----------
+// Ten picks per 10 minutes (tested last); this test starts a new window here and below.
+const newPicks=()=>db.query("DELETE FROM v2_api_rate_limits WHERE scope='gdrive-pick'");
+await newPicks();
+const drivePage=response=>{
+ eq(response.status,302);
+ const url=new URL(response.headers.get('location'));eq(url.origin+url.pathname,WEB+'/app/desktop-google-drive');
+ return url.search;
+};
+const driveRows=async()=>(await db.query(`SELECT to_jsonb(c) AS connection,(SELECT jsonb_agg(to_jsonb(f) ORDER BY drive_file_id) FROM google_drive_files f WHERE f.user_id=c.user_id) AS files
+ FROM google_drive_connections c ORDER BY user_id`)).rows;
+const linkRow=async flow=>(await db.query('SELECT browser_hash,status,completed_at FROM google_drive_oauth_states WHERE flow_hash=$1',[sha(flow.flowId)])).rows[0];
+const kept=await driveRows(),callsBefore=googleCalls;
+eq(kept.length,1);eq(kept[0].files.length,1);
+// Refused at the start: Google is never opened and the link is not spent.
+const mine=await pick();
+await db.query("INSERT INTO account_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()-interval '1 second')",[alice.id,sha('e'.repeat(64))]);
+for(const [user,page] of [[null,'?status=session_missing'],[bob,'?status=other_account'],[{token:'e'.repeat(64)},'?status=session_missing'],[{token:'nope'},'?status=session_missing']]){
+ const refused=await open(mine,user);
+ eq(drivePage(refused),page);eq(refused.headers.get('set-cookie'),null);
+ same(await linkRow(mine),{browser_hash:'',status:'pending',completed_at:null});
+}
+// A Desktop token is not a browser session.
+const minePath=new URL(mine.authorizeUrl).pathname+new URL(mine.authorizeUrl).search;
+eq((await call('GET',minePath,{bearer:desk.accessToken})).status,403);
+same(await linkRow(mine),{browser_hash:'',status:'pending',completed_at:null});
+same(await flowOf(mine),{flowId:mine.flowId,status:'pending',error:null,files:[]});
+// The session changed while Google was open: nothing is asked of Google or saved, for either account.
+for(const [returnAs,reason] of [[null,'session_missing'],[bob,'other_account']]){
+ const swapped=await pick(),{page,back,stateCookie}=await browser(swapped,{picked:['fileWav01'],returnAs});
+ eq(page,'?status='+reason);
+ same(await flowOf(swapped),{flowId:swapped.flowId,status:'error',error:'google_drive_'+reason,files:[]});
+ // The right account cannot finish a refused return later.
+ eq(drivePage(await call('GET','/auth/google-drive/callback?'+back,{cookie:stateCookie+'; '+web(alice).cookie})),'?status=error');
+}
+eq(googleCalls,callsBefore);
+same(await driveRows(),kept,'the connection and its files are untouched');
+eq((await call('GET',drive+'/status',{bearer:bobDesk.accessToken})).json.connected,false);
+const stillReads=await call('GET',drive+'/files/fileWav01/content',{bearer:desk.accessToken});
+eq(stillReads.status,200);ok(stillReads.bytes.equals(wav));
+// The link refused above still works for its own account, once.
+eq((await browser(mine,{picked:['fileWav01']})).page,'?status=connected');
+same((await flowOf(mine)).files.map(file=>file.id),['fileWav01']);
+eq(drivePage(await open(mine)),'?status=error');
+// Gmail (t205-gmail-send.mjs) asks this server for the same browser session.
+const gmailBegun=await call('POST','/api/desktop/gmail/connect',{bearer:desk.accessToken,body:{}});eq(gmailBegun.status,200);
+for(const [user,location] of [[null,WEB+'/app/desktop-gmail?status=session_missing'],[bob,WEB+'/app/desktop-gmail?status=other_account']])
+ eq((await open(gmailBegun.json,user)).headers.get('location'),location);
+const gmailOpened=await open(gmailBegun.json),gmailConsent=new URL(gmailOpened.headers.get('location'));eq(gmailConsent.origin,'https://accounts.google.com');
+eq((await call('GET','/auth/gmail/callback?'+new URLSearchParams({state:gmailConsent.searchParams.get('state'),code:'never-used'}),
+ {cookie:gmailOpened.headers.get('set-cookie').split(';')[0]+'; '+web(bob).cookie})).headers.get('location'),WEB+'/app/desktop-gmail?status=other_account');
+same((await call('GET','/api/desktop/gmail/flows/'+gmailBegun.json.flowId,{bearer:desk.accessToken})).json,{flowId:gmailBegun.json.flowId,status:'error',error:'gmail_other_account'});
+
 // ---------- At most 500 files ----------
-// Ten picks per 10 minutes (tested last); this test starts a new window here.
-await db.query("DELETE FROM v2_api_rate_limits WHERE scope='gdrive-pick'");
+await newPicks();
 await db.query(`INSERT INTO google_drive_files(user_id,google_account_id,drive_file_id,name,mime_type,byte_size)
  SELECT $1,'perm-one','filler'||g,'Filler '||g,'audio/wav',1 FROM generate_series(1,498) g`,[alice.id]);
 driveFile('newOne08','new one.wav','audio/wav');driveFile('newTwo09','new two.wav','audio/wav');
@@ -602,4 +660,4 @@ ok(googleCalls>0);same(unsafeCalls,[]);
 
 apiServer.close();apiServer.closeAllConnections();await apiPool.end();await db.end();
 console.log('T165 desktop login + Google Drive ok: '+checks+' checks (consent, PKCE exchange, refresh rotation and reuse, expiry, revoke, devices, '+
- 'device cap, account access, Instagram from the Desktop, Drive pick/callback/flows, files, Range content, retries, file limit, account switch, dead grant, disconnect, limits, no leaks)');
+ 'device cap, account access, Instagram from the Desktop, Drive pick/callback/flows, same account in the browser, files, Range content, retries, file limit, account switch, dead grant, disconnect, limits, no leaks)');

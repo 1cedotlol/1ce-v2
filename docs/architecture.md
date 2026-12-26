@@ -58,6 +58,7 @@ Every feature handler re-checks authorization on the server. File IDs and projec
 ## 5. E-mails from Pitch
 
 - 1CE Desktop sends chosen beats from the user's **own Gmail** (`gmail.send` only: 1CE cannot read mail). The refresh token is sealed and never leaves the API. Closed until `GMAIL_REDIRECT_URI` is set, and then only for the accounts in `GMAIL_SEND_USERS`.
+- **Same account in the browser:** a Gmail or Google Drive link from 1CE Desktop only works in a browser signed in to the 1CE account that asked for it, so nobody can be tricked into connecting their Google account to somebody else's 1CE. The API checks before the link is spent (a refused link still opens for the right account) and again when Google returns; a refusal never changes an existing connection.
 - **Nothing leaves without a review:** sending needs the `revision` of what the person saw; any change in the beats, addresses, account or mode asks for a new review.
 - Loose MP3s, never a ZIP or a WAV. Above 20 MB encoded, the e-mail has one `/d/:token/:beatId` link per track, under the owner's own share settings.
 - **No duplicates:** the Desktop makes one id per review, and each address is claimed in the database before its message leaves. If Gmail's answer is lost the address becomes `unknown`, and only the person can ask for it again.
