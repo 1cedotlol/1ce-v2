@@ -4,7 +4,7 @@ import type {ContextProject,ProjectAction} from './project-action-dialog-v2';
 import './project-context-menu-v2.css';
 import CopyLinkIconV2 from './copy-link-icon-v2';
 import {useOwnedStemsV2} from './use-owned-stems-v2';
-export default function ProjectContextMenuV2({project,x,y,owner,published,saved,onPublish,onSave,onShare,onQueue,onDownload,onRemoveFromPack,onHomeVisibility,homeVisible,onRemoveFromFolder,onSelect,songActions,onAction}:{project:ContextProject;onSelect?:()=>void;x?:number;y?:number;owner:boolean;published:boolean;saved:boolean;onPublish?:()=>void;onSave?:()=>void;onShare?:()=>void;onQueue?:()=>void;onDownload?:()=>void;onRemoveFromPack?:()=>void;onHomeVisibility?:()=>void;homeVisible?:boolean;onRemoveFromFolder?:()=>void;songActions?:boolean;onAction:(action:ProjectAction)=>void}){
+export default function ProjectContextMenuV2({project,x,y,owner,published,saved,onPublish,onSave,onShare,onQueue,onDownload,onDeleteDetails,onRemoveFromPack,onHomeVisibility,homeVisible,onRemoveFromFolder,onSelect,songActions,onAction}:{project:ContextProject;onSelect?:()=>void;x?:number;y?:number;owner:boolean;published:boolean;saved:boolean;onPublish?:()=>void;onSave?:()=>void;onShare?:()=>void;onQueue?:()=>void;onDownload?:()=>void;onDeleteDetails?:()=>void;onRemoveFromPack?:()=>void;onHomeVisibility?:()=>void;homeVisible?:boolean;onRemoveFromFolder?:()=>void;songActions?:boolean;onAction:(action:ProjectAction)=>void}){
  const inline=x===undefined||y===undefined;
  const ownsBeat=owner&&project.kind==='beat';
  const {state:stems,refresh}=useOwnedStemsV2(ownsBeat?project.id:undefined);
@@ -16,7 +16,8 @@ export default function ProjectContextMenuV2({project,x,y,owner,published,saved,
   {item(saved?'Unsave':'Save',<Bookmark size={17} fill={saved?'currentColor':'none'}/>,onSave,!onSave)}
   {item('Copy link',<CopyLinkIconV2 size={17}/>,onShare,!onShare)}
   {item('Add to queue',<ListPlus size={17}/>,onQueue,!onQueue)}
-  {!owner&&<><div className="v2-context-separator"/>{item('Download MP3',<Download size={17}/>,onDownload,!onDownload)}</>}
+  {!owner&&<><div className="v2-context-separator"/>{item('Download MP3',<Download size={17}/>,onDownload,!onDownload)}
+   {onDeleteDetails&&item('Delete my details',<Trash2 size={17}/>,onDeleteDetails)}</>}
   {owner&&<>{item('Add to...',<FolderPlus size={17}/>,()=>onAction('add'),false,false,<ChevronRight className="v2-context-chevron" size={15}/>)}
    {item('Add to folder',<Folder size={17}/>,()=>onAction('folder'))}
    {onRemoveFromFolder&&item('Remove from folder',<FolderMinus size={17}/>,onRemoveFromFolder)}

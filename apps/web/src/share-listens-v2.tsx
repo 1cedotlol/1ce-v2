@@ -6,7 +6,7 @@ import {ApiError,apiFetch} from './api-client-v2';
 
 type HeardTrackV2={beatId:string;title:string|null;plays:number;listenedSeconds:number;percent:number|null;repeated:boolean;downloads:number};
 type VisitV2={id:string;visitor:{type:'profile';username:string|null;name:string|null}|{type:'recipient';name:string}|{type:'anonymous'};
- link:{recipient:string|null}|null;lastAt:string;tracks:HeardTrackV2[]};
+ link:{recipient:string|null}|null;contact?:{name:string}|null;lastAt:string;tracks:HeardTrackV2[]};
 type TrackTotalV2={beatId:string;title:string|null;visits:number;plays:number;listenedSeconds:number;downloads:number};
 type ListensV2={retentionDays:number;truncated:boolean;tracks:TrackTotalV2[];visits:VisitV2[]};
 
@@ -22,8 +22,8 @@ export const timeAgo=(iso:string)=>{
  return days+' d ago';
 };
 export const clock=(seconds:number|null)=>seconds===null?'':Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
-const count=(value:number,word:string)=>value+' '+word+(value===1?'':'s');
-const line=(...parts:(string|false|null)[])=>parts.filter(Boolean).join(' · ');
+export const count=(value:number,word:string)=>value+' '+word+(value===1?'':'s');
+export const line=(...parts:(string|false|null|undefined)[])=>parts.filter(Boolean).join(' · ');
 const trackTitle=(title:string|null)=>title||'Removed track';
 
 function HeardTrack({track}:{track:HeardTrackV2}){
@@ -49,6 +49,7 @@ function Visit({visit,first}:{visit:VisitV2;first:boolean}){
   {named?<span className="v2-share-avatar" aria-hidden="true">{named.charAt(0).toUpperCase()}</span>
    :<span className="v2-share-event-icon">{listened?<Play size={14}/>:downloads?<Download size={14}/>:<Eye size={14}/>}</span>}
   <span className="v2-share-event-text"><span><b>{who}</b></span><small>{line(
+   visit.contact&&'gave the name '+visit.contact.name,
    visitor.type==='profile'&&(link?link.recipient&&'via '+link.recipient+"'s link":'invited'),
    tracks.length?many&&count(tracks.length,'track'):'opened, did not play',many&&listened>0&&clock(listened)+' listened',
    many&&downloads>0&&count(downloads,'download'),timeAgo(visit.lastAt))}</small></span>
@@ -60,11 +61,13 @@ function Visit({visit,first}:{visit:VisitV2;first:boolean}){
  </div>;
 }
 
-/** `children` is the full event history; servers without the listens route show only that. */
-export default function ShareListensV2({root,kind,children}:{root:string;kind:'beat'|'pack';children:React.ReactNode}){
+/** `children` is the full event history; servers without the listens route show only that.
+ *  `contacts` is the list of names, when there is one. A new `revision` loads the visits again. */
+export default function ShareListensV2({root,kind,contacts,revision=0,children}:{root:string;kind:'beat'|'pack';contacts?:React.ReactNode;revision?:number;children:React.ReactNode}){
  const [data,setData]=useState<ListensV2|null>(null);
  const [state,setState]=useState<'loading'|'ready'|'failed'|'missing'>('loading');
- const [view,setView]=useState<'listeners'|'tracks'|'history'>('listeners');
+ const [chosen,setView]=useState<'listeners'|'tracks'|'history'|'contacts'>('listeners');
+ const view=chosen==='contacts'&&!contacts?'listeners':chosen;
  const [attempt,setAttempt]=useState(0);
  useEffect(()=>{
   let live=true;
@@ -75,13 +78,13 @@ export default function ShareListensV2({root,kind,children}:{root:string;kind:'b
    setData(value);setState('ready');
   }).catch(error=>{if(live)setState(error instanceof ApiError&&error.status===404?'missing':'failed')});
   return()=>{live=false};
- },[root,attempt]);
+ },[root,attempt,revision]);
  if(state==='missing')return <>{children}</>;
- const views=kind==='pack'?['listeners','tracks','history'] as const:['listeners','history'] as const;
+ const views=(['listeners','tracks','history','contacts'] as const).filter(value=>value==='tracks'?kind==='pack':value!=='contacts'||contacts);
  return <>
   <div className="v2-share-seg v2-share-views" role="group" aria-label="Activity view">{views.map(value=>
-   <button type="button" key={value} aria-pressed={view===value} className={view===value?'is-on':''} onClick={()=>setView(value)}>{value==='listeners'?'Listeners':value==='tracks'?'Tracks':'History'}</button>)}</div>
-  {view==='history'?children
+   <button type="button" key={value} aria-pressed={view===value} className={view===value?'is-on':''} onClick={()=>setView(value)}>{value==='listeners'?'Listeners':value==='tracks'?'Tracks':value==='history'?'History':'Contacts'}</button>)}</div>
+  {view==='history'?children:view==='contacts'?contacts
    :state==='loading'?<p className="v2-share-help" role="status">Loading…</p>
    :state==='failed'||!data?<p className="v2-share-help" role="alert">Unable to load who listened. <button type="button" className="v2-share-dl" onClick={()=>setAttempt(attempt+1)}>Try again</button></p>
    :view==='listeners'?<>

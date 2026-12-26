@@ -60,7 +60,7 @@ test('guest link reads per-track downloads, unlocks with a tab-scoped key and se
   assert.equal(shared.readShareKeyV2(token),key);
   const link=await shared.fetchSharedLinkV2(token);
   assert.deepEqual([...link.downloadable],[beatA]);
-  assert.deepEqual(link.link,{downloads:'custom',comments:false,protected:true});
+  assert.deepEqual(link.link,{downloads:'custom',downloadAccess:'free',ownerName:null,comments:false,protected:true});
   assert.match(shared.sharedMediaUrlV2(token,'audio',11),new RegExp('/api/public/shared/'+token+'/audio/11\\?k='+key+'$'));
   assert.match(shared.sharedDownloadUrlV2(token,beatA),new RegExp('/download/'+beatA+'\\?k='+key+'&v=[0-9a-f-]{36}$'));
   assert.equal(new Set(calls.filter(call=>call.method==='GET').map(call=>new URL(call.url).searchParams.get('v'))).size,1,'one visit id per tab');

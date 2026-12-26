@@ -48,3 +48,6 @@
 .onece-shared-shell .beat-track-menu .onece-shared-track-download:disabled{opacity:.5;cursor:progress}
 .onece-shared-shell .library-pack-add:disabled{cursor:progress;opacity:.7}
 .onece-shared-shell .library-pack-add>span:first-child{display:grid;place-items:center}
+/* T201: quiet, under the tracks; only for a visitor who gave a name and an e-mail. */
+.onece-shared-details{align-self:flex-start;flex:0 0 auto;margin:18px 0 6px;padding:6px 0;border:0;background:none;color:var(--1ce-text-muted);font:inherit;font-size:12px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.onece-shared-details:hover{color:var(--1ce-text)}

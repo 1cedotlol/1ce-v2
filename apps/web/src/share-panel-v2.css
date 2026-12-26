@@ -35,6 +35,7 @@
 .v2-share-track>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .v2-share-dl{display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;color:var(--1ce-accent-hover);font:inherit;font-size:11px;cursor:pointer;white-space:nowrap}
 .v2-share-dl.is-off{color:var(--1ce-text-muted)}
+.v2-share-dl.is-danger{color:var(--1ce-danger)}
 .v2-share-people{display:flex;flex-direction:column;gap:4px}
 .v2-share-person{display:flex;align-items:center;gap:10px;padding:8px;border-radius:11px;background:#ffffff06}
 .v2-share-avatar{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;border-radius:50%;background:var(--1ce-n-2a2733);color:var(--1ce-n-d8d2e6);font-size:13px;font-weight:600}
@@ -61,6 +62,10 @@
 .v2-share-bar{height:3px;margin-top:5px;border-radius:2px;background:#ffffff14;overflow:hidden}
 .v2-share-bar i{display:block;height:100%;background:var(--1ce-accent)}
 .v2-share-views{align-self:flex-start}
+.v2-share-email{overflow-wrap:anywhere;user-select:text}
+.v2-share-confirm{display:flex;gap:12px;margin-left:auto}
+.v2-share-contacts-foot{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.v2-share-contacts-foot>button,.v2-share-contacts-foot>.v2-share-confirm{flex:0 0 auto}
 .v2-share-visit{padding:8px 4px;border-bottom:1px solid #ffffff08}
 .v2-share-visit-head{display:flex;align-items:center;gap:10px;width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left}
 button.v2-share-visit-head{cursor:pointer}

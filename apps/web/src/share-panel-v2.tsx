@@ -3,7 +3,9 @@ import {Link2,Users,Activity,Download,Play,Eye,EyeOff,Copy,Check,Trash2,ChevronD
 import {GlassDialogOverlayV2,GlassDialogSurfaceV2} from './glass-dialog-v2';
 import {createProjectShareLinkV2} from './project-requests-v2';
 import {apiBase,apiFetch} from './api-client-v2';
-import ShareListensV2,{clock,timeAgo} from './share-listens-v2';
+import ShareListensV2,{clock,line,timeAgo} from './share-listens-v2';
+import ShareContactsV2 from './share-contacts-v2';
+import type {DownloadAccessV2} from './share-contact-v2';
 import './share-panel-v2.css';
 
 type TabV2='link'|'people'|'activity';
@@ -11,9 +13,11 @@ type PermissionV2='listen'|'download'|'edit';
 type TrackV2={id:string;title:string;download:boolean};
 type PersonV2={userId:number;permission:PermissionV2;username:string|null;name:string|null;hasAvatar:boolean};
 type StatsV2={plays:number;listeners:number;downloads:number;opens:number};
-type SettingsV2={active:boolean;hasPassword:boolean;downloads:'all'|'none'|'custom';comments:boolean;notify:boolean};
-type ViewV2={settings:SettingsV2;tracks:TrackV2[];people:PersonV2[];stats:StatsV2};
-type EventV2={id:string;event:string;beatTitle:string|null;viewer:{username:string|null;name:string|null}|null;recipient?:string|null;seconds:number|null;listenedSeconds?:number|null;duration:number|null;createdAt:string};
+type SettingsV2={active:boolean;hasPassword:boolean;downloads:'all'|'none'|'custom';downloadAccess?:DownloadAccessV2;comments:boolean;notify:boolean};
+type ViewV2={settings:SettingsV2;tracks:TrackV2[];people:PersonV2[];stats:StatsV2;
+ /** T200: the modes this server offers, whether the project is also on the profile, and how many people left a name. */
+ downloadAccessOptions?:DownloadAccessV2[];published?:boolean;contacts?:number};
+type EventV2={id:string;event:string;beatTitle:string|null;viewer:{username:string|null;name:string|null}|null;recipient?:string|null;contact?:{name:string}|null;seconds:number|null;listenedSeconds?:number|null;duration:number|null;createdAt:string};
 export type ShareProjectV2={kind:'beat'|'pack';id:string;title:string};
 
 async function request(path:string,method='GET',body?:unknown){
@@ -21,6 +25,12 @@ async function request(path:string,method='GET',body?:unknown){
  return apiFetch(path,{method,cache:'no-store',json:body,error:'Unable to update sharing'});
 }
 const permissionLabel=(value:PermissionV2)=>value==='edit'?'Can edit':value==='download'?'Can download':'Can listen';
+const accessLabel={free:'Everyone',contact:'Name and e-mail',account:'1CE account'} as const;
+const accessHelp={
+ free:'Anyone with the link can download.',
+ contact:'People type a name and an e-mail before the first download. You see them in Activity. 1CE does not check them.',
+ account:'People sign in to 1CE to download. 1CE is invite-only for now, so people without an invite cannot download.'
+} as const;
 const personName=(person:PersonV2)=>person.username?'@'+person.username:person.name||'1CE user';
 
 // Owner-only Share window: control the revocable link, invite people by
@@ -30,6 +40,7 @@ export default function SharePanelV2({project,onClose,onChanged}:{project:ShareP
  const [tab,setTab]=useState<TabV2>('link');
  const [view,setView]=useState<ViewV2|null>(null);
  const [events,setEvents]=useState<EventV2[]>([]);
+ const [revision,setRevision]=useState(0);
  const [link,setLink]=useState('');
  const [linkBusy,setLinkBusy]=useState(false);
  const [copied,setCopied]=useState(false);
@@ -51,7 +62,7 @@ export default function SharePanelV2({project,onClose,onChanged}:{project:ShareP
   let live=true;
   request(root+'/activity').then(data=>{if(live)setEvents(Array.isArray(data.items)?data.items:[])}).catch(()=>{});
   return()=>{live=false};
- },[tab,root]);
+ },[tab,root,revision]);
  const patch=async(body:Record<string,unknown>)=>{
   if(busy)return;
   setBusy(true);setError('');
@@ -119,6 +130,7 @@ export default function SharePanelV2({project,onClose,onChanged}:{project:ShareP
    {error?<p role="alert" className="v2-share-error">{error}</p>:<p role="status" className="v2-share-help"><LoaderCircle size={15} className="v2-share-spin"/> Loading link settings…</p>}
   </GlassDialogSurfaceV2>
  </GlassDialogOverlayV2>;
+ const access=view.settings.downloadAccess??'free',accessOptions=view.downloadAccessOptions??[];
  return <GlassDialogOverlayV2 className="v2-share-overlay" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!busy)onClose()}}>
   <GlassDialogSurfaceV2 className="v2-share-dialog" role="dialog" aria-modal="true" aria-label="Share" busy={busy} onDismiss={onClose}>
    <header className="v2-share-header"><div><h2>Share</h2><p>{project.title} · {project.kind}</p></div><button type="button" aria-label="Close" disabled={busy} onClick={onClose}>×</button></header>
@@ -147,6 +159,10 @@ export default function SharePanelV2({project,onClose,onChanged}:{project:ShareP
      <span>{track.title}</span>
      <button type="button" className={'v2-share-dl'+(track.download?'':' is-off')} disabled={busy} onClick={()=>setTrackDownload(track,!track.download)}>{track.download?<Download size={14}/>:<Play size={14}/>}{track.download?'Download':'Listen only'}</button>
     </div>)}</div>}
+    {accessOptions.length>1&&view.settings.downloads!=='none'&&<div className="v2-share-opt is-column"><div><b>Who can download</b><small>Listening stays free in every option.</small></div>
+     <div className="v2-share-seg" role="group" aria-label="Who can download">{accessOptions.map(value=><button type="button" key={value} aria-pressed={access===value} className={access===value?'is-on':''} disabled={busy} onClick={()=>{if(access!==value)void patch({downloadAccess:value})}}>{accessLabel[value]}</button>)}</div>
+     <small>{accessHelp[access]}{view.published&&access!=='free'&&' This '+project.kind+' is also on your profile, where anyone can still download it.'}</small>
+    </div>}
    </div>}
    {tab==='people'&&<div className="v2-share-body">
     <form className="v2-share-linkrow" onSubmit={event=>void invitePerson(event)}>
@@ -173,13 +189,13 @@ export default function SharePanelV2({project,onClose,onChanged}:{project:ShareP
    </div>}
    {tab==='activity'&&<div className="v2-share-body">
     <div className="v2-share-stats"><div><b>{view.stats.plays}</b><small>plays</small></div><div><b>{view.stats.listeners}</b><small>listeners</small></div><div><b>{view.stats.downloads}</b><small>downloads</small></div><div><b>{view.stats.opens}</b><small>opens</small></div></div>
-    <ShareListensV2 root={root} kind={project.kind}><div className="v2-share-events">{events.map(event=>{
+    <ShareListensV2 root={root} kind={project.kind} revision={revision} contacts={(access==='contact'||!!view.contacts)&&<ShareContactsV2 root={root} onDeleted={()=>setRevision(value=>value+1)}/>}><div className="v2-share-events">{events.map(event=>{
      const who=event.viewer?(event.viewer.username?'@'+event.viewer.username:event.viewer.name||'1CE user'):event.recipient?'Visitor via '+event.recipient+"'s link":'Visitor without account';
      const target=event.beatTitle||'the '+project.kind;
      const percent=event.seconds!==null&&event.duration?Math.min(100,Math.round(event.seconds/event.duration*100)):0;
      return <div className="v2-share-event" key={event.id}>
       <span className="v2-share-event-icon">{event.event==='play'?<Play size={14}/>:event.event==='download'?<Download size={14}/>:event.event==='upload'?<Inbox size={14}/>:<Eye size={14}/>}</span>
-      <div className="v2-share-event-text"><span>{who} {event.event==='play'?'played':event.event==='download'?'downloaded':event.event==='comment'?'commented on':event.event==='upload'?'submitted':'opened'} <b>{event.event==='open'?'the link':event.event==='upload'?'the '+project.kind+' (upload link)':target}</b></span><small>{event.event!=='play'?'':event.listenedSeconds!=null?clock(event.listenedSeconds)+' listened · ':event.seconds!==null?clock(event.seconds)+' of '+clock(event.duration)+' · ':''}{timeAgo(event.createdAt)}</small>
+      <div className="v2-share-event-text"><span>{who} {event.event==='play'?'played':event.event==='download'?'downloaded':event.event==='comment'?'commented on':event.event==='upload'?'submitted':'opened'} <b>{event.event==='open'?'the link':event.event==='upload'?'the '+project.kind+' (upload link)':target}</b></span><small>{event.event!=='play'?'':event.listenedSeconds!=null?clock(event.listenedSeconds)+' listened · ':event.seconds!==null?clock(event.seconds)+' of '+clock(event.duration)+' · ':''}{line(event.contact&&'gave the name '+event.contact.name,timeAgo(event.createdAt))}</small>
        {event.event==='play'&&percent>0&&<div className="v2-share-bar"><i style={{width:percent+'%'}}/></div>}
       </div>
      </div>;

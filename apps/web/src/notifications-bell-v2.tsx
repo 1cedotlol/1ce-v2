@@ -6,7 +6,7 @@ import './notifications-bell-v2.css';
 
 // The admin panel is its own site; only the owner ever gets beta-request items.
 const adminUrl=(import.meta.env?.VITE_ADMIN_URL||'https://admin.1ce.lol').replace(/\/+$/,'');
-type NotificationV2={id:string;event:string;kind:'beat'|'pack'|null;projectId:string|null;projectTitle:string|null;beatTitle:string|null;seconds:number|null;viewer:{username:string|null;name:string|null}|null;recipient?:string|null;createdAt:string};
+type NotificationV2={id:string;event:string;kind:'beat'|'pack'|null;projectId:string|null;projectTitle:string|null;beatTitle:string|null;seconds:number|null;viewer:{username:string|null;name:string|null}|null;recipient?:string|null;contact?:{name:string}|null;createdAt:string};
 const iconFor=(event:string)=>event==='beta-request'?<UserPlus size={15}/>:event==='upload'?<Inbox size={15}/>:event.includes('download')?<Download size={15}/>:event.includes('comment')?<MessageCircle size={15}/>:event.includes('collabor')||event.includes('invite')?<UserPlus size={15}/>:event.includes('play')?<Play size={15}/>:<Eye size={15}/>;
 const verbFor=(event:string)=>event==='upload'?'submitted':event.includes('download')?'downloaded':event.includes('comment')?'commented on':event.includes('collabor')||event.includes('invite')?'was added to':event.includes('play')?'played':'opened';
 const when=(iso:string)=>{const date=new Date(iso);if(!Number.isFinite(date.getTime()))return '';const minutes=Math.max(1,Math.round((Date.now()-date.getTime())/60000));if(minutes<60)return minutes+'m';const hours=Math.round(minutes/60);if(hours<24)return hours+'h';const days=Math.round(hours/24);return days+'d';};
@@ -62,7 +62,7 @@ export default function NotificationsBellV2({userId,onNavigate}:{userId?:number;
      const target=item.projectTitle||item.beatTitle||'your project';
      return <button type="button" key={item.id} className="v2-notification" onClick={()=>{setOpen(false);onNavigate();}}>
       <span className="v2-notification-icon">{iconFor(item.event)}</span>
-      <span className="v2-notification-body"><b>{who}</b> {verbFor(item.event)} <b>{target}</b>{item.beatTitle&&item.projectTitle?<small>{item.beatTitle}</small>:null}</span>
+      <span className="v2-notification-body"><b>{who}</b> {verbFor(item.event)} <b>{target}</b>{item.beatTitle&&item.projectTitle?<small>{item.beatTitle}</small>:null}{item.contact?<small>Gave the name {item.contact.name}</small>:null}</span>
       <span className="v2-notification-time">{when(item.createdAt)}</span>
      </button>;
     })}</div>:<div className="v2-notifications-empty"><Bell size={24} strokeWidth={1.5}/><p>No activity yet</p><small>Plays, downloads and comments on your links show up here.</small></div>}
