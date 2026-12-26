@@ -1,67 +1,90 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, X } from 'lucide-react';
+import { ACCESS_CHANGED, call, day, label, type AdminMe, type TwoFactor } from './api';
+import { AuditV2 } from './audit';
+import { OverviewV2 } from './overview';
+import { RecoveryCodesV2, SecurityV2, SetupV2, VerifyV2 } from './two-factor';
+import { UsersV2 } from './users';
 import './admin.css';
 
 // 1CE admin panel: its own site (admin.1ce.lol), apart from the app. The server
 // decides who is admin (ADMIN_USER_IDS / ADMIN_EMAILS on Railway), accepts this
 // site's origin on /api/admin/* only (ADMIN_ORIGIN) and answers 404 to everyone
 // else; this page mirrors that answer and shows nothing before the server confirms.
+// The routes and the two-step sign-in are described in docs/admin-api.md.
 const api=import.meta.env.VITE_API_URL;
 const web=(import.meta.env.VITE_WEB_URL||'https://1ce.lol').replace(/\/+$/,'');
 type Status='pending'|'approved'|'declined'|'revoked';
 type InviteRequest={id:string;email:string;name:string;instagram:string|null;about:string;status:Status;createdAt:string;decidedAt:string|null;hasAccount:boolean;invitedBy:{userId:number;name:string}|null};
-type BetaAccount={userId:number;email:string;name:string|null;username:string|null;createdAt:string;status:'active'|'revoked';admin:boolean;invites:{maxUses:number;used:number}};
-type InvitedOnly={inviteId:string;email:string;name:string;approvedAt:string|null};
 const filters:Array<Status|'all'>=['pending','approved','declined','revoked','all'];
-const label=(value:string)=>value[0].toUpperCase()+value.slice(1);
-const day=(iso:string|null)=>{if(!iso)return '';const date=new Date(iso);return Number.isFinite(date.getTime())?date.toLocaleDateString(undefined,{day:'2-digit',month:'short',year:'numeric'}):'';};
+const twoFactorOff:TwoFactor={enabled:false,verified:false,required:false,recoveryCodesLeft:0};
 
-async function call<T>(path:string,init?:RequestInit):Promise<T>{
- const response=await fetch(api+path,{credentials:'include',cache:'no-store',...init,headers:init?.body?{'Content-Type':'application/json'}:undefined});
- const data=await response.json().catch(()=>({}));
- if(!response.ok)throw new Error(typeof data.error==='string'?data.error:'Request failed');
- return data as T;
-}
-
-/** Signed-in owner only; the server answers 404 to anyone else. */
+/** Signed-in owner only; the server answers 404 to anyone else. Asked again when a call is refused. */
 export function useBetaAdminV2(enabled=true){
- const [state,setState]=useState<'checking'|'admin'|'no'>('checking');
+ const [state,setState]=useState<'checking'|'no'|AdminMe>('checking');
+ const [turn,setTurn]=useState(0);
+ const recheck=useCallback(()=>setTurn(value=>value+1),[]);
  useEffect(()=>{
   if(!enabled||!api){setState('no');return;}
   const controller=new AbortController();
-  fetch(api+'/api/admin/me',{credentials:'include',cache:'no-store',signal:controller.signal})
-   .then(response=>setState(response.ok?'admin':'no')).catch(()=>{if(!controller.signal.aborted)setState('no');});
+  // A passing server or network problem never closes a panel that is already open.
+  const keep=()=>{if(!controller.signal.aborted)setState(current=>current==='checking'?'no':current);};
+  fetch(api+'/api/admin/me',{credentials:'include',cache:'no-store',signal:controller.signal}).then(async response=>{
+   if(response.status>=500){keep();return;}
+   const me=response.ok?await response.json() as AdminMe:null;
+   if(!controller.signal.aborted)setState(me?.admin?{...me,twoFactor:me.twoFactor??twoFactorOff}:'no');
+  }).catch(keep);
   return()=>controller.abort();
- },[enabled]);
- return state;
+ },[enabled,turn]);
+ useEffect(()=>{window.addEventListener(ACCESS_CHANGED,recheck);return()=>window.removeEventListener(ACCESS_CHANGED,recheck);},[recheck]);
+ return {state,recheck};
 }
 
 function HeaderV2(){
  return <header className="ad-header"><a href={web+'/app/library'} className="ad-logo" aria-label="Open 1CE"><img src="/logo-450.webp" width={450} height={233} alt="1CE"/></a><span className="ad-site">Admin</span><a href={web+'/app/library'} className="ad-back">Open 1CE</a></header>;
 }
 
+const tabs=[['overview','Overview'],['requests','Requests'],['users','Users'],['audit','Audit log'],['security','Security']] as const;
+type Tab=typeof tabs[number][0];
+// Kept in the address, so a reload or the two-step screen comes back to the same tab.
+const tabFromAddress=():Tab=>tabs.find(([id])=>'#'+id===window.location.hash)?.[0]??'overview';
+
 export default function AdminAppV2(){
- const access=useBetaAdminV2();
- if(access==='checking')return <div className="ad"><HeaderV2/></div>;
+ const {state,recheck}=useBetaAdminV2();
+ const [codes,setCodes]=useState<string[]|null>(null);
+ if(state==='checking')return <div className="ad"><HeaderV2/></div>;
  // Not signed in, or not the owner: nothing about the data, only the way in.
- if(access!=='admin')return <div className="ad"><HeaderV2/><main className="ad-main ad-gate">
+ if(state==='no')return <div className="ad"><HeaderV2/><main className="ad-main ad-gate">
   <h1>Admin</h1><p>Log in to 1CE with the owner account, then come back to this page.</p>
   <a className="ad-approve" href={web+'/login'}>Log in to 1CE</a>
  </main></div>;
- return <AdminPageV2/>;
+ const {twoFactor}=state;
+ // First of all: these codes are shown only once.
+ if(codes)return <div className="ad"><HeaderV2/><main className="ad-main"><RecoveryCodesV2 codes={codes} onDone={()=>{setCodes(null);recheck();}}/></main></div>;
+ if(twoFactor.enabled&&!twoFactor.verified)return <div className="ad"><HeaderV2/><main className="ad-main"><VerifyV2 onDone={recheck}/></main></div>;
+ if(!twoFactor.enabled&&twoFactor.required)return <div className="ad"><HeaderV2/><main className="ad-main"><section className="ad-step ad-step-wide" aria-labelledby="ad-setup"><h1 id="ad-setup">Set up two-step sign-in</h1><SetupV2 onCodes={setCodes} onChanged={recheck}/></section></main></div>;
+ return <AdminPageV2 twoFactor={twoFactor} onCodes={setCodes} onChanged={recheck}/>;
 }
 
-function AdminPageV2(){
- const [tab,setTab]=useState<'requests'|'accounts'>('requests');
+function AdminPageV2({twoFactor,onCodes,onChanged}:{twoFactor:TwoFactor;onCodes:(codes:string[])=>void;onChanged:()=>void}){
+ const [tab,setTab]=useState<Tab>(tabFromAddress);
+ const bar=useRef<HTMLDivElement>(null);
+ // On a narrow phone the row of tabs scrolls: keep the open one in sight.
+ useEffect(()=>{bar.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});},[tab]);
+ const open=(next:Tab)=>{setTab(next);window.history.replaceState(null,'','#'+next);};
  return <div className="ad">
   <HeaderV2/>
   <main className="ad-main">
    <h1>Admin</h1>
-   <div className="ad-tabs" role="tablist">
-    <button type="button" role="tab" aria-selected={tab==='requests'} onClick={()=>setTab('requests')}>Invite requests</button>
-    <button type="button" role="tab" aria-selected={tab==='accounts'} onClick={()=>setTab('accounts')}>Beta accounts</button>
+   <div className="ad-tabs" role="tablist" ref={bar}>{tabs.map(([id,name])=>
+    <button type="button" role="tab" key={id} aria-selected={tab===id} onClick={()=>open(id)}>{name}</button>)}
    </div>
-   {tab==='requests'?<RequestsV2/>:<AccountsV2/>}
+   {!twoFactor.enabled&&tab!=='security'&&<p className="ad-notice">This panel opens with your 1CE login alone. <button type="button" className="ad-link" onClick={()=>open('security')}>Turn on two-step sign-in</button></p>}
+   {tab==='overview'&&<OverviewV2 onRequests={()=>open('requests')}/>}
+   {tab==='requests'&&<RequestsV2/>}
+   {tab==='users'&&<UsersV2/>}
+   {tab==='audit'&&<AuditV2/>}
+   {tab==='security'&&<SecurityV2 twoFactor={twoFactor} onCodes={onCodes} onChanged={onChanged}/>}
   </main>
  </div>;
 }
@@ -112,63 +135,5 @@ function RequestsV2(){
     {row.status!=='declined'&&row.status!=='revoked'&&<button type="button" className="ad-decline" disabled={busy===row.id} onClick={()=>void decide(row,'decline')}><X size={15}/>Decline</button>}
    </div>
   </li>)}</ul>}
- </section>;
-}
-
-// Invites used / allowed for one account; the owner can change the allowance.
-function InviteLimitV2({account,onSaved}:{account:BetaAccount;onSaved:()=>void}){
- const [value,setValue]=useState(String(account.invites.maxUses));
- const [state,setState]=useState<'idle'|'saving'|'error'>('idle');
- useEffect(()=>setValue(String(account.invites.maxUses)),[account.invites.maxUses]);
- const number=Number(value),valid=/^\d{1,4}$/.test(value)&&number<=1000,changed=valid&&number!==account.invites.maxUses;
- async function save(){
-  if(!changed)return;
-  setState('saving');
-  try{await call('/api/admin/invite-codes/'+account.userId,{method:'PATCH',body:JSON.stringify({maxUses:number})});setState('idle');onSaved();}
-  catch{setState('error');}
- }
- return <form className="ad-invites" onSubmit={event=>{event.preventDefault();void save();}}>
-  <span>Invites {account.invites.used} /</span>
-  <input aria-label={'Invites allowed for '+account.email} inputMode="numeric" value={value} onChange={event=>{setValue(event.target.value.trim());setState('idle');}} aria-invalid={!valid}/>
-  {changed&&<button type="submit" className="ad-ghost" disabled={state==='saving'}>Save</button>}
-  {state==='error'&&<span className="ad-error-inline">Not saved</span>}
- </form>;
-}
-
-function AccountsV2(){
- const [accounts,setAccounts]=useState<BetaAccount[]>([]);
- const [invited,setInvited]=useState<InvitedOnly[]>([]);
- const [busy,setBusy]=useState<string|null>(null);
- const [error,setError]=useState('');
- const load=useCallback(()=>{
-  setError('');
-  call<{accounts:BetaAccount[];invited:InvitedOnly[]}>('/api/admin/beta-accounts')
-   .then(data=>{setAccounts(data.accounts);setInvited(data.invited);}).catch(caught=>setError(caught.message));
- },[]);
- useEffect(load,[load]);
- async function change(email:string,action:'revoke'|'restore'){
-  if(action==='revoke'&&!window.confirm('Revoke beta access for '+email+'? The account and its files stay; it can no longer log in and open sessions end now.'))return;
-  setBusy(email);setError('');
-  try{await call('/api/admin/beta-accounts/'+action,{method:'POST',body:JSON.stringify({email})});load();}
-  catch(caught){setError(caught instanceof Error?caught.message:'Request failed');}
-  finally{setBusy(null);}
- }
- return <section aria-label="Beta accounts">
-  {error&&<p className="ad-error" role="alert">{error}</p>}
-  <h2>Accounts <span>{accounts.filter(row=>row.status==='active').length} with access</span></h2>
-  <ul className="ad-list">{accounts.map(row=><li key={row.userId} className="ad-row ad-account">
-   <div className="ad-who"><b>{row.username?'@'+row.username:row.name||'—'}</b><span>{row.email}</span></div>
-   <div className="ad-meta"><span className={'ad-badge ad-'+(row.admin?'admin':row.status)}>{row.admin?'Admin':row.status==='active'?'Active':'Revoked'}</span><time>since {day(row.createdAt)}</time></div>
-   <InviteLimitV2 account={row} onSaved={load}/>
-   <div className="ad-actions">{!row.admin&&(row.status==='active'?
-    <button type="button" className="ad-decline" disabled={busy===row.email} onClick={()=>void change(row.email,'revoke')}>Revoke</button>:
-    <button type="button" className="ad-approve" disabled={busy===row.email} onClick={()=>void change(row.email,'restore')}>Restore</button>)}</div>
-  </li>)}</ul>
-  {invited.length>0&&<><h2>Approved, not signed in yet <span>{invited.length}</span></h2>
-  <ul className="ad-list">{invited.map(row=><li key={row.inviteId} className="ad-row ad-account">
-   <div className="ad-who"><b>{row.name}</b><span>{row.email}</span></div>
-   <div className="ad-meta"><span className="ad-badge ad-approved">Invited</span><time>{day(row.approvedAt)}</time></div>
-   <div className="ad-actions"><button type="button" className="ad-decline" disabled={busy===row.email} onClick={()=>void change(row.email,'revoke')}>Revoke</button></div>
-  </li>)}</ul></>}
  </section>;
 }
