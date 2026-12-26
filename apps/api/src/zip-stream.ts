@@ -12,14 +12,14 @@ export const zipSize=(entries:readonly ZipEntry[]):number=>
  entries.reduce((total,entry)=>total+LOCAL+CENTRAL+2*Buffer.byteLength(entry.name)+entry.size,END);
 
 /** The bytes of a file, or an error when the storage has another size than the database. */
-async function* exactly(entry:ZipEntry):AsyncGenerator<Uint8Array>{
+export async function* exactly(entry:Pick<ZipEntry,'size'|'open'>):AsyncGenerator<Uint8Array>{
  let left=entry.size;
  for await(const chunk of await entry.open()){
   left-=chunk.length;
   if(left<0)break;
   yield chunk;
  }
- if(left)throw Error('A file for the ZIP has another size');
+ if(left)throw Error('A stored file has another size');
 }
 
 export async function* zipStream(entries:readonly ZipEntry[],at=new Date()):AsyncGenerator<Uint8Array>{

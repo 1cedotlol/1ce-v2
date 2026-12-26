@@ -25,6 +25,9 @@ import {handleProjectSharing} from './project-sharing.js';
 import {handleLibraryOrganization} from './library-organization.js';
 import {handleUploadPortal} from './upload-portal.js';
 import {startShareRetentionV2} from './share-listens.js';
+import {handleGmailV2} from './gmail-connection.js';
+import {handlePitchEmailsV2} from './pitch-emails.js';
+import {startPitchEmailWorker} from './pitch-email-worker.js';
 import {handleBetaInvites,betaEmailAllowedV2,betaRevokedV2,adminOriginAllowedV2} from './beta-invites.js';
 import {handleInviteCodes} from './invite-codes.js';
 import {handleThemePreferences} from './theme-preferences.js';
@@ -174,6 +177,9 @@ const server=createServer(async(req,res)=>{
    desktopAccount=account;
   }
   if(await handleGoogleDriveV2(req,res,pathname,pool,desktopAccount?.id??null,origin))return;
+  // T205: Pitch sends beats by e-mail from the user's own Gmail.
+  if(await handleGmailV2(req,res,pathname,pool,desktopAccount?.id??null,origin))return;
+  if(await handlePitchEmailsV2(req,res,pathname,pool,desktopAccount?.id??null))return;
   if(await handleInstagramDesktop(req,res,pathname,pool,desktopAccount?.id??null))return;
   // T169: 1CE Desktop picks up the exports a connected app asked for (desktop-jobs.ts).
   if(await handleDesktopJobsV2(req,res,pathname,pool,desktopAccount?.id??null,desktopToken))return;
@@ -308,6 +314,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  }
  server.listen(Number(process.env.PORT||3001),()=>console.log('1CE v2 API listening'));
  if(process.env.DATABASE_URL){const stopPublishing=startPublicationWorker(pool);server.once('close',stopPublishing);
-  server.once('close',startShareRetentionV2(pool));}
+  server.once('close',startShareRetentionV2(pool));
+  server.once('close',startPitchEmailWorker(pool));}
 }
 export {server as apiServer,pool as apiPool};

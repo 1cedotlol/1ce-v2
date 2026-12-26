@@ -20,6 +20,7 @@ import type {QueryableV2} from '../../../packages/shared/contracts.js';
 import {rateLimitExceeded} from './api-rate-limits.js';
 import {audioRange} from './audio-stream.js';
 import {DESKTOP_ROUTE_FORBIDDEN_V2,DESKTOP_SESSION_EXPIRED_V2} from './desktop-login.js';
+import {FLOW_SECONDS,OPAQUE,REVOKE_URL,TOKEN_URL,callbackUriOk,cookieOf,credential,form,googleJson,hash,randomToken,rateLimited,record} from './google-oauth.js';
 import {sendJson as send,readJsonObject} from './http.js';
 import {openPublishing,sealPublishing} from './publishing-secrets.js';
 
@@ -35,11 +36,8 @@ const SCOPE='https://www.googleapis.com/auth/drive.file';
 const API='/api/desktop/google-drive';
 const START_PATH='/auth/google-drive/start',CALLBACK_PATH='/auth/google-drive/callback';
 const COOKIE='onece_v2_gdrive_state';
-const TOKEN_URL='https://oauth2.googleapis.com/token',REVOKE_URL='https://oauth2.googleapis.com/revoke';
 const DRIVE_URL='https://www.googleapis.com/drive/v3';
-const FLOW_SECONDS=600;
 const MAX_PICK=100,MAX_FILES=500,MAX_BYTES=500*1024*1024;
-const OPAQUE=/^[A-Za-z0-9_-]{43}$/;
 const FILE_ID=/^[A-Za-z0-9_-]{1,256}$/;
 /** What the picker shows; only a filter: every pick is checked again with files.get. */
 const PICKER_MIME_TYPES=['audio/mpeg','audio/mp3','audio/wav','audio/x-wav','audio/wave','audio/vnd.wave','audio/flac',
@@ -66,15 +64,7 @@ class DriveFailure extends Error{
 /** Short-lived Google access tokens, per account; a new grant (generation or sealed token) misses. */
 const accessCache=new Map<number,{generation:string;cipher:string;token:string;expiresAt:number}>();
 
-const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
-const randomToken=()=>randomBytes(32).toString('base64url');
-const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const iso=(value:unknown)=>value==null?null:value instanceof Date?value.toISOString():new Date(String(value)).toISOString();
-const credential=(value:unknown)=>typeof value==='string'&&value.length>0&&value.length<=8192&&!/\s/.test(value)?value:null;
-const form=(fields:Record<string,string>):RequestInit=>({method:'POST',
- headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(fields)});
-const cookieOf=(header:string|undefined,name:string)=>
- (header||'').split(';').map(part=>part.trim()).find(part=>part.startsWith(name+'='))?.slice(name.length+1)||'';
 const flowCookie=(value:string,maxAge:number)=>`${COOKIE}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/auth/google-drive; Max-Age=${maxAge}`;
 
 /** Null until GOOGLE_DRIVE_CLIENT_ID/SECRET/REDIRECT_URI are set (HTTPS, on /auth/google-drive/callback). */
@@ -82,25 +72,7 @@ export function googleDriveConfigV2(env:NodeJS.ProcessEnv=process.env):GoogleDri
  const clientId=env.GOOGLE_DRIVE_CLIENT_ID,clientSecret=env.GOOGLE_DRIVE_CLIENT_SECRET,redirectUri=env.GOOGLE_DRIVE_REDIRECT_URI;
  const encryptionSecret=env.PUBLISH_TOKEN_KEY||clientSecret;
  if(!clientId||!clientSecret||!redirectUri||!encryptionSecret||encryptionSecret.length<16)return null;
- try{
-  const callback=new URL(redirectUri);
-  if(callback.protocol!=='https:'||callback.pathname!==CALLBACK_PATH||callback.search||callback.hash)return null;
- }catch{return null;}
- return {clientId,clientSecret,redirectUri,encryptionSecret};
-}
-
-/** A Google JSON call; null when Google cannot be reached in 15 seconds. */
-async function googleJson(http:typeof fetch,url:string,init:RequestInit):Promise<{status:number;ok:boolean;body:unknown}|null>{
- try{
-  const response=await http(url,{...init,redirect:'error',signal:AbortSignal.timeout(15000)});
-  return {status:response.status,ok:response.ok,body:await response.json().catch(()=>null)};
- }catch{return null;}
-}
-
-/** Google's 403 for quotas and rate limits is temporary; any other 403 means no access to the file. */
-function rateLimited(body:unknown):boolean{
- const errors=record(body)&&record(body.error)&&Array.isArray(body.error.errors)?body.error.errors:[];
- return errors.some(item=>record(item)&&typeof item.reason==='string'&&/limit|quota/i.test(item.reason));
+ return callbackUriOk(redirectUri,CALLBACK_PATH)?{clientId,clientSecret,redirectUri,encryptionSecret}:null;
 }
 
 /** The files.get answer as a 1CE file, or null when it is not an audio or ZIP file 1CE can use. */
