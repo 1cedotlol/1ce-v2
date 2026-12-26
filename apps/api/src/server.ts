@@ -181,7 +181,7 @@ const server=createServer(async(req,res)=>{
 
   if(await handleApiKeysV2(req,res,pathname,pool,sessionUser))return;
   if(await handleDesktopSessionsV2(req,res,pathname,pool,sessionUser))return;
-  if(await handleBetaInvites(req,res,pathname,pool,currentUser,{webOrigin:origin}))return;
+  if(await handleBetaInvites(req,res,pathname,pool,currentUser,{webOrigin:origin,sessionHash:desktopSessionHash}))return;
   if(await handleInviteCodes(req,res,pathname,pool,currentUser))return;
   if(await handleThemePreferences(req,res,pathname,pool,currentUser))return;
   if(await handleInstagramInbox(req,res,pathname,pool,currentUser))return;

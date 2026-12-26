@@ -6,6 +6,7 @@
 //           GET  /api/admin/beta-accounts
 //           POST /api/admin/beta-accounts/revoke | /restore  {email}
 //           PATCH /api/admin/invite-codes/:userId  {maxUses}
+//           T193: /two-factor/*, /stats, /users, /audit (docs/admin-api.md)
 // The admin panel is its own site (apps/admin, ADMIN_ORIGIN); server.ts lets that
 // origin reach /api/admin/* only.
 // The admin is whoever ADMIN_USER_IDS or ADMIN_EMAILS (Railway variables) name.
@@ -17,6 +18,9 @@ import {rateLimitExceeded} from './api-rate-limits.js';
 import {portalClientIpV2} from './upload-portal.js';
 import {normalizeInviteCodeV2,redeemInviteCodeV2,ensureInviteCodeV2,INVITE_CODE_DEFAULT_USES_V2} from './invite-codes.js';
 import {sendJson as send,readJsonObject} from './http.js';
+import {adminTxV2,recordAdminActionV2,type AdminPoolV2} from './admin-audit.js';
+import {adminSecondStepV2,secondStepRefusalV2,handleAdminTwoFactorV2} from './admin-two-factor.js';
+import {handleAdminPanelV2} from './admin-panel.js';
 
 type AdminCandidateV2={id:number|string;email?:string|null};
 type CurrentUserV2=(req:IncomingMessage)=>Promise<AdminCandidateV2|null>;
@@ -106,7 +110,7 @@ async function publicRequest(req:IncomingMessage,res:ServerResponse,pool:Queryab
  send(res,202,{ok:true});
 }
 
-export async function handleBetaInvites(req:IncomingMessage,res:ServerResponse,pathname:string,pool:QueryableV2,currentUser:CurrentUserV2,{webOrigin='http://localhost:5173'}:{webOrigin?:string}={}):Promise<boolean>{
+export async function handleBetaInvites(req:IncomingMessage,res:ServerResponse,pathname:string,pool:AdminPoolV2,currentUser:CurrentUserV2,{webOrigin='http://localhost:5173',sessionHash}:{webOrigin?:string;sessionHash?:string}={}):Promise<boolean>{
  const parts=pathname.split('/').filter(Boolean);
  if(parts[0]!=='api')return false;
  if(parts[1]==='public'&&parts[2]==='beta-requests'&&parts.length===3){
@@ -119,7 +123,13 @@ export async function handleBetaInvites(req:IncomingMessage,res:ServerResponse,p
  if(!betaAdminV2(user)){send(res,404,{error:'Not found'});return true;}
  const adminId=Number(user!.id);
 
- if(parts.length===3&&parts[2]==='me'&&req.method==='GET'){send(res,200,{admin:true});return true;}
+ // T193: the second step comes before everything else in the admin.
+ if(parts[2]==='two-factor'&&parts.length===4){await handleAdminTwoFactorV2(req,res,parts[3],pool,{id:adminId,email:String(user!.email||adminId)},sessionHash);return true;}
+ const secondStep=await adminSecondStepV2(pool,adminId,sessionHash);
+ if(parts.length===3&&parts[2]==='me'&&req.method==='GET'){send(res,200,{admin:true,userId:adminId,twoFactor:secondStep});return true;}
+ const refusal=secondStepRefusalV2(secondStep);
+ if(refusal){send(res,403,refusal);return true;}
+ if(parts.length===3&&req.method==='GET'&&await handleAdminPanelV2(res,parts[2],new URL(req.url||'/','http://localhost').searchParams,pool,betaAdminV2))return true;
 
  if(parts[2]==='beta-requests'){
   if(parts.length===3&&req.method==='GET'){
@@ -137,15 +147,19 @@ export async function handleBetaInvites(req:IncomingMessage,res:ServerResponse,p
   if(parts.length===5&&/^\d{1,18}$/.test(parts[3])&&(parts[4]==='approve'||parts[4]==='decline')&&req.method==='POST'){
    const status=parts[4]==='approve'?'approved':'declined';
    // Approving again also lifts an earlier revocation of that e-mail's account.
-   const result=await pool.query(`WITH changed AS (
+   const row=await adminTxV2(pool,async db=>{
+    const from=(await db.query('SELECT status FROM v2_beta_invites WHERE id=$1 FOR UPDATE',[parts[3]])).rows[0]?.status;
+    if(!from)return null;
+    await recordAdminActionV2(db,adminId,status==='approved'?'invite.approve':'invite.decline',{type:'invite',id:parts[3]},{from});
+    return (await db.query(`WITH changed AS (
      UPDATE v2_beta_invites SET status=$2,decided_at=now(),decided_by=$3 WHERE id=$1
      RETURNING id,email,name,instagram,about,status,created_at,decided_at),
     lifted AS (
      DELETE FROM v2_beta_revocations r USING account_users u,changed c
      WHERE $2='approved' AND r.user_id=u.id AND lower(u.email)=c.email RETURNING r.user_id)
     SELECT c.*,EXISTS(SELECT 1 FROM account_users u WHERE lower(u.email)=c.email) AS has_account,(SELECT count(*) FROM lifted)::int AS lifted
-    FROM changed c`,[parts[3],status,adminId]);
-   const row=result.rows[0];
+    FROM changed c`,[parts[3],status,adminId])).rows[0];
+   });
    if(!row){send(res,404,{error:'Request not found'});return true;}
    send(res,200,{request:requestRow(row),message:status==='approved'?approvalMessageV2(String(row.name),String(row.email),webOrigin):null});return true;
   }
@@ -171,18 +185,26 @@ export async function handleBetaInvites(req:IncomingMessage,res:ServerResponse,p
    const account=(await pool.query('SELECT id,email FROM account_users WHERE lower(email)=$1 LIMIT 1',[email])).rows[0];
    if(parts[3]==='revoke'){
     if(account&&betaAdminV2({id:Number(account.id),email:String(account.email)})){send(res,400,{error:'An admin account cannot be revoked.'});return true;}
-    const invite=await pool.query("UPDATE v2_beta_invites SET status='revoked',decided_at=now(),decided_by=$2 WHERE email=$1 RETURNING id",[email,adminId]);
-    if(!account&&!invite.rowCount){send(res,404,{error:'No account or invite for this e-mail'});return true;}
-    if(account){
-     // The account and its data stay; it can no longer sign in, and open sessions end now.
-     await pool.query('INSERT INTO v2_beta_revocations(user_id,revoked_by) VALUES($1,$2) ON CONFLICT (user_id) DO NOTHING',[account.id,adminId]);
-     await pool.query('DELETE FROM account_sessions WHERE user_id=$1',[account.id]);
-    }
+    const found=await adminTxV2(pool,async db=>{
+     const invite=(await db.query("UPDATE v2_beta_invites SET status='revoked',decided_at=now(),decided_by=$2 WHERE email=$1 RETURNING id",[email,adminId])).rows[0];
+     if(!account&&!invite)return false;
+     if(account){
+      // The account and its data stay; it can no longer sign in, and open sessions end now.
+      await db.query('INSERT INTO v2_beta_revocations(user_id,revoked_by) VALUES($1,$2) ON CONFLICT (user_id) DO NOTHING',[account.id,adminId]);
+      await db.query('DELETE FROM account_sessions WHERE user_id=$1',[account.id]);
+     }
+     await recordAdminActionV2(db,adminId,'account.revoke',account?{type:'account',id:Number(account.id)}:{type:'invite',id:String(invite.id)});
+     return true;
+    });
+    if(!found){send(res,404,{error:'No account or invite for this e-mail'});return true;}
     send(res,200,{ok:true,status:'revoked'});return true;
    }
    if(!account){send(res,404,{error:'No account for this e-mail'});return true;}
-   await pool.query('DELETE FROM v2_beta_revocations WHERE user_id=$1',[account.id]);
-   await pool.query("UPDATE v2_beta_invites SET status='approved',decided_at=now(),decided_by=$2 WHERE email=$1 AND status='revoked'",[email,adminId]);
+   await adminTxV2(pool,async db=>{
+    await db.query('DELETE FROM v2_beta_revocations WHERE user_id=$1',[account.id]);
+    await db.query("UPDATE v2_beta_invites SET status='approved',decided_at=now(),decided_by=$2 WHERE email=$1 AND status='revoked'",[email,adminId]);
+    await recordAdminActionV2(db,adminId,'account.restore',{type:'account',id:Number(account.id)});
+   });
    send(res,200,{ok:true,status:'active'});return true;
   }
  }
@@ -193,7 +215,11 @@ export async function handleBetaInvites(req:IncomingMessage,res:ServerResponse,p
   const userId=Number(parts[3]);
   if(!(await pool.query('SELECT 1 FROM account_users WHERE id=$1',[userId])).rowCount){send(res,404,{error:'Account not found'});return true;}
   await ensureInviteCodeV2(pool,userId);
-  const row=(await pool.query('UPDATE v2_invite_codes SET max_uses=$2 WHERE user_id=$1 RETURNING max_uses,used',[userId,maxUses])).rows[0];
+  const row=await adminTxV2(pool,async db=>{
+   const from=Number((await db.query('SELECT max_uses FROM v2_invite_codes WHERE user_id=$1 FOR UPDATE',[userId])).rows[0].max_uses);
+   await recordAdminActionV2(db,adminId,'invite_limit.change',{type:'account',id:userId},{from,to:maxUses});
+   return (await db.query('UPDATE v2_invite_codes SET max_uses=$2 WHERE user_id=$1 RETURNING max_uses,used',[userId,maxUses])).rows[0];
+  });
   send(res,200,{userId,invites:{maxUses:Number(row.max_uses),used:Number(row.used)}});return true;
  }
  send(res,404,{error:'Not found'});return true;
