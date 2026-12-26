@@ -6,8 +6,9 @@ import CopyLinkIconV2 from './copy-link-icon-v2';
 import ProjectContextMenuV2 from './project-context-menu-v2';
 import ProjectCardV2 from './project-card-v2';
 import {createProjectShareLinkV2} from './project-requests-v2';
-import {fetchPlayableProjectV2,downloadAuthorizedMp3V2,publicProjectLinkV2,type PlayableTrackV2} from './public-project-actions-v2';
-import {reportDownloadV2} from './listen-report-v2';
+import {fetchPlayableProjectV2,downloadProjectTrackV2,publicProjectLinkV2,type PlayableProjectV2} from './public-project-actions-v2';
+import {DownloadRefusedErrorV2,hasContactDetailsV2,type ContactProjectV2} from './share-contact-v2';
+import DownloadGateDialogV2,{appDownloadGateV2,DeleteDetailsDialogV2,type DownloadGateV2} from './share-download-gate-v2';
 import {downloadOwnedProjectV2} from './owner-download-v2';
 import ProjectActionDialogV2,{type ContextProject,type ProjectAction,type ChangedProject} from './project-action-dialog-v2';
 import {subscribeV2DataChanges,subscribeV2Resume} from './data-refresh-v2';
@@ -34,7 +35,9 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
  const [projects,setProjects]=useState<{catalog:PublicProject[];saves:PublicProject[]}>({catalog:[],saves:[]});
  const {saved,published,status:flagsStatus,error:flagsError,refresh:retryFlags,toggleSaved,togglePublished}=useProjectFlagsV2();
  const [menu,setMenu]=useState<{project:PublicProject;x:number;y:number}|null>(null);
- const [downloadPicker,setDownloadPicker]=useState<{project:PublicProject;tracks:PlayableTrackV2[];busy:boolean;error:string}|null>(null);
+ const [downloadPicker,setDownloadPicker]=useState<{project:PublicProject;manifest:PlayableProjectV2;busy:boolean;error:string}|null>(null);
+ const [downloadGate,setDownloadGate]=useState<DownloadGateV2|null>(null);
+ const [detailsProject,setDetailsProject]=useState<ContactProjectV2|null>(null);
  const [downloadBusy,setDownloadBusy]=useState(false);
  const downloadRequest=React.useRef<AbortController|null>(null);
  const [actionDialog,setActionDialog]=useState<{project:ContextProject;action:ProjectAction}|null>(null);
@@ -70,10 +73,10 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
   return subscribeV2Resume(()=>setRefreshRevision(v=>v+1));
  },[active,targetId,user?.id]);
  React.useEffect(()=>setEditorOpen(false),[targetId,user?.id]);
- React.useEffect(()=>{downloadRequest.current?.abort();setDownloadPicker(null);setDownloadBusy(false);},[targetId,user?.id]);
+ React.useEffect(()=>{downloadRequest.current?.abort();setDownloadPicker(null);setDownloadGate(null);setDetailsProject(null);setDownloadBusy(false);},[targetId,user?.id]);
  React.useEffect(()=>{
   if(active)return;
-  setMenu(null);setEditorOpen(false);setDownloadPicker(null);
+  setMenu(null);setEditorOpen(false);setDownloadPicker(null);setDownloadGate(null);setDetailsProject(null);
   downloadRequest.current?.abort();
  },[active]);
  React.useEffect(()=>{setCopyStatus('');},[followKey]);
@@ -168,6 +171,9 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
    await navigator.clipboard.writeText(url);
   }catch(e){setError(e instanceof Error?e.message:'Unable to copy link')}
  };
+ const sharedProjectOf=(project:PublicProject):ContactProjectV2=>({ownerId:project.owner_id,kind:project.kind,projectId:project.id});
+ const askBeforeDownload=(project:PublicProject,refused:DownloadRefusedErrorV2,resume:()=>void)=>
+  setDownloadGate(appDownloadGateV2(sharedProjectOf(project),refused.access,resume,user?.username?'@'+user.username:user?.name||undefined));
  const beginDownload=async(project:PublicProject)=>{
   if(downloadBusy)return;
   setMenu(null);setError('');setDownloadBusy(true);
@@ -181,24 +187,28 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
    const manifest=await fetchPlayableProjectV2(project.owner_id,project.kind,project.id,controller.signal);
    if(controller.signal.aborted)return;
    if(project.kind==='pack'){
-    setDownloadPicker({project,tracks:manifest.tracks,busy:false,error:''});
+    setDownloadPicker({project,manifest,busy:false,error:''});
    }else{
-    await downloadAuthorizedMp3V2(manifest.tracks[0],controller.signal);
-    if(user)reportDownloadV2({ownerId:project.owner_id,kind:'beat',projectId:project.id,beatId:manifest.tracks[0].id});
+    await downloadProjectTrackV2(manifest,manifest.tracks[0].id,Boolean(user),controller.signal);
    }
-  }catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Unable to download MP3');}
+  }catch(e){
+   if(controller.signal.aborted)return;
+   if(e instanceof DownloadRefusedErrorV2)askBeforeDownload(project,e,()=>void beginDownload(project));
+   else setError(e instanceof Error?e.message:'Unable to download MP3');
+  }
   finally{if(downloadRequest.current===controller){setDownloadBusy(false);downloadRequest.current=null;}}
  };
- const downloadPackTrack=async(track:PlayableTrackV2)=>{
+ const downloadPackTrack=async(track:PlayableProjectV2['tracks'][number])=>{
   if(downloadBusy||!downloadPicker)return;
   setDownloadBusy(true);
   setDownloadPicker(previous=>previous?{...previous,busy:true,error:''}:previous);
   const controller=new AbortController();downloadRequest.current=controller;
   try{
-   await downloadAuthorizedMp3V2(track,controller.signal);
-   if(user)reportDownloadV2({ownerId:downloadPicker.project.owner_id,kind:'pack',projectId:downloadPicker.project.id,beatId:track.id});
+   await downloadProjectTrackV2(downloadPicker.manifest,track.id,Boolean(user),controller.signal);
   }catch(e){
-   if(!controller.signal.aborted)setDownloadPicker(previous=>previous?{...previous,error:e instanceof Error?e.message:'Unable to download MP3'}:previous);
+   if(controller.signal.aborted)return;
+   if(e instanceof DownloadRefusedErrorV2)askBeforeDownload(downloadPicker.project,e,()=>void downloadPackTrack(track));
+   else setDownloadPicker(previous=>previous?{...previous,error:e instanceof Error?e.message:'Unable to download MP3'}:previous);
   }finally{
    if(downloadRequest.current===controller){downloadRequest.current=null;setDownloadBusy(false);}
    setDownloadPicker(previous=>previous?{...previous,busy:false}:previous);
@@ -290,19 +300,22 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
    onShare={()=>void copyProjectLink(menu.project)}
    onQueue={onQueueProject?()=>{const project=menu.project;setMenu(null);onQueueProject(project.owner_id,project.kind,project.id)}:undefined}
    onDownload={downloadBusy?undefined:()=>void beginDownload(menu.project)}
+   onDeleteDetails={hasContactDetailsV2(sharedProjectOf(menu.project))?()=>{setDetailsProject(sharedProjectOf(menu.project));setMenu(null);}:undefined}
    onAction={action=>showProjectAction(action,menu.project)}/>}
   {downloadPicker&&<GlassDialogOverlayV2 className="onece-profile-download-overlay" onMouseDown={event=>{if(event.target===event.currentTarget&&!downloadBusy)setDownloadPicker(null);}}>
    <GlassDialogSurfaceV2 className="onece-profile-download-dialog" busy={downloadBusy} onDismiss={()=>setDownloadPicker(null)} role="dialog" aria-modal="true" aria-label="Choose MP3 from pack">
     <header><h2>Download MP3</h2><button type="button" aria-label="Close MP3 picker" disabled={downloadBusy} onClick={()=>setDownloadPicker(null)}>×</button></header>
     <p>Choose a track from {downloadPicker.project.title}</p>
-    <div className="onece-profile-download-tracks">{downloadPicker.tracks.map(track=>
-     <button type="button" key={track.id} disabled={downloadBusy} onClick={()=>void downloadPackTrack(track)}>
-      <span>{track.title}</span><Download size={17}/>
+    <div className="onece-profile-download-tracks">{downloadPicker.manifest.tracks.map(track=>
+     <button type="button" key={track.id} disabled={downloadBusy||track.download===false} onClick={()=>void downloadPackTrack(track)}>
+      <span>{track.title}</span>{track.download===false?<small>Off</small>:<Download size={17}/>}
      </button>)}</div>
     {downloadPicker.error&&<p role="alert" className="onece-profile-download-error">{downloadPicker.error}</p>}
     {downloadPicker.busy&&<p role="status">Downloading MP3…</p>}
    </GlassDialogSurfaceV2>
   </GlassDialogOverlayV2>}
+  {downloadGate&&<DownloadGateDialogV2 gate={downloadGate} onClose={()=>setDownloadGate(null)}/>}
+  {detailsProject&&<DeleteDetailsDialogV2 project={detailsProject} onClose={()=>setDetailsProject(null)}/>}
   {actionDialog&&<ProjectActionDialogV2 key={actionDialog.action+':'+actionDialog.project.id} project={actionDialog.project} action={actionDialog.action} packs={ownerPacks} userId={user?.id} onClose={()=>setActionDialog(null)} onChanged={onProjectChanged}/>}
   {editorOpen&&isOwner&&user&&<EditProfilePanelV2 key={String(user.id)} user={user} profile={visibleProfileUser||user} catalog={visibleProjects.catalog}
     onClose={()=>setEditorOpen(false)} onIdentityUpdated={onIdentityUpdated} onProfileUpdated={()=>setRefreshRevision(v=>v+1)}/>}

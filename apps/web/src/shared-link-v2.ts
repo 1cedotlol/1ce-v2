@@ -5,12 +5,13 @@ import {parseSharedPlayableProjectV2,type PlayableProjectV2} from './playable-ma
 import {validShareTokenV2} from './shared-project-navigation-v2';
 import {apiBase,apiRequest,apiUrl} from './api-client-v2';
 import {withVisitIdV2} from './listen-report-v2';
+import {downloadAccessV2,withContactKeyV2,type ContactProjectV2,type DownloadAccessV2} from './share-contact-v2';
 
 const keyName=(token:string)=>'onece:share-key:'+token;
 const validKey=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export type SharedLinkInfoV2={downloads:'all'|'none'|'custom';comments:boolean;protected:boolean};
+export type SharedLinkInfoV2={downloads:'all'|'none'|'custom';downloadAccess:DownloadAccessV2;ownerName:string|null;comments:boolean;protected:boolean};
 export type SharedLinkV2={project:PlayableProjectV2;link:SharedLinkInfoV2;downloadable:ReadonlySet<string>};
 export type SharedCommentV2={id:string;name:string;at:number;body:string;createdAt:string};
 export class SharedLinkLockedErrorV2 extends Error{constructor(){super('Password required');this.name='SharedLinkLockedErrorV2';}}
@@ -47,7 +48,9 @@ export function parseSharedLinkV2(payload:unknown):SharedLinkV2{
   // Older servers send no per-track flag: then the link-wide mode decides.
   if(item&&typeof item.id==='string'&&(item.download===true||(item.download===undefined&&downloads!=='none')))downloadable.add(item.id);
  }
- return {project,downloadable,link:{downloads,comments:link?.comments!==false,protected:link?.protected===true}};
+ const ownerName=record(link?.owner)?.name;
+ return {project,downloadable,link:{downloads,downloadAccess:downloadAccessV2(link?.downloadAccess),
+  ownerName:typeof ownerName==='string'&&ownerName.trim()?ownerName:null,comments:link?.comments!==false,protected:link?.protected===true}};
 }
 
 export async function fetchSharedLinkV2(token:string,signal?:AbortSignal):Promise<SharedLinkV2>{
@@ -74,10 +77,13 @@ export function sharedWaveformUrlV2(token:string,fileId:number):string{
  return apiUrl(withShareKeyV2(base(token)+'/waveform/'+fileId,token));
 }
 /** Server-checked download (per-track rule, rate limit, Activity event). */
-export function sharedDownloadUrlV2(token:string,beatId:string):string{
+export function sharedDownloadUrlV2(token:string,beatId:string,project?:ContactProjectV2):string{
  if(!uuid.test(beatId))throw Error('Invalid track');
- return apiUrl(withVisitIdV2(withShareKeyV2(base(token)+'/download/'+beatId,token)));
+ const url=withShareKeyV2(base(token)+'/download/'+beatId,token);
+ return apiUrl(withVisitIdV2(project?withContactKeyV2(url,project):url));
 }
+/** Where a guest sends the name and e-mail the owner asked for (T201). */
+export const sharedContactPathV2=(token:string):string=>withShareKeyV2(base(token)+'/contact',token);
 
 export async function listSharedCommentsV2(token:string,beatId:string,signal?:AbortSignal):Promise<{enabled:boolean;comments:SharedCommentV2[]}>{
  if(!uuid.test(beatId))throw Error('Invalid track');

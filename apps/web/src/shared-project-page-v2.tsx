@@ -6,6 +6,8 @@ import SharedPackPageV2 from './shared-pack-page-v2';
 import {fetchSharedLinkV2,withShareKeyV2,SharedLinkLockedErrorV2,type SharedLinkV2} from './shared-link-v2';
 import SharedUnlockV2 from './shared-unlock-v2';
 import {apiBase,apiRequest} from './api-client-v2';
+import {contactProjectOfLinkV2} from './share-contact-v2';
+import {DeleteDetailsDialogV2} from './share-download-gate-v2';
 import {withVisitIdV2} from './listen-report-v2';
 
 // The /shared/:token route: a signed-in viewer redeems the link and moves to the
@@ -16,6 +18,7 @@ export default function SharedProjectPageV2(){
  const [guest,setGuest]=useState<{token:string;shared:SharedLinkV2}|null>(null);
  const [locked,setLocked]=useState<string|null>(null);
  const [attempt,setAttempt]=useState(0);
+ const [deletingDetails,setDeletingDetails]=useState(false);
  useEffect(()=>{
   if(!validShareTokenV2(token)||!apiBase)return;
   setGuest(null);setLocked(null);
@@ -36,6 +39,8 @@ export default function SharedProjectPageV2(){
      }catch(error){
       if(controller.signal.aborted)return;
       if(error instanceof SharedLinkLockedErrorV2){setLocked(token);return;}
+      // Someone who gave a name here stays on this page to delete it, instead of going to sign in.
+      if(contactProjectOfLinkV2(token)){setResult({token,error:error instanceof Error?error.message:'Unable to open shared project.'});return;}
      }
      if(rememberSharedReturnV2(token))setResult({token,destination:'/login'});
      else setResult({token,error:'Sign in, then open the original link again.'});
@@ -58,7 +63,10 @@ export default function SharedProjectPageV2(){
  if(sharedPack&&token)return <SharedPackPageV2 token={token} manifest={sharedPack.project} link={sharedPack.link} downloadable={sharedPack.downloadable}/>;
  if(current?.destination)return <Navigate to={current.destination} replace/>;
  const error=!validShareTokenV2(token)?'Invalid share link.':!apiBase?'Shared projects are unavailable.':current?.error;
+ // A visitor who gave a name and an e-mail can delete them after the link is gone.
+ const details=error&&token?contactProjectOfLinkV2(token):null;
  return <div style={{minHeight:'100vh',background:'#0b0911',color:'#f6f4fa',padding:'100px 24px',textAlign:'center'}}>
-  {error?<><p role="alert">{error}</p><p><Link to="/login">Sign in</Link></p></>:<p role="status">Opening project…</p>}
+  {error?<><p role="alert">{error}</p><p><Link to="/login">Sign in</Link></p>{details&&<button type="button" className="onece-shared-details" style={{color:'inherit'/* this page is dark in every theme */}} onClick={()=>setDeletingDetails(true)}>Delete my details</button>}
+   {details&&deletingDetails&&<DeleteDetailsDialogV2 project={details} onClose={()=>setDeletingDetails(false)}/>}</>:<p role="status">Opening project…</p>}
  </div>;
 }

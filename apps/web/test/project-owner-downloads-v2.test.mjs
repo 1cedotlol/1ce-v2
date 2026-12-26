@@ -14,7 +14,7 @@ test('owner profiles can download originals while nonowner MP3 picker stays as b
  assert.match(profile,/if\(ownerOf\(project\)\)\{/);
  assert.match(profile,/await downloadOwnedProjectV2\(/);
  assert.match(profile,/const manifest=await fetchPlayableProjectV2/);
- assert.match(profile,/setDownloadPicker\(\{project,tracks:manifest.tracks/);
+ assert.match(profile,/setDownloadPicker\(\{project,manifest,/);
  assert.match(profile,/onDownload=\{downloadBusy\?undefined:\(\)=>void beginDownload\(menu.project\)\}/);
 });
 test('stems action uses verified existing upload protocol and transactional owner-only reference',()=>{

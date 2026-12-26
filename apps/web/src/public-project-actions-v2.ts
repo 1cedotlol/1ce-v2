@@ -3,6 +3,7 @@
 import {parsePlayableProjectV2,type PlayableTrackV2,type PlayableProjectV2} from './playable-manifest-v2';
 import {apiBase,apiRequest} from './api-client-v2';
 import {reportDownloadV2,withVisitIdV2} from './listen-report-v2';
+import {contactKeyV2,downloadFailureV2,DownloadRefusedErrorV2,withContactKeyV2,type ContactProjectV2} from './share-contact-v2';
 export type {PlayableTrackV2,PlayableProjectV2} from './playable-manifest-v2';
 export async function fetchPlayableProjectV2(ownerId:number,kind:'beat'|'pack',id:string,signal?:AbortSignal):Promise<PlayableProjectV2>{
  if(!apiBase||!Number.isSafeInteger(ownerId)||ownerId<1||!['beat','pack'].includes(kind)||!/^[0-9a-f-]{36}$/i.test(id))throw Error('Invalid project');
@@ -38,7 +39,8 @@ export async function downloadAuthorizedMp3V2(track:PlayableTrackV2,signal?:Abor
 }
 /**
  * One track of someone else's project. A person who came through a share link
- * uses the link's download route, and the server counts it by itself.
+ * uses the link's download route, and the server counts it by itself. Throws a
+ * DownloadRefusedErrorV2 when the owner asks for a name and an e-mail first.
  */
 export async function downloadProjectTrackV2(project:PlayableProjectV2,beatId:string,signedIn:boolean,signal?:AbortSignal):Promise<void>{
  const track=project.tracks.find(item=>item.id===beatId);
@@ -48,12 +50,17 @@ export async function downloadProjectTrackV2(project:PlayableProjectV2,beatId:st
   if(signedIn)reportDownloadV2({ownerId:project.owner_id,kind:project.kind,projectId:project.id,beatId});
   return;
  }
- const response=await apiRequest(withVisitIdV2(['/api/activity/download',project.owner_id,project.kind,project.id,beatId].join('/')),{cache:'no-store',signal});
- if(!response.ok){
-  const failure=await response.json().catch(()=>null);
-  throw Error(typeof failure?.error==='string'?failure.error:'Unable to download MP3');
- }
- const name=safeMp3NameV2(track.title);
+ if(track.download===false)throw Error('Downloads are off for this track');
+ const asked:ContactProjectV2={ownerId:project.owner_id,kind:project.kind,projectId:project.id};
+ if(project.link_downloads==='contact'&&!contactKeyV2(asked))throw new DownloadRefusedErrorV2('contact');
+ const path=['/api/activity/download',project.owner_id,project.kind,project.id,beatId].join('/');
+ const response=await apiRequest(withVisitIdV2(withContactKeyV2(path,asked)),{cache:'no-store',signal});
+ if(!response.ok)throw await downloadFailureV2(response,asked,'Unable to download MP3');
+ await saveDownloadV2(response,track.title,signal);
+}
+/** Saves a download answer (MP3 or WAV) with the track's name. */
+export async function saveDownloadV2(response:Response,title:string,signal?:AbortSignal):Promise<void>{
+ const name=safeMp3NameV2(title);
  await saveAudioV2(response,/wav/i.test(response.headers.get('content-type')||'')?name.replace(/mp3$/,'wav'):name,signal);
 }
 async function saveAudioV2(response:Response,name:string,signal?:AbortSignal):Promise<void>{

@@ -59,7 +59,7 @@ export function upcomingTrackToPreloadV2<T extends QueueIdentity>(
 export function tracksFromPlayableProjectV2(project:PlayableProjectV2):PlaybackQueueTrackV2[]{
  const beats=normalizeLibraryProjectsV2({beats:project.tracks},project.owner_id).beats;
  if(!beats.length||beats.length!==project.tracks.length)throw Error('Invalid playable project tracks');
- return beats.map(beat=>({...beat,cover_file_id:beat.cover_file_id??project.cover_file_id}));
+ return beats.map((beat,index)=>({...beat,cover_file_id:beat.cover_file_id??project.cover_file_id,...(project.tracks[index].download===false?{download:false as const}:{})}));
 }
 
 // T145: the listener edits what plays next. Both only touch the named track,

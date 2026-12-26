@@ -1,17 +1,20 @@
 // Validate the playable API manifest, not just the TypeScript shape.
 // Authorization for every byte-stream remains on the API.
 import type {ProjectKindV2} from '../../../packages/shared/contracts.js';
+import type {DownloadAccessV2} from './share-contact-v2';
 
 export type PlayableTrackV2={
  id:string;owner_id:number;title:string;audio_file_id:number;
  cover_file_id:number|null;stems_file_id:null;
  cover_style?:unknown;track_type?:'beat'|'song';artist_name?:string|null;
+ /** Set only when the link does not offer this track for download. */
+ download?:false;
 };
 export type PlayableProjectV2={
  id:string;owner_id:number;kind:ProjectKindV2;title:string;
  cover_file_id:number|null;cover_style?:unknown;tracks:PlayableTrackV2[];
  /** The person came through a share link: its own download rules apply. */
- link_downloads?:true;
+ link_downloads?:DownloadAccessV2;
 };
 type ExpectedProjectV2={ownerId:number;kind:ProjectKindV2;id:string};
 const record=(value:unknown):Record<string,unknown>|null=>
@@ -32,7 +35,7 @@ export function parsePlayableProjectV2(payload:unknown,expected:ExpectedProjectV
     !optionalFileId(project.cover_file_id)||!Array.isArray(project.tracks)){
   throw Error('Invalid project manifest');
  }
- const tracks:PlayableTrackV2[]=[];
+ const tracks:PlayableTrackV2[]=[],downloads=record(project.downloads);
  for(const candidate of project.tracks){
   const track=record(candidate);
   if(!track||!uuid(track.id)||track.owner_id!==expected.ownerId||
@@ -45,14 +48,15 @@ export function parsePlayableProjectV2(payload:unknown,expected:ExpectedProjectV
    audio_file_id:track.audio_file_id,cover_file_id:track.cover_file_id,cover_style:record(track.cover_style),
    stems_file_id:null, // Public playback/download never exposes stems.
    track_type:track.track_type==='song'?'song':'beat',
-   artist_name:typeof track.artist_name==='string'&&track.artist_name.trim()?track.artist_name:null
+   artist_name:typeof track.artist_name==='string'&&track.artist_name.trim()?track.artist_name:null,
+   ...(downloads&&track.download===false?{download:false as const}:{})
   });
  }
  if(!tracks.length)throw Error('No playable tracks');
  const coverStyle=record(project.cover_style);
  return {id:expected.id,kind:expected.kind,owner_id:expected.ownerId,
   title:project.title,cover_file_id:project.cover_file_id,
-  cover_style:coverStyle??null,tracks,...(record(project.downloads)?{link_downloads:true as const}:{})};
+  cover_style:coverStyle??null,tracks,...(downloads?{link_downloads:downloads.access==='contact'||downloads.access==='account'?downloads.access:'free' as const}:{})};
 }
 
 // A share token endpoint returns its own canonical owner/kind/id, so the

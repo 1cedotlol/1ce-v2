@@ -13,7 +13,7 @@ test('nonowner order: save, copy, queue, download',()=>{
  assert.ok(menu.includes('!owner&&'));
  assert.ok(profile.includes('onDownload={downloadBusy?undefined:()=>void beginDownload(menu.project)}'));
   assert.ok(profile.includes('if(ownerOf(project)){'));
-  assert.ok(profile.includes('downloadAuthorizedMp3V2(manifest.tracks[0]'));
+  assert.ok(profile.includes('downloadProjectTrackV2(manifest,manifest.tracks[0].id'));
 });
 test('other-user Copy link uses stable public profile route without private token',()=>{
  assert.ok(profile.includes('publicProjectLinkV2(window.location.origin,project.owner_id,project.kind,project.id)'));
@@ -27,6 +27,6 @@ test('MP3 uses existing authorized audio endpoint and a pack track picker',()=>{
  assert.ok(actions.includes('/api/public/play/'));
  assert.ok(actions.includes("response.blob()"));
  assert.ok(actions.includes("safeMp3NameV2(track.title)"));
- assert.ok(profile.includes('downloadPicker.tracks.map(track'));
- assert.ok(profile.includes('downloadAuthorizedMp3V2('));
+ assert.ok(profile.includes('downloadPicker.manifest.tracks.map(track'));
+ assert.ok(profile.includes('downloadProjectTrackV2(downloadPicker.manifest,track.id'));
 });

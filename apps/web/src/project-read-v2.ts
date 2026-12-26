@@ -9,6 +9,8 @@ export type LibraryBeatV2=ProjectIdentityV2 & {
  /** T167: a song with vocals is its own item linked to at most one beat. */
  track_type?:'beat'|'song';base_beat_id?:string|null;artist_name?:string|null;
  base_beat_title?:string|null;base_beat_in_trash?:boolean;song_count?:number;
+ /** T201: a shared track that its link does not offer for download. */
+ download?:false;
 };
 export type LibraryPackV2=ProjectIdentityV2 & {
  id:string;owner_id:number;title:string;cover_file_id:number|null;track_count:number;created_at:string;
