@@ -5,7 +5,8 @@
 //                 POST /api/sharing/links/opens    (session or 1CE Desktop: opens, plays, downloads per link)
 // Viewer routes:  /api/notifications, /api/activity/*  (session)
 //                 GET /api/sharing/:kind/:id/listens  (owner: who listened, share-listens.ts)
-// Link routes:    /api/public/shared/:token/(unlock|download|play|listens|comments)
+//                 GET|DELETE /api/sharing/:kind/:id/contacts[/:id]  (owner: who left a name, share-download-access.ts)
+// Link routes:    /api/public/shared/:token/(unlock|download|contact|play|listens|comments)
 import {randomBytes,createHash,scrypt as scryptCallback,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
 import type {IncomingMessage,ServerResponse} from 'node:http';
@@ -17,6 +18,8 @@ import {resolveAuthorizedMediaFile} from './project-media.js';
 import {isR2ReadableBody} from './r2-body.js';
 import {sendJson as send,readJsonObject} from './http.js';
 import {r2Storage} from './storage.js';
+import {authorizeShareDownloadV2,createShareContactV2,deleteShareContactsV2,downloadAccessOptionsV2,isDownloadAccessV2,readShareContactsV2,type DownloadAccessV2} from './share-download-access.js';
+import {portalClientIpV2} from './upload-portal.js';
 import {isRobotRequestV2,readShareListensV2,recordAccountListensV2,recordLinkListensV2,visitIdOfV2} from './share-listens.js';
 
 type TxClientV2=QueryableV2&{release():void};
@@ -25,7 +28,7 @@ type AccountV2={id:number;email?:string|null};
 type CurrentUserV2=(req:IncomingMessage)=>Promise<AccountV2|null>;
 type ResultV2={status:number;data:unknown};
 export type DownloadModeV2='all'|'none'|'custom';
-export type ShareSettingsV2={active:boolean;passwordHash:string|null;passwordVersion:number;downloads:DownloadModeV2;comments:boolean;notify:boolean};
+export type ShareSettingsV2={active:boolean;passwordHash:string|null;passwordVersion:number;downloads:DownloadModeV2;downloadAccess:DownloadAccessV2;comments:boolean;notify:boolean};
 export type ShareAccessV2={tokenHash:string;ownerId:number;kind:ProjectKindV2;projectId:string;settings:ShareSettingsV2};
 export type ShareResolutionV2={status:'ok';access:ShareAccessV2}|{status:'missing'}|{status:'locked'};
 type StorageFactoryV2=()=>{s3:Pick<S3Client,'send'>;bucket:string}|null;
@@ -36,7 +39,7 @@ const unlockKey=/^[A-Za-z0-9_-]{43}$/;
 const sha=(value:string)=>createHash('sha256').update(value).digest('hex');
 const result=(status:number,data:unknown):ResultV2=>({status,data});
 const scrypt=promisify(scryptCallback) as (password:string,salt:Buffer,size:number,options:{N:number;r:number;p:number})=>Promise<Buffer>;
-export const defaultShareSettingsV2:ShareSettingsV2=Object.freeze({active:true,passwordHash:null,passwordVersion:0,downloads:'all',comments:true,notify:true});
+export const defaultShareSettingsV2:ShareSettingsV2=Object.freeze({active:true,passwordHash:null,passwordVersion:0,downloads:'all',downloadAccess:'free',comments:true,notify:true});
 const UNLOCK_DAYS=7;
 
 export async function hashSharePasswordV2(password:string):Promise<string>{
@@ -59,11 +62,12 @@ function decodeSettings(row:Record<string,unknown>|undefined):ShareSettingsV2{
   active:row.link_active!==false,
   passwordHash:typeof row.password_hash==='string'&&row.password_hash?row.password_hash:null,
   passwordVersion:Number.isSafeInteger(Number(row.password_version))?Number(row.password_version):0,
-  downloads,comments:row.comments_enabled!==false,notify:row.notify!==false
+  downloads,downloadAccess:isDownloadAccessV2(row.download_access)?row.download_access:'free',
+  comments:row.comments_enabled!==false,notify:row.notify!==false
  };
 }
 export async function readShareSettingsV2(db:QueryableV2,owner:number,kind:ProjectKindV2,projectId:string):Promise<ShareSettingsV2>{
- const q=await db.query('SELECT link_active,password_hash,password_version,downloads,comments_enabled,notify FROM v2_project_share_settings WHERE owner_id=$1 AND kind=$2 AND project_id=$3',[owner,kind,projectId]);
+ const q=await db.query('SELECT link_active,password_hash,password_version,downloads,download_access,comments_enabled,notify FROM v2_project_share_settings WHERE owner_id=$1 AND kind=$2 AND project_id=$3',[owner,kind,projectId]);
  return decodeSettings(q.rows[0]);
 }
 
@@ -109,10 +113,34 @@ export async function downloadableTracksV2(db:QueryableV2,access:Pick<ShareAcces
  return allowed;
 }
 
-async function recordEvent(db:QueryableV2,event:{ownerId:number;kind:ProjectKindV2;projectId:string;viewerId:number|null;event:'open'|'play'|'download'|'comment';beatId?:string|null;tokenHash?:string|null;visitId?:string|null}){
+async function recordEvent(db:QueryableV2,event:{ownerId:number;kind:ProjectKindV2;projectId:string;viewerId:number|null;event:'open'|'play'|'download'|'comment';beatId?:string|null;tokenHash?:string|null;visitId?:string|null;contactId?:string|null}){
  if(event.viewerId===event.ownerId)return;
- await db.query('INSERT INTO v2_share_events(owner_id,kind,project_id,viewer_id,event,beat_id,token_hash,visit_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
-  [event.ownerId,event.kind,event.projectId,event.viewerId,event.event,event.beatId??null,event.tokenHash??null,event.visitId??null]);
+ const values=[event.ownerId,event.kind,event.projectId,event.viewerId,event.event,event.beatId??null,event.tokenHash??null,event.visitId??null];
+ // T200: a download with a contact also counts on that contact. One deleted a moment ago leaves the event without a name.
+ if(event.contactId)await db.query(`WITH contact AS (UPDATE v2_share_contacts SET downloads=downloads+1,last_download_at=now() WHERE id=$9::bigint AND owner_id=$1::integer RETURNING id)
+  INSERT INTO v2_share_events(owner_id,kind,project_id,viewer_id,event,beat_id,token_hash,visit_id,contact_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,(SELECT id FROM contact))`,[...values,event.contactId]);
+ else await db.query('INSERT INTO v2_share_events(owner_id,kind,project_id,viewer_id,event,beat_id,token_hash,visit_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',values);
+}
+/**
+ * T200: what a signed-in person may download in the app. null = the project is
+ * their own, published or only saved: the app downloads it as before.
+ */
+export async function appDownloadsV2(db:QueryableV2,project:Pick<ShareAccessV2,'ownerId'|'kind'|'projectId'>,viewerId:number,trackIds:readonly string[]):Promise<{access:DownloadAccessV2;tokenHash:string|null;published:boolean;tracks:Record<string,boolean>}|null>{
+ if(viewerId===project.ownerId)return null;
+ const row=(await db.query(`SELECT
+   EXISTS(SELECT 1 FROM v2_public_projects p WHERE p.user_id=$1 AND p.kind=$3 AND p.project_id=$4) AS published,
+   (SELECT c.permission FROM v2_project_collaborators c WHERE c.owner_id=$1 AND c.user_id=$2 AND c.kind=$3 AND c.project_id=$4) AS permission,
+   EXISTS(SELECT 1 FROM v2_project_access a WHERE a.owner_id=$1 AND a.viewer_id=$2 AND a.kind=$3 AND a.project_id=$4) AS linked,
+   (SELECT a.token_hash FROM v2_project_access a WHERE a.owner_id=$1 AND a.viewer_id=$2 AND a.kind=$3 AND a.project_id=$4) AS token_hash`,
+  [project.ownerId,viewerId,project.kind,project.projectId])).rows[0]??{};
+ const tokenHash=typeof row.token_hash==='string'?row.token_hash:null,published=row.published===true;
+ const every=(value:boolean)=>Object.fromEntries(trackIds.map(id=>[id,value]));
+ if(row.permission==='download'||row.permission==='edit')return {access:'free',tokenHash,published,tracks:every(true)};
+ if(row.linked===true){
+  const settings=await readShareSettingsV2(db,project.ownerId,project.kind,project.projectId);
+  return {access:settings.downloadAccess,tokenHash,published,tracks:settings.active?await downloadableTracksV2(db,{...project,settings},trackIds):every(false)};
+ }
+ return row.permission?{access:'free',tokenHash,published,tracks:every(false)}:null;
 }
 export async function recordShareOpenV2(db:QueryableV2,access:ShareAccessV2,viewerId:number|null,req:IncomingMessage):Promise<void>{
  if(viewerId===access.ownerId||viewerId===null&&isRobotRequestV2(req.headers))return;
@@ -156,8 +184,11 @@ async function ownerSettingsView(db:QueryableV2,owner:number,kind:ProjectKindV2,
    count(*) FILTER (WHERE event='download')::int AS downloads,
    count(*) FILTER (WHERE event='open')::int AS opens
    FROM v2_share_events WHERE owner_id=$1 AND kind=$2 AND project_id=$3`,[owner,kind,id])).rows[0]||{};
+ const extra=(await db.query(`SELECT EXISTS(SELECT 1 FROM v2_public_projects WHERE user_id=$1 AND kind=$2 AND project_id=$3) AS published,
+   (SELECT count(*)::int FROM v2_share_contacts WHERE owner_id=$1 AND kind=$2 AND project_id=$3) AS contacts`,[owner,kind,id])).rows[0]||{};
  return {
-  settings:{active:settings.active,hasPassword:!!settings.passwordHash,downloads:settings.downloads,comments:settings.comments,notify:settings.notify},
+  settings:{active:settings.active,hasPassword:!!settings.passwordHash,downloads:settings.downloads,downloadAccess:settings.downloadAccess,comments:settings.comments,notify:settings.notify},
+  downloadAccessOptions:downloadAccessOptionsV2(settings.downloadAccess),published:extra.published===true,contacts:Number(extra.contacts||0),
   tracks,people,
   stats:{plays:Number(stats.plays||0),listeners:Number(stats.listeners||0),downloads:Number(stats.downloads||0),opens:Number(stats.opens||0)}
  };
@@ -177,6 +208,7 @@ async function patchSettings(pool:TxPoolV2,owner:number,kind:ProjectKindV2,id:st
  const has=(field:string)=>Object.hasOwn(body,field);
  const active=has('active')?body.active:undefined;
  const downloads=has('downloads')?body.downloads:undefined;
+ const downloadAccess=has('downloadAccess')?body.downloadAccess:undefined;
  const comments=has('comments')?body.comments:undefined;
  const notify=has('notify')?body.notify:undefined;
  const password=has('password')?body.password:undefined;
@@ -184,6 +216,7 @@ async function patchSettings(pool:TxPoolV2,owner:number,kind:ProjectKindV2,id:st
  if((active!==undefined&&typeof active!=='boolean')||(comments!==undefined&&typeof comments!=='boolean')||
   (notify!==undefined&&typeof notify!=='boolean')||
   (downloads!==undefined&&!['all','none','custom'].includes(downloads as string))||
+  (downloadAccess!==undefined&&!isDownloadAccessV2(downloadAccess))||
   (password!==undefined&&password!==null&&(typeof password!=='string'||password.length<4||password.length>128))||
   (trackDownloads!==undefined&&(kind!=='pack'||!trackDownloads||typeof trackDownloads!=='object'||Array.isArray(trackDownloads)||
    Object.keys(trackDownloads).length>100||!Object.entries(trackDownloads).every(([beat,value])=>uuid.test(beat)&&typeof value==='boolean'))))
@@ -195,15 +228,19 @@ async function patchSettings(pool:TxPoolV2,owner:number,kind:ProjectKindV2,id:st
   const next={...current};
   if(active!==undefined)next.active=active as boolean;
   if(downloads!==undefined)next.downloads=downloads as DownloadModeV2;
+  if(isDownloadAccessV2(downloadAccess)){
+   if(!downloadAccessOptionsV2(current.downloadAccess).includes(downloadAccess))return result(409,{error:'This download option is not available yet'});
+   next.downloadAccess=downloadAccess;
+  }
   if(comments!==undefined)next.comments=comments as boolean;
   if(notify!==undefined)next.notify=notify as boolean;
   if(password!==undefined){next.passwordHash=passwordHash;next.passwordVersion=current.passwordVersion+1;}
-  await db.query(`INSERT INTO v2_project_share_settings(owner_id,kind,project_id,link_active,password_hash,password_version,downloads,comments_enabled,notify,updated_at)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+  await db.query(`INSERT INTO v2_project_share_settings(owner_id,kind,project_id,link_active,password_hash,password_version,downloads,comments_enabled,notify,download_access,updated_at)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
    ON CONFLICT(owner_id,kind,project_id) DO UPDATE SET link_active=EXCLUDED.link_active,password_hash=EXCLUDED.password_hash,
     password_version=EXCLUDED.password_version,downloads=EXCLUDED.downloads,comments_enabled=EXCLUDED.comments_enabled,
-    notify=EXCLUDED.notify,updated_at=now()`,
-   [owner,kind,id,next.active,next.passwordHash,next.passwordVersion,next.downloads,next.comments,next.notify]);
+    notify=EXCLUDED.notify,download_access=EXCLUDED.download_access,updated_at=now()`,
+   [owner,kind,id,next.active,next.passwordHash,next.passwordVersion,next.downloads,next.comments,next.notify,next.downloadAccess]);
   // Turning the link off, or setting/changing/removing its password, ends
   // every access obtained through it until the link is opened again.
   if((current.active&&!next.active)||password!==undefined)await revokeLinkGrants(db,owner,kind,id);
@@ -262,12 +299,13 @@ async function sharedBeat(db:QueryableV2,access:Pick<ShareAccessV2,'ownerId'|'ki
   )`,[beatId,access.ownerId,access.kind,access.projectId])).rows[0];
  return row?{id:String(row.id),title:String(row.title),audio_file_id:Number(row.audio_file_id)}:null;
 }
+const validOwner=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0&&value<=2147483647;
 const querySearch=(req:IncomingMessage)=>new URL(req.url||'/','http://localhost').searchParams;
 
 async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:string[],pool:TxPoolV2,currentUser:CurrentUserV2,storage:StorageFactoryV2):Promise<boolean>{
  // parts: api public shared :token action [:beatId]
  const token=parts[3],action=parts[4];
- if(!['unlock','download','play','listens','comments'].includes(action))return false;
+ if(!['unlock','download','contact','play','listens','comments'].includes(action))return false;
  const viewer=await currentUser(req);
  if(action==='unlock'&&parts.length===5&&req.method==='POST'){
   const body=await readBody(req);
@@ -295,11 +333,20 @@ async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:stri
   if(!beat){send(res,404,{error:'Track not found'});return true;}
   const allowed=(await downloadableTracksV2(pool,access,[beat.id]))[beat.id];
   if(!allowed){send(res,403,{error:'Downloads are off for this track'});return true;}
+  const decision=await authorizeShareDownloadV2(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,access:access.settings.downloadAccess},viewer?.id??null,querySearch(req).get('d'));
+  if(!decision.ok){send(res,decision.refusal.status,decision.refusal.data);return true;}
   const file=await resolveAuthorizedMediaFile(pool,{ownerId:access.ownerId,viewerId:viewer?.id??null,fileId:beat.audio_file_id,kind:'audio',shareTokenHash:access.tokenHash});
   if(!file){send(res,404,{error:'Track not found'});return true;}
   if(await rateLimitExceeded(pool,'share-download',access.tokenHash,200,60)){send(res,429,{error:'Too many downloads. Try again later.'});return true;}
-  if(viewer||!isRobotRequestV2(req.headers))await recordEvent(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId:viewer?.id??null,event:'download',beatId:beat.id,tokenHash:access.tokenHash,visitId:visitIdOfV2(req)});
+  if(viewer||!isRobotRequestV2(req.headers))await recordEvent(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId:viewer?.id??null,event:'download',beatId:beat.id,tokenHash:access.tokenHash,visitId:visitIdOfV2(req),contactId:decision.contactId});
   await sendAttachment(res,storage(),file,beat.title);return true;
+ }
+ // T200: the name and e-mail some links ask for before a download.
+ if(action==='contact'&&parts.length===5&&req.method==='POST'){
+  const ip=portalClientIpV2(req as IncomingMessage&{socket?:{remoteAddress?:string}});
+  // The raw token is never stored, so the hashed limit cannot be turned back into an address.
+  const out=await createShareContactV2(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,access:access.settings.downloadAccess,tokenHash:access.tokenHash},{visitor:ip+' '+token,link:access.tokenHash},await readBody(req));
+  send(res,out.status,out.data);return true;
  }
  // T198: seconds really played, per track and visit (share-listens.ts).
  if(action==='listens'&&parts.length===5&&req.method==='POST'){
@@ -353,13 +400,14 @@ async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:stri
 const eventSql=`SELECT e.id,e.event,e.kind,e.project_id,e.beat_id,e.seconds,e.duration,e.listened,e.created_at,
   u.username AS viewer_username,u.name AS viewer_name,
   COALESCE(pk.title,bp.title) AS project_title,bt.title AS beat_title,ps.sender_name,
-  CASE WHEN e.visit_id IS NOT NULL THEN sl.recipient END AS recipient
+  CASE WHEN e.visit_id IS NOT NULL THEN sl.recipient END AS recipient,sc.name AS contact_name
  FROM v2_share_events e
  LEFT JOIN account_users u ON u.id=e.viewer_id
  LEFT JOIN library_packs pk ON e.kind='pack' AND pk.id=e.project_id
  LEFT JOIN library_beats bp ON e.kind='beat' AND bp.id=e.project_id
  LEFT JOIN library_beats bt ON bt.id=e.beat_id
  LEFT JOIN v2_project_share_links sl ON sl.token_hash=e.token_hash AND sl.owner_id=e.owner_id
+ LEFT JOIN v2_share_contacts sc ON sc.id=e.contact_id AND sc.owner_id=e.owner_id
  LEFT JOIN LATERAL (SELECT s.sender_name FROM v2_portal_submissions s
   WHERE e.event='upload' AND s.owner_id=e.owner_id AND s.kind=e.kind AND s.project_id=e.project_id LIMIT 1) ps ON true`;
 const decodeEvent=(row:Record<string,unknown>)=>({
@@ -370,6 +418,8 @@ const decodeEvent=(row:Record<string,unknown>)=>({
  listenedSeconds:row.listened==null?null:Number(row.listened),
  // T198: the person the link was created for (never proof that it was them).
  recipient:row.recipient==null?null:String(row.recipient),
+ // T200: the name typed before a download, never verified.
+ contact:row.contact_name==null?null:{name:String(row.contact_name)},
  // Upload portal (T123) senders have no account: show the name they gave.
  viewer:row.viewer_username||row.viewer_name?{username:row.viewer_username??null,name:row.viewer_name??null}
   :row.sender_name?{username:null,name:String(row.sender_name)}:null,
@@ -431,16 +481,31 @@ export async function handleProjectSharing(req:IncomingMessage,res:ServerRespons
     [ownerId,kind,projectId,owner,beatId,playId,Math.round(seconds),Math.round(duration)]);
    send(res,200,{ok:true,recorded:true});return true;
   }
-  // In-app download for a collaborator with download (or edit) permission.
+  // In-app download: an @username invite with download (or edit), or a link the
+  // person opened, with that link's own rules (T200).
   if(parts.length===7&&parts[2]==='download'&&/^\d+$/.test(parts[3])&&(parts[4]==='beat'||parts[4]==='pack')&&uuid.test(parts[5])&&req.method==='GET'){
-   const ownerId=Number(parts[3]),kind=parts[4] as ProjectKindV2,projectId=parts[5];
-   const permitted=await pool.query("SELECT 1 FROM v2_project_collaborators WHERE owner_id=$1 AND user_id=$2 AND kind=$3 AND project_id=$4 AND permission IN ('download','edit')",[ownerId,owner,kind,projectId]);
-   const beat=permitted.rowCount?await sharedBeat(pool,{ownerId,kind,projectId},parts[6]):null;
-   if(!beat){send(res,404,{error:'Track not found'});return true;}
-   const file=await resolveAuthorizedMediaFile(pool,{ownerId,viewerId:owner,fileId:beat.audio_file_id,kind:'audio'});
+   const project={ownerId:Number(parts[3]),kind:parts[4] as ProjectKindV2,projectId:parts[5].toLowerCase()};
+   const beat=validOwner(project.ownerId)?await sharedBeat(pool,project,parts[6]):null;
+   const rule=beat?await appDownloadsV2(pool,project,owner,[beat.id]):null;
+   if(!beat||!rule){send(res,404,{error:'Track not found'});return true;}
+   if(!rule.tracks[beat.id]){send(res,403,{error:'Downloads are off for this track'});return true;}
+   const decision=await authorizeShareDownloadV2(pool,{...project,access:rule.access},owner,querySearch(req).get('d'));
+   if(!decision.ok){send(res,decision.refusal.status,decision.refusal.data);return true;}
+   const file=await resolveAuthorizedMediaFile(pool,{ownerId:project.ownerId,viewerId:owner,fileId:beat.audio_file_id,kind:'audio'});
    if(!file){send(res,404,{error:'Track not found'});return true;}
-   await recordEvent(pool,{ownerId,kind,projectId,viewerId:owner,event:'download',beatId:beat.id});
+   if(await rateLimitExceeded(pool,'activity-download',owner,200,60)){send(res,429,{error:'Too many downloads. Try again later.'});return true;}
+   await recordEvent(pool,{...project,viewerId:owner,event:'download',beatId:beat.id,tokenHash:rule.tokenHash,visitId:visitIdOfV2(req),contactId:decision.contactId});
    await sendAttachment(res,storageFactory(),file,beat.title);return true;
+  }
+  // The same form as the guest page, for a signed-in person who came through a link.
+  if(parts.length===3&&parts[2]==='contact'&&req.method==='POST'){
+   const body=await readBody(req),ownerId=body?.ownerId,kind=body?.kind,projectId=typeof body?.projectId==='string'?body.projectId.toLowerCase():'';
+   if(!validOwner(ownerId)||(kind!=='beat'&&kind!=='pack')||!uuid.test(projectId)){send(res,400,{error:'Invalid project'});return true;}
+   const project={ownerId,kind:kind as ProjectKindV2,projectId};
+   const rule=await ownedProject(pool,ownerId,project.kind,projectId)?await appDownloadsV2(pool,project,owner,[]):null;
+   if(!rule){send(res,404,{error:'Project not found'});return true;}
+   const out=await createShareContactV2(pool,{...project,access:rule.access,tokenHash:rule.tokenHash},{visitor:'account '+owner,link:[ownerId,kind,projectId].join(' ')},body);
+   send(res,out.status,out.data);return true;
   }
   send(res,404,{error:'Not found'});return true;
  }
@@ -514,6 +579,15 @@ export async function handleProjectSharing(req:IncomingMessage,res:ServerRespons
  if(parts.length===5&&parts[4]==='listens'&&req.method==='GET'){
   if(!await ownedProject(pool,owner,kind,id)){send(res,404,{error:'Project not found'});return true;}
   send(res,200,await readShareListensV2(pool,{ownerId:owner,kind,projectId:id}));return true;
+ }
+ // T200: names and e-mails left before a download. Only the owner, only on request.
+ if(parts[4]==='contacts'&&(parts.length===5&&['GET','DELETE'].includes(req.method||'')||parts.length===6&&/^[1-9]\d{0,17}$/.test(parts[5])&&req.method==='DELETE')){
+  if(!await ownedProject(pool,owner,kind,id)){send(res,404,{error:'Project not found'});return true;}
+  const project={ownerId:owner,kind,projectId:id};
+  if(req.method==='GET'){send(res,200,await readShareContactsV2(pool,project));return true;}
+  const deleted=await deleteShareContactsV2(pool,project,parts[5]??null);
+  if(parts[5]&&!deleted){send(res,404,{error:'Contact not found'});return true;}
+  send(res,200,{ok:true,deleted});return true;
  }
  if(parts.length===5&&parts[4]==='people'&&req.method==='POST'){
   const body=await readBody(req);

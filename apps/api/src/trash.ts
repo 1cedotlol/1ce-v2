@@ -88,6 +88,7 @@ export async function purgeTrashMetadata(db:QueryableV2,owner:number):Promise<{r
   for(const statement of [
    'DELETE FROM library_folder_items WHERE user_id=$1 AND project_id=ANY($2::uuid[])',
    'DELETE FROM v2_share_events WHERE owner_id=$1 AND (project_id=ANY($2::uuid[]) OR beat_id=ANY($2::uuid[]))',
+   'DELETE FROM v2_share_contacts WHERE owner_id=$1 AND project_id=ANY($2::uuid[])',
    'DELETE FROM v2_track_comments WHERE owner_id=$1 AND (project_id=ANY($2::uuid[]) OR beat_id=ANY($2::uuid[]))',
    'DELETE FROM v2_project_share_track_downloads WHERE owner_id=$1 AND (pack_id=ANY($2::uuid[]) OR beat_id=ANY($2::uuid[]))',
    'DELETE FROM v2_project_likes WHERE owner_id=$1 AND project_id=ANY($2::uuid[])',
