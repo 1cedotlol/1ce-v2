@@ -249,14 +249,18 @@
  color: #fff; border-color: var(--1ce-accent-9c83d6); background: var(--1ce-n-261e34);
 }
 .onece-multi-destination-more:disabled { opacity: .45; cursor: not-allowed; }
-/* T194: allow 1CE Desktop to read the Instagram DMs, under the Instagram row. */
-.onece-multi-destination-messages {
- display: flex; align-items: center; justify-content: space-between; gap: 8px;
- min-height: 32px; padding: 0 0 6px 62px;
- font-size: 11px; color: var(--1ce-n-a99eb9);
+/* T197: optional choice that opens under the Instagram row after Connect. */
+.onece-multi-destination-messages { display: flex; align-items: center; gap: 8px; padding: 2px 0 8px 29px; }
+.onece-multi-destination-messages > button[role="checkbox"] {
+ display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0;
+ padding: 6px 8px; border: 0; border-radius: 8px;
+ background: transparent; color: var(--1ce-n-d9d1e4); font: inherit; font-size: 11.5px; line-height: 1.35; text-align: left; cursor: pointer;
 }
-.onece-multi-destination-messages small { font-size: 10px; }
-.onece-multi-destination-messages span { display: inline-flex; align-items: center; gap: 5px; padding-right: 10px; white-space: nowrap; }
+.onece-multi-destination-messages > button[role="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
+.onece-multi-destination-messages small { display: block; margin-top: 2px; font-size: 10px; color: var(--1ce-n-a99eb9); }
+.onece-multi-destination-messages [aria-checked="true"] > .onece-multi-checkbox {
+ background: var(--1ce-accent); color: var(--1ce-n-170e29); border-color: var(--1ce-accent);
+}
 .onece-multi-youtube-formats {
  display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px;
  padding: 6px 6px 10px 29px;
