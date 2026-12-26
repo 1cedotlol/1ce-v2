@@ -55,6 +55,12 @@ export const backgroundShift=(value:unknown)=>typeof value==='number'&&Number.is
 export const videoElementIds:VideoElementId[]=['cover','art','title','info','wave','credit'];
 export const elementLabels:Record<VideoElementId,string>={cover:'Cover',art:'Template',title:'Title',info:'BPM and key',wave:'Waveform',credit:'Credits'};
 export const optionalVideoElementIds:OptionalVideoElementId[]=['title','info','wave','credit'];
+/** What the editor opens with, and what Reset goes back to. */
+export type VideoLook=Pick<VideoEditorState,'layout'|'background'>&{hidden:OptionalVideoElementId[]};
+/** "Make video" on a beat: title, BPM, waveform and credits over a dimmed cover. */
+export const beatVideoLook:VideoLook={layout:defaultLayout,background:defaultBackground,hidden:[]};
+/** T209: 1CE Upload opened by itself: only the chosen media; the user turns on what they want. */
+export const emptyVideoLook:VideoLook={layout:defaultLayout,background:{...defaultBackground,dim:0},hidden:optionalVideoElementIds};
 /** False when the element is turned off (preview, PNG and MP4 all follow it). */
 export const isVideoElementShown=(state:Pick<VideoEditorState,'hidden'>,id:VideoElementId)=>
  !(Array.isArray(state.hidden)&&state.hidden.includes(id as OptionalVideoElementId));
@@ -62,7 +68,7 @@ export const isVideoElementShown=(state:Pick<VideoEditorState,'hidden'>,id:Video
 const placementOf=(layout:VideoLayout,id:VideoElementId)=>layout[id]??defaultLayout[id];
 const sameLayout=(a:VideoLayout,b:VideoLayout)=>videoElementIds.every(id=>{const p=placementOf(a,id),q=placementOf(b,id);return p.x===q.x&&p.y===q.y&&p.scale===q.scale;});
 const clampPosition=(id:VideoElementId,value:number)=>id==='cover'?Math.max(-50,Math.min(150,value)):Math.max(3,Math.min(97,value));
-export const scaleLimits:Record<VideoElementId,[number,number]>={cover:[0.2,3],art:[0.3,1.85],title:[0.3,2.5],info:[0.4,3],wave:[0.3,1.25],credit:[0.4,3]};
+export const scaleLimits:Record<VideoElementId,[number,number]>={cover:[0.2,3.2],art:[0.3,1.85],title:[0.3,2.5],info:[0.4,3],wave:[0.3,1.25],credit:[0.4,3]};
 const clampScale=(id:VideoElementId,value:number)=>Math.round(Math.max(scaleLimits[id][0],Math.min(scaleLimits[id][1],value))*100)/100;
 export const videoFonts:{id:VideoFontId;label:string;family:string}[]=[
  {id:'script',label:'Pinyon Script',family:"'Pinyon Script', cursive"},
@@ -159,6 +165,8 @@ type EditorProps={
  onBackgroundFile:(file:File|null)=>void;
  /** Replaces the front image or video (same as the Media picker). */
  onFrontFile:(file:File)=>void;
+ /** Look restored by Reset. */
+ opening:VideoLook;
 };
 
 const mediaAccept='image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm';
@@ -179,7 +187,7 @@ function MediaPicker({label,file,onFile,onRemove}:{label:string;file:File|null;o
  </div>;
 }
 
-export function VideoEditorPanel({audioFile,audioUrl,state,onChange,onPlayback,onWaveform,hasCover,selected,onSelect,onClose,cover,keepSegment,videoStart,backgroundFile,onBackgroundFile,onFrontFile}:EditorProps){
+export function VideoEditorPanel({audioFile,audioUrl,state,onChange,onPlayback,onWaveform,hasCover,selected,onSelect,onClose,cover,keepSegment,videoStart,backgroundFile,onBackgroundFile,onFrontFile,opening}:EditorProps){
  const coverIsVideo=isVideoFile(cover);
  const audioIsVideo=coverIsVideo&&audioFile===cover;
  const [recording,setRecording]=useState<{progress:number;error:string}|null>(null);
@@ -244,8 +252,9 @@ export function VideoEditorPanel({audioFile,audioUrl,state,onChange,onPlayback,o
  return <div className="onece-multi-panel onece-video-editor">
   <div className="onece-video-heading">
    <h2>Video 9:16</h2>
-   <button type="button" className="onece-video-reset" onClick={()=>onChange({layout:defaultLayout,background:defaultBackground,hidden:[]})}
-    disabled={sameLayout(state.layout,defaultLayout)&&sameBackground(state.background,defaultBackground)&&!state.hidden?.length}><RotateCcw size={13}/> Reset</button>
+   <button type="button" className="onece-video-reset" onClick={()=>onChange(opening)}
+    disabled={sameLayout(state.layout,opening.layout)&&sameBackground(state.background,opening.background)&&
+     optionalVideoElementIds.every(id=>isVideoElementShown(state,id)===isVideoElementShown(opening,id))}><RotateCcw size={13}/> Reset</button>
    <button type="button" className="onece-video-close" onClick={onClose} aria-label="Close video editor" title="Close"><X size={16}/></button>
   </div>
   <p className="onece-video-hint"><Move size={14}/> On the preview, drag any element, the {coverIsVideo?'video':'cover'} or the background to move it. Drag the corner, scroll, or use Size to resize.</p>
@@ -470,8 +479,8 @@ function SegmentTrimmer({analysis,audioUrl,start,length,onStart,onSuggest,onPlay
 
 
 
-const titleText=(state:VideoEditorState,fallback:string)=>{
- const name=state.beatName.trim()||fallback;
+const titleText=(state:VideoEditorState)=>{
+ const name=state.beatName.trim()||'Title';
  return state.font==='script'?name.charAt(0).toUpperCase()+name.slice(1).toLowerCase():name;
 };
 const infoText=(state:VideoEditorState)=>[state.bpm&&state.bpm+' BPM',state.musicalKey].filter(Boolean).join('  ·  ');
@@ -479,8 +488,15 @@ const WAVE_BARS=48;
 const waveBars=(peaks:number[])=>peaks.length?
  Array.from({length:WAVE_BARS},(_,i)=>peaks[Math.floor(i*peaks.length/WAVE_BARS)]||0.1):
  Array.from({length:WAVE_BARS},(_,i)=>0.35+0.25*Math.sin(i*0.9));
-/** Width of the cover in % of the frame width, for an image of this aspect ratio. */
-const coverWidthPercent=(aspect:number,scale:number)=>Math.max(100,aspect*16/9*100)*scale;
+/** Nothing to draw yet: no media, no template, no element with content, plain black. */
+export const isVideoFrameEmpty=(state:VideoEditorState,hasFront:boolean,hasBackground:boolean)=>
+ !hasFront&&!(hasBackground&&state.background.mode==='media')&&state.background.color===defaultBackground.color&&
+ !normalizeVideoArtV2(state.art).template&&!isVideoElementShown(state,'title')&&!isVideoElementShown(state,'wave')&&
+ !(infoText(state)&&isVideoElementShown(state,'info'))&&!(state.credit&&isVideoElementShown(state,'credit'));
+/** Width of the front media in % of the frame width. At 100% an image fills the frame
+ * and a clip is shown whole (T209). */
+const coverWidthPercent=(aspect:number,scale:number,video:boolean)=>
+ (video?Math.min(100,aspect*16/9*100):Math.max(100,aspect*16/9*100))*scale;
 
 type FrameDrawer={
  draw:(g:CanvasRenderingContext2D,levels:number[])=>void;
@@ -504,8 +520,10 @@ async function loadBaseLayer(file:File):Promise<BaseLayer>{
  const dispose=()=>{video.pause();video.removeAttribute('src');video.load();URL.revokeObjectURL(url);};
  try{
   await new Promise<void>((resolve,reject)=>{
-   video.onloadeddata=()=>resolve();
-   video.onerror=()=>reject(Error('Unable to read this video in the browser.'));
+   const unreadable=()=>reject(Error('Unable to read this video in the browser.'));
+   // Only the sound was decoded when there is no picture size.
+   video.onloadeddata=()=>video.videoWidth?resolve():unreadable();
+   video.onerror=unreadable;
   });
  }catch(error){dispose();throw error;}
  return {source:video,width:video.videoWidth,height:video.videoHeight,video,dispose};
@@ -522,7 +540,7 @@ function seekVideo(video:HTMLVideoElement,time:number){
 async function prepareFrameDrawer(state:VideoEditorState,cover:File|null,backgroundFile:File|null=null):Promise<FrameDrawer>{
  const W=1080,H=1920;
  const font=videoFonts.find(item=>item.id===state.font)||videoFonts[0];
- const title=titleText(state,'Beat');
+ const title=titleText(state);
  const titleFont=(size:number)=>(state.font==='inter'?'600 ':'400 ')+size+'px '+font.family;
  await document.fonts.load(titleFont(200));
  const base=cover?await loadBaseLayer(cover):null;
@@ -565,9 +583,9 @@ async function prepareFrameDrawer(state:VideoEditorState,cover:File|null,backgro
    }
   }
   if(base){
-   const {source,width,height}=base;
+   const {source,width,height,video}=base;
    const aspect=width/height;
-   const w=coverWidthPercent(aspect,layout.cover.scale)/100*W,h=w/aspect;
+   const w=coverWidthPercent(aspect,layout.cover.scale,!!video)/100*W,h=w/aspect;
    const x=layout.cover.x/100*W-w/2,y=layout.cover.y/100*H-h/2;
    g.drawImage(source,x,y,w,h);
    g.fillStyle='rgba(0,0,0,'+background.dim/100+')';g.fillRect(x,y,w,h);
@@ -694,6 +712,9 @@ export async function recordTemplateVideo(state:VideoEditorState,cover:File|null
 type Gesture={id:VideoElementId;kind:'move'|'resize';x:number;y:number;from:VideoPlacement;distance:number}|
  {id:'background';kind:'move';x:number;y:number;from:{x:number;y:number}};
 
+/** Shown in place of a file this browser cannot decode, instead of an empty frame (T209). */
+export const UnreadableMedia=()=><p className="onece-video-unreadable" role="alert">This browser cannot read this file. Try an MP4 (H.264) video, or a PNG, JPG or WEBP image.</p>;
+
 /** Live 9:16 editor: drag to move, corner/scroll to resize, arrows and +/- from the keyboard. */
 export function VideoTemplatePreview({state,coverUrl,peaks,progress,selected,onSelect,onLayout,onBackground,coverIsVideo=false,videoStart=0,backgroundUrl='',backgroundIsVideo=false}:{
  state:VideoEditorState;coverUrl:string;peaks:number[];progress:number|null;
@@ -714,6 +735,8 @@ export function VideoTemplatePreview({state,coverUrl,peaks,progress,selected,onS
  const [backRatio,setBackRatio]=useState<{url:string;ratio:number}|null>(null);
  const ratio=backRatio&&backRatio.url===back.url?backRatio.ratio:0;
  const measureBack=(width:number,height:number)=>{if(width>0&&height>0)setBackRatio({url:back.url,ratio:width/height});};
+ // Address of the file the browser could not decode; a new file clears it.
+ const [unreadable,setUnreadable]=useState('');
  // Clips follow the segment player: still on the first frame, playing with the segment.
  useEffect(()=>{
   const clips:[HTMLVideoElement|null,number][]=[[coverIsVideo?clip.current:null,videoStart],[back.video?blurClip.current:null,back.start]];
@@ -839,26 +862,26 @@ export function VideoTemplatePreview({state,coverUrl,peaks,progress,selected,onS
   style={{background:state.background.color}} aria-label="Video editor preview"
   onPointerDown={event=>{if(event.target===event.currentTarget)onSelect(null);}}
   onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
-  {back.url&&(back.video?
+  {back.url&&unreadable!==back.url&&(back.video?
    <video key={back.url} ref={blurClip} className="onece-video-blur" style={backStyle} src={back.url} muted playsInline loop preload="auto"
-    onPointerDown={startBackground}
-    onLoadedMetadata={event=>{const media=event.currentTarget;measureBack(media.videoWidth,media.videoHeight);media.currentTime=clipTime(media.duration,back.start,0);}}/>:
-   <img key={back.url} className="onece-video-blur" style={backStyle} src={back.url} alt="" draggable={false} onPointerDown={startBackground}
+    onPointerDown={startBackground} onError={()=>setUnreadable(back.url)}
+    onLoadedMetadata={event=>{const media=event.currentTarget;if(!media.videoWidth)setUnreadable(back.url);measureBack(media.videoWidth,media.videoHeight);media.currentTime=clipTime(media.duration,back.start,0);}}/>:
+   <img key={back.url} className="onece-video-blur" style={backStyle} src={back.url} alt="" draggable={false} onPointerDown={startBackground} onError={()=>setUnreadable(back.url)}
     onLoad={event=>measureBack(event.currentTarget.naturalWidth,event.currentTarget.naturalHeight)}/>)}
-  {coverUrl&&element('cover',<>
-   {coverIsVideo?<video ref={clip} src={coverUrl} muted playsInline loop preload="auto" onLoadedMetadata={event=>{
-    const video=event.currentTarget;if(video.videoHeight)setAspect(video.videoWidth/video.videoHeight);
+  {coverUrl&&unreadable!==coverUrl&&element('cover',<>
+   {coverIsVideo?<video ref={clip} src={coverUrl} muted playsInline loop preload="auto" onError={()=>setUnreadable(coverUrl)} onLoadedMetadata={event=>{
+    const video=event.currentTarget;if(video.videoHeight)setAspect(video.videoWidth/video.videoHeight);else setUnreadable(coverUrl);
     atStart(event);
    }}/>:
-   <img src={coverUrl} alt="" draggable={false} onLoad={event=>{
+   <img src={coverUrl} alt="" draggable={false} onError={()=>setUnreadable(coverUrl)} onLoad={event=>{
     const image=event.currentTarget;if(image.naturalHeight)setAspect(image.naturalWidth/image.naturalHeight);
    }}/>}
    <span className="onece-video-dim" style={{opacity:state.background.dim/100}}/>
-  </>,{width:coverWidthPercent(aspect,state.layout.cover.scale)+'%'})}
+  </>,{width:coverWidthPercent(aspect,state.layout.cover.scale,coverIsVideo)+'%'})}
   {artOptions&&element('art',<CoverTemplateV2 {...artOptions} playing={progress!==null}/>,
    {width:VIDEO_ART_WIDTH_V2*placementOf(state.layout,'art').scale+'%'})}
   {snapped&&<span className="onece-video-guide" aria-hidden="true"/>}
-  {shown('title')&&element('title',<strong style={{fontFamily:font.family}} data-font={state.font}>{titleText(state,'Title')}</strong>)}
+  {shown('title')&&element('title',<strong style={{fontFamily:font.family}} data-font={state.font}>{titleText(state)}</strong>)}
   {info&&shown('info')&&element('info',<span>{info}</span>)}
   {shown('wave')&&element('wave',<span className="onece-video-wave" aria-hidden="true">
    {bars.map((peak,n)=><i key={n} style={{
@@ -868,5 +891,6 @@ export function VideoTemplatePreview({state,coverUrl,peaks,progress,selected,onS
    }}/>)}
   </span>)}
   {state.credit&&shown('credit')&&element('credit',<span>{state.credit}</span>)}
+  {unreadable&&(unreadable===coverUrl||unreadable===back.url)&&<UnreadableMedia/>}
  </div>;
 }
