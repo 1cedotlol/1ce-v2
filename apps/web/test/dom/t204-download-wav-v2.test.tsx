@@ -6,6 +6,7 @@ import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/reac
 import {MemoryRouter} from 'react-router-dom';
 import LibraryItemsV2 from '../../src/library-items-v2';
 import PublicProfileV2 from '../../src/public-profile-v2';
+import BeatWaveToolsV2 from '../../src/beat-wave-tools-v2';
 import {ProjectCoverCacheProviderV2} from '../../src/project-cover-v2';
 import {ProjectFlagsProviderV2} from '../../src/project-flags-v2';
 import {ProjectMergeDragProviderV2} from '../../src/project-merge-drag-v2';
@@ -107,6 +108,36 @@ describe('Download WAV',()=>{
   await openMenu(profileBeat);
   expect(item('Download MP3')).toBeTruthy();
   expect(item('Download WAV')).toBeNull();
+  expect(calls).not.toContain(FILES+'beat/'+BEAT_ID);
+ });
+});
+
+describe('Trim confirmation',()=>{
+ const line=/The WAV of this beat is also removed from 1CE/;
+ const tools=(owner=true)=>render(<BeatWaveToolsV2 beat={{id:BEAT_ID,title:'Night Drive',owner_id:OWNER,audio_file_id:MP3}} trackKey="7:101" owner={owner} viewerId={OWNER}
+  bars={[.5]} elapsed={0} duration={60} audioRef={{current:null}} loop={{key:'7:101',start:10,end:20,on:true}} onLoop={vi.fn()} onReplaced={vi.fn()}/>);
+
+ it('says that the WAV goes too, only when the beat has one',async()=>{
+  const {calls}=serveApi({current:WAV});
+  tools();
+  fireEvent.click(screen.getByRole('button',{name:'Trim'}));
+  expect(await screen.findByText(line)).toBeTruthy();
+  expect(calls.filter(path=>path===FILES+'beat/'+BEAT_ID)).toHaveLength(1);
+  cleanup();
+  const none=serveApi({current:null});
+  tools();
+  fireEvent.click(screen.getByRole('button',{name:'Trim'}));
+  await waitFor(()=>expect(none.calls).toContain(FILES+'beat/'+BEAT_ID));
+  await act(async()=>{});
+  expect(screen.getByRole('alertdialog',{name:'Trim audio'}).textContent).toMatch(/can't be undone\.$|can't be undone\.Trim/);
+  expect(screen.queryByText(line)).toBeNull();
+ });
+
+ it('does not read the files of a beat that is not yours',async()=>{
+  const {calls}=serveApi({current:WAV});
+  tools(false);
+  await act(async()=>{});
+  expect(screen.queryByRole('button',{name:'Trim'})).toBeNull();
   expect(calls).not.toContain(FILES+'beat/'+BEAT_ID);
  });
 });
