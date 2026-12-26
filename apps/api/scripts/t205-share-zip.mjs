@@ -1,6 +1,6 @@
 // T205 one download for a whole share link: the compiled route over HTTP with a
 // disposable PostgreSQL and a storage made of memory. What the file holds, who
-// is refused, that a WAV never leaves, and what the owner sees counted.
+// is refused, that a WAV never leaves (its MP3 copy does), and what the owner sees counted.
 // Only runs against a throwaway database:
 //  - CI: S2_TEST_DATABASE_URL (localhost, onece_s2_ci); a fresh onece_t205_ci is created.
 //  - Local: T205_LOCAL_DATABASE_URL (localhost) pointing at an EMPTY database.
@@ -42,6 +42,7 @@ for(const name of readdirSync(migrations).filter(name=>/^\d{3}_.*\.sql$/.test(na
 
 const WEB='https://web.t205.invalid';
 process.env.WEB_ORIGIN=WEB;
+process.env.FFMPEG_PATH='t205-no-converter'; // a WAV without a saved copy cannot be converted here
 const {handleProjectSharing,hashSharePasswordV2}=await import('../dist/project-sharing.js');
 const {handlePrivateLibraryMetadataRead}=await import('../dist/library-read-metadata.js');
 
@@ -50,9 +51,10 @@ const eq=(actual,expected,message)=>{checks++;assert.equal(actual,expected,messa
 const same=(actual,expected,message)=>{checks++;assert.deepEqual(actual,expected,message);};
 
 // ---------- Seed ----------
-const objects=new Map();let reads=0,open=0;
+const objects=new Map();let reads=0,open=0,hold=null;
 const storage={bucket:'t205',s3:{async send(command){
  const bytes=objects.get(command.input.Key);reads++;
+ if(hold?.key===command.input.Key)await hold.until;
  if(!bytes)throw Error('NoSuchKey');
  open++;
  return {Body:Readable.from((async function*(){try{for(let at=0;at<bytes.length;at+=65536)yield bytes.subarray(at,at+65536);}finally{open--;}})(),{objectMode:false})};
@@ -85,13 +87,18 @@ async function settings(kind,id,values){
   [owner,kind,id,row.link_active,row.password_hash,row.password_version,row.downloads,row.download_access]);
 }
 const night=await beat('Night Drive'),moon=await beat('Coração: lua 🌙',{bytes:randomBytes(300_001)}),master=await beat('Master',{ext:'wav'});
+// A WAV with its MP3 copy already made (T206), and one that cannot be converted.
+const copy={key:`users/${owner}/assets/audio/verified/${randomUUID()}.mp3`,bytes:randomBytes(90_000)};
+objects.set(copy.key,copy.bytes);
+await db.query('INSERT INTO library_public_mp3s(audio_file_id,user_id,object_key,byte_size) SELECT audio_file_id,user_id,$2,$3 FROM library_beats WHERE id=$1',[master.id,copy.key,copy.bytes.length]);
+const broken=await beat('Broken',{ext:'wav'});
 const winter=await pack('Winter / Loops',[night,master,moon]);
 const token=await link('pack',winter);
 
 let viewer=null;
 const server=createServer((req,res)=>{
  const {pathname}=new URL(req.url,'http://localhost');
- handleProjectSharing(req,res,pathname,db,async()=>viewer===null?null:{id:viewer},{storageFactory:()=>storage})
+ handleProjectSharing(req,res,pathname,db,async()=>viewer===null?null:{id:viewer},{storageFactory:()=>storage,mp3WaitMs:300})
   .catch(()=>{if(res.headersSent)res.destroy();else{res.writeHead(503);res.end('{}');}});
 });
 await new Promise(done=>server.listen(0,'127.0.0.1',done));
@@ -107,7 +114,7 @@ const downloads=async()=>(await db.query("SELECT beat_id,token_hash FROM v2_shar
 
 // ---------- The ZIP ----------
 const check=await get(token,'?check=1');
-same(check.json,{kind:'pack',fileName:'Winter Loops.zip',size:check.json?.size,tracks:2,skipped:{downloadsOff:0,wavOnly:1}});
+same(check.json,{kind:'pack',fileName:'Winter Loops.zip',size:check.json?.size,tracks:3,skipped:{downloadsOff:0,noMp3:0}});
 eq(reads,0,'a check opens no file');eq((await downloads()).length,0,'and counts nothing');
 const zip=await get(token);
 eq(zip.status,200);
@@ -121,22 +128,24 @@ for(let at=zip.bytes.readUInt32LE(zip.bytes.length-6);zip.bytes.readUInt32LE(at)
  names.push(zip.bytes.toString('utf8',at+46,at+46+nameSize));bodies.push(sha(zip.bytes.subarray(start,start+size).toString('hex')));
  at+=46+nameSize;
 }
-same(names,['01 Night Drive.mp3','02 Coração lua 🌙.mp3'],'pack order, names a phone can save');
-same(bodies,[night,moon].map(item=>sha(item.bytes.toString('hex'))),'the same bytes, and no WAV');
-same(await downloads(),[night,moon].map(item=>({beat_id:item.id,token_hash:sha(token)})),'one download per track, on this link');
+same(names,['01 Night Drive.mp3','02 Master.mp3','03 Coração lua 🌙.mp3'],'pack order, names a phone can save');
+same(bodies,[night,copy,moon].map(item=>sha(item.bytes.toString('hex'))),'the same bytes, and the copy instead of the WAV');
+same(await downloads(),[night,master,moon].map(item=>({beat_id:item.id,token_hash:sha(token)})),'one download per track, on this link');
 if(process.env.T205_SAVE_ZIP)writeFileSync(process.env.T205_SAVE_ZIP,zip.bytes);
 await get(token,'',{...BROWSER,'User-Agent':'WhatsApp/2.24'});
-eq((await downloads()).length,2,'a link preview is not a download');
+eq((await downloads()).length,3,'a link preview is not a download');
 viewer=owner;await get(token);viewer=null;
-eq((await downloads()).length,2,'nor is the owner');
+eq((await downloads()).length,3,'nor is the owner');
 eq(open,0,'every storage read is closed');
 
 // ---------- One beat ----------
 const single=await get(await link('beat',night.id));
 eq(single.headers.get('content-type'),'audio/mpeg');eq(sha(single.bytes.toString('hex')),sha(night.bytes.toString('hex')));
 eq(single.headers.get('content-disposition').includes('"Night Drive.mp3"'),true);
-const lone=await get(await link('pack',await pack('One',[moon,master])),'?check=1');
-eq(lone.json.fileName,'Coração lua 🌙.mp3','a pack with one MP3 needs no ZIP');
+const lone=await get(await link('pack',await pack('One',[moon,broken])),'?check=1');
+same([lone.json.fileName,lone.json.skipped.noMp3],['Coração lua 🌙.mp3',1],'a pack with one MP3 needs no ZIP, and a WAV without a copy is reported');
+const converted=await get(await link('beat',master.id));
+same([converted.headers.get('content-type'),converted.bytes.equals(copy.bytes)],['audio/mpeg',true],'a beat that only has a WAV gives its MP3 copy');
 
 // ---------- Refused: a person goes to the page, the app gets a code ----------
 async function refused(shared,status,code,query=''){
@@ -145,8 +154,12 @@ async function refused(shared,status,code,query=''){
  const person=await get(shared,query);
  same([person.status,person.headers.get('location'),person.bytes.length],[303,`${WEB}/shared/${shared}`,0],code);
 }
+await refused(await link('beat',broken.id),409,'share_no_mp3');
+const slow=await beat('Slow',{ext:'wav'}),slowLink=await link('beat',slow.id);
+let release;hold={key:slow.key,until:new Promise(done=>{release=done;})};
+await refused(slowLink,503,'share_preparing');
+release();hold=null;
 const quiet=reads;
-await refused(await link('beat',master.id),409,'share_no_mp3');
 await refused(randomBytes(32).toString('base64url'),404,'share_not_found');
 same([(await get('short')).status,(await get('short')).headers.get('location')],[404,null],'a broken address is never sent back');
 await settings('pack',winter,{link_active:false});await refused(token,404,'share_not_found');
@@ -163,7 +176,7 @@ eq((await get(token,'?k='+key+'&check=1')).status,200,'after the password');
 eq(reads,quiet,'a refused link reads nothing');
 await settings('pack',winter,{downloads:'custom'});
 await db.query('INSERT INTO v2_project_share_track_downloads(owner_id,pack_id,beat_id,allowed) VALUES($1,$2,$3,false)',[owner,winter,moon.id]);
-same((await get(token,'?check=1')).json.skipped,{downloadsOff:1,wavOnly:1});
+same((await get(token,'?check=1')).json.skipped,{downloadsOff:1,noMp3:0});
 await db.query('UPDATE library_packs SET deleted_at=now() WHERE id=$1',[winter]);
 await refused(token,404,'share_not_found');
 await db.query('UPDATE library_packs SET deleted_at=NULL WHERE id=$1',[winter]);
@@ -176,7 +189,7 @@ await assert.rejects(get(token),'a track that changed cuts the connection: never
 objects.set(moon.key,moon.bytes);
 const kept=objects.get(night.key);objects.delete(night.key);
 eq((await get(token)).status,503,'a storage error before the first byte is an error');
-eq((await downloads()).length,counted+2,'which is not counted');
+eq((await downloads()).length,counted+3,'which is not counted');
 objects.set(night.key,kept);
 // Big enough not to fit in the network buffers: the server is still sending when the person leaves.
 const big=await link('pack',await pack('Big',[await beat('Big A',{bytes:Buffer.alloc(60_000_000,1)}),await beat('Big B',{bytes:Buffer.alloc(60_000_000,2)})]));

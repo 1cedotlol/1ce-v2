@@ -12,6 +12,7 @@ import {deleteOwnShareContactV2} from './share-download-access.js';
 import {sendJson as send,readJsonObject} from './http.js';
 import {checkPublishSongs} from './song-tracks.js';
 import {r2Storage} from './storage.js';
+import {publicMp3,sendMp3Unavailable,warmPublicMp3s} from './public-audio.js';
 // 1CE v2 public profile catalog and public saves. Metadata only; R2 objects are never duplicated.
 // HTTP routing narrows the kind before calling the typed playback resolver.
 const isProjectKindV2=(value:string):value is ProjectKindV2=>value==='beat'||value==='pack';
@@ -86,8 +87,10 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
   if(!file){send(res,404,{error:'Audio not found'});return true;}
   const cfg=r2Storage();
   if(!cfg){send(res,503,{error:'Storage unavailable'});return true;}
-  const {s3}=cfg;
-  await streamAuthorizedAudio(req,res,{file,s3,bucket:cfg.bucket});return true;
+  // T206: only the owner hears the original; everyone else gets MP3.
+  const playable=String(user?.id)===owner?file:await publicMp3(pool,cfg,Number(owner),Number(fileId),file);
+  if(!playable){sendMp3Unavailable(res);return true;}
+  await streamAuthorizedAudio(req,res,{file:playable,s3:cfg.s3,bucket:cfg.bucket});return true;
  }
  if(parts.length===6&&parts[2]==='play'&&/^\d+$/.test(parts[3])&&isProjectKindV2(parts[4])&&uuid.test(parts[5])&&req.method==='GET'){
   const project=await resolvePlayableProject(pool,{ownerId:parts[3],viewerId:user?.id,kind:parts[4],projectId:parts[5]});
@@ -99,6 +102,7 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
   ]);
   // T200: null = download as before (own, published or saved). Otherwise the app uses /api/activity/download.
   const downloads=rule&&!rule.published?{access:rule.access}:null;
+  if(user?.id!==project.owner_id)void warmPublicMp3s(pool,r2Storage(),project.owner_id,project.tracks.map(track=>track.audio_file_id));
   send(res,200,{project:{...project,downloads,cover_style:styles.project,tracks:project.tracks.map(track=>({...track,...(downloads?{download:rule?.tracks[track.id]===true}:{}),cover_style:styles.tracks.get(track.id)??null}))}});return true;
  }
  if(parts.length===5&&parts[2]==='cover'&&/^\d+$/.test(parts[3])&&/^\d+$/.test(parts[4])&&req.method==='GET'){
@@ -134,6 +138,7 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
    pool.query('SELECT name,username FROM account_users WHERE id=$1',[access.ownerId])
   ]);
   await recordShareOpenV2(pool,access,user?.id??null,req);
+  void warmPublicMp3s(pool,r2Storage(),access.ownerId,project.tracks.map(track=>track.audio_file_id));
   send(res,200,{
    project:{...project,cover_style:styles.project,tracks:project.tracks.map(track=>({...track,cover_style:styles.tracks.get(track.id)??null,download:downloads[track.id]===true}))},
    link:{downloads:access.settings.downloads,downloadAccess:access.settings.downloadAccess,comments:access.settings.comments,protected:!!access.settings.passwordHash,
@@ -172,7 +177,11 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
   const cfg=r2Storage();
   if(!cfg){send(res,503,{error:'Storage unavailable'});return true;}
   const {s3}=cfg;
-  if(kind==='audio'){await streamAuthorizedAudio(req,res,{file,s3,bucket:cfg.bucket});return true;}
+  if(kind==='audio'){
+   const mp3=await publicMp3(pool,cfg,share.access.ownerId,Number(fileId),file);
+   if(!mp3){sendMp3Unavailable(res);return true;}
+   await streamAuthorizedAudio(req,res,{file:mp3,s3,bucket:cfg.bucket});return true;
+  }
   const obj=await s3.send(new GetObjectCommand({Bucket:cfg.bucket,Key:file.object_key}));
   if(!isR2ReadableBody(obj.Body)){send(res,503,{error:'Storage unavailable'});return true;}
   res.writeHead(200,{'Content-Type':file.content_type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});

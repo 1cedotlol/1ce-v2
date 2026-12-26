@@ -50,6 +50,7 @@ Every feature handler re-checks authorization on the server. File IDs and projec
 - Each user's media lives under `users/<numeric-owner-id>/`. Signed staging uploads are verified (signature, size, hash, ETag) before promotion to immutable READY media.
 - No client-supplied object key may authorize deletion. `staging/` expires after 24 h by bucket lifecycle; nothing expires under `users/` or `verified/`.
 - Upload safety: ownership checks, media signature checks, size limits, hash dedup, completion leases, advisory locks and rate limits; fail closed on any mismatch.
+- **WAV is owner only:** any route that sends a track to someone else goes through `publicMp3` (`public-audio.ts`), which keeps one MP3 copy per WAV in `library_public_mp3s`. If the copy cannot be made the answer is 503, never the WAV; "Download all" leaves that track out and says so.
 - `apps/api/scripts/s2-orphan-audit.mjs` only **lists** orphan candidates; it is not a sweeper.
 
 ## 5. Trash contract

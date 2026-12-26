@@ -202,11 +202,16 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
  // T205: the server makes the file (one MP3, or a ZIP of MP3s). A file built in the page
  // may not be saved by the browser of a social app, and a phone has to hold it in memory.
  const downloadAll=():void=>void download('all',async signal=>{
-  const response=await fetch(sharedDownloadAllUrlV2(token,details,true),{credentials:'include',cache:'no-store',signal});
+  // Beats that only have a WAV are converted once: the server holds each answer while it works.
+  let response:Response;
+  for(let tries=1;;tries++){
+   response=await fetch(sharedDownloadAllUrlV2(token,details,true),{credentials:'include',cache:'no-store',signal});
+   if(response.status!==503||tries>=10||(await response.clone().json().catch(()=>null))?.code!=='share_preparing')break;
+  }
   if(!response.ok)throw await downloadFailureV2(response,details,'Unable to download');
-  const plan=await response.json().catch(()=>null),left=Number(plan?.skipped?.wavOnly)||0;
+  const plan=await response.json().catch(()=>null),left=Number(plan?.skipped?.noMp3)||0;
   followDownload(sharedDownloadAllUrlV2(token,details));
-  if(left)setPlayerError(left===1?'1 track has no MP3 and is not in the download.':left+' tracks have no MP3 and are not in the download.');
+  if(left)setPlayerError(left===1?'1 track could not be made into an MP3 and is not in the download.':left+' tracks could not be made into MP3s and are not in the download.');
  },downloadAll);
  const at=Math.max(0,Math.min(elapsed,duration||elapsed));
  const dockComments=link.comments&&current?{

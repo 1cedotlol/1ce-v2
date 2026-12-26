@@ -35,7 +35,7 @@ function serve(answer:(call:Call)=>Answer|undefined){
 }
 const file={body:new Uint8Array(8)};
 /** What `?check=1` says about the whole-link download (T205). */
-const plan=(wavOnly=0):Answer=>({body:{kind:'pack',fileName:'Summer Pack.zip',size:900,tracks:2-wavOnly,skipped:{downloadsOff:0,wavOnly}}});
+const plan=(noMp3=0):Answer=>({body:{kind:'pack',fileName:'Summer Pack.zip',size:900,tracks:2-noMp3,skipped:{downloadsOff:0,noMp3}}});
 /** A `contact` link: only the given key opens the downloads. */
 const contactServer=(valid:()=>string)=>serve(({method,path,query})=>
  method==='POST'&&path===SHARED+'/contact'?{status:201,body:{key:valid(),expiresAt:'2027-01-25T00:00:00Z'}}
@@ -172,7 +172,8 @@ describe('Guest page of the other modes',()=>{
  });
 
  it('lets the server make the file of Download all: nothing is built in the page (T205)',async()=>{
-  const calls=serve(({path})=>path===SHARED+'/download'?plan(1):undefined);
+  let asked=0;
+  const calls=serve(({path})=>path!==SHARED+'/download'?undefined:++asked===1?{status:503,body:{error:'The MP3s are being prepared. Try again in a minute.',code:'share_preparing'}}:plan(1));
   sessionStorage.setItem('onece:share-key:'+TOKEN,KEY);
   openGuest('free');
   fireEvent.click(button('Download all'));
@@ -180,9 +181,9 @@ describe('Guest page of the other modes',()=>{
   expect(followed()[0].pathname).toBe(SHARED+'/download');
   expect(followed()[0].searchParams.get('k')).toBe(KEY);
   expect(followed()[0].searchParams.get('v')).toMatch(/^[0-9a-f-]{36}$/);
-  expect(calls('GET',SHARED+'/download')).toHaveLength(1);
+  expect(calls('GET',SHARED+'/download')).toHaveLength(2);
   expect(saved()).toBe(0);
-  expect((await screen.findByRole('alert')).textContent).toBe('1 track has no MP3 and is not in the download.');
+  expect((await screen.findByRole('alert')).textContent).toBe('1 track could not be made into an MP3 and is not in the download.');
  });
 
  it('says why Download all is refused and stays on the page (T205)',async()=>{
