@@ -175,14 +175,14 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
  const sharedProjectOf=(project:PublicProject):ContactProjectV2=>({ownerId:project.owner_id,kind:project.kind,projectId:project.id});
  const askBeforeDownload=(project:PublicProject,refused:DownloadRefusedErrorV2,resume:()=>void)=>
   setDownloadGate(appDownloadGateV2(sharedProjectOf(project),refused.access,resume,user?.username?'@'+user.username:user?.name||undefined));
- const beginDownload=async(project:PublicProject)=>{
+ const beginDownload=async(project:PublicProject,wav=false)=>{
   if(downloadBusy)return;
   setMenu(null);setError('');setDownloadBusy(true);
   downloadRequest.current?.abort();
   const controller=new AbortController();downloadRequest.current=controller;
   try{
    if(ownerOf(project)){
-    await downloadOwnedProjectV2({kind:project.kind,id:project.id,title:project.title},controller.signal);
+    await downloadOwnedProjectV2({kind:project.kind,id:project.id,title:project.title,wav},controller.signal);
     return;
    }
    const manifest=await fetchPlayableProjectV2(project.owner_id,project.kind,project.id,controller.signal);
@@ -302,6 +302,7 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
    onShare={()=>void copyProjectLink(menu.project)}
    onQueue={onQueueProject?()=>{const project=menu.project;setMenu(null);onQueueProject(project.owner_id,project.kind,project.id)}:undefined}
    onDownload={downloadBusy?undefined:()=>void beginDownload(menu.project)}
+   onDownloadWav={downloadBusy||!ownerOf(menu.project)?undefined:()=>void beginDownload(menu.project,true)}
    onDeleteDetails={hasContactDetailsV2(sharedProjectOf(menu.project))?()=>{setDetailsProject(sharedProjectOf(menu.project));setMenu(null);}:undefined}
    onAction={action=>showProjectAction(action,menu.project)}/>}
   {downloadPicker&&<GlassDialogOverlayV2 className="onece-profile-download-overlay" onMouseDown={event=>{if(event.target===event.currentTarget&&!downloadBusy)setDownloadPicker(null);}}>

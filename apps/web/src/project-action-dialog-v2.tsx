@@ -8,7 +8,7 @@ import ProjectCoverV2 from './project-cover-v2';
 import {Check,Plus} from 'lucide-react';
 import {apiBase,apiFetch} from './api-client-v2';
 
-export type ContextProject={kind:'beat'|'pack';id:string;title:string;cover_file_id?:number|null;cover_style?:unknown;author?:string|null;track_type?:'beat'|'song';base_beat_id?:string|null;artist_name?:string|null};
+export type ContextProject={kind:'beat'|'pack';id:string;title:string;cover_file_id?:number|null;cover_style?:unknown;author?:string|null;track_type?:'beat'|'song';base_beat_id?:string|null;artist_name?:string|null;wav_file_id?:number|null};
 export type SongAction='song-add'|'mark-song'|'change-beat'|'mark-beat';
 export type ProjectAction='add'|'folder'|'edit'|'share'|'versions'|'rename'|'cover'|'stems'|'delete'|SongAction;
 export const isSongActionV2=(action:ProjectAction):action is SongAction=>action==='song-add'||action==='mark-song'||action==='change-beat'||action==='mark-beat';

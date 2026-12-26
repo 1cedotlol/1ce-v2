@@ -15,7 +15,7 @@ import type {PackImportV2} from './library-upload-v1';
 import {savedProjectKeyV2} from './project-identity-v2';
 import {createProjectShareLinkV2} from './project-requests-v2';
 import {fetchPlayableProjectV2,publicProjectLinkV2,downloadProjectTrackV2} from './public-project-actions-v2';
-import {downloadOwnedProjectV2} from './owner-download-v2';
+import {downloadOwnedProjectV2,type OwnedProjectV2} from './owner-download-v2';
 import {DownloadRefusedErrorV2,hasContactDetailsV2,type ContactProjectV2} from './share-contact-v2';
 import DownloadGateDialogV2,{appDownloadGateV2,DeleteDetailsDialogV2,type DownloadGateV2} from './share-download-gate-v2';
 import {appendDistinctQueueV2,tracksFromPlayableProjectV2} from './playback-queue-v2';
@@ -192,7 +192,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
   return()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',key);window.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',dismiss)};
  },[contextBeat,contextPack]);
 
- const downloadOwnerProject=async(project:{kind:'beat'|'pack';id:string;title:string})=>{
+ const downloadOwnerProject=async(project:OwnedProjectV2)=>{
   if(downloadBusy)return;
   setContextBeat(null);setContextPack(null);setActionError('');setDownloadBusy(true);
   const controller=new AbortController();downloadAbort.current=controller;
@@ -312,6 +312,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
   onSave={flagsStatus==='ready'||!userId?()=>void saveContextBeat(beat):undefined}
   onShare={()=>void shareContextBeat(beat)} onQueue={()=>addToQueue(beat)}
   onDownload={downloadBusy||beat.download===false?undefined:()=>void downloadContextBeat(beat,position.packId)}
+  onDownloadWav={downloadBusy||beat.owner_id!==userId?undefined:()=>void downloadOwnerProject({kind:'beat',id:beat.id,title:beat.title,wav:true})}
   onDeleteDetails={hasContactDetailsV2(sharedProjectOf(beat,position.packId))?()=>{setContextBeat(null);setDetailsProject(sharedProjectOf(beat,position.packId));}:undefined}
   onHomeVisibility={beat.owner_id===userId&&(position.packId?homeVisibility(beat)===false:beat.pack_count>0)?()=>void setHomeVisibility(beat,Boolean(position.packId)):undefined}
   homeVisible={homeVisibility(beat)}
