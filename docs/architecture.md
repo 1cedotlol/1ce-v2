@@ -13,7 +13,7 @@ This is the single current technical guide. It describes how the system works **
 
 | Area | Paths |
 | --- | --- |
-| Web routes and session entry | `apps/web/src/main.tsx` (`/`, `/login`, `/register`, `/app/*`, `/u/:id`, `/shared/:token`, `/send/:token`) |
+| Web routes and session entry | `apps/web/src/main.tsx` (`/`, `/login`, `/register`, `/app/*`, `/u/:id`, `/shared/:token`, `/send/:token`); `/d/:token/:beatId` redirects to one MP3 of a share link (`apps/web/vercel.json`) |
 | Workspace shell, Home, World | `workspace-v1.tsx`, `library-items-v2.tsx` (Home + persistent playback owner), `world-v2.tsx` |
 | Player | `player-dock-v2.tsx` (UI), `player-waveform-v2.ts` (owner-keyed waveform preload) |
 | Project data and actions | `library-home-api-v2.ts`, `project-read-v2.ts`, `project-context-menu-v2.tsx`, `project-cover-v2.tsx`, `data-refresh-v2.ts` |
@@ -24,6 +24,7 @@ This is the single current technical guide. It describes how the system works **
 | Shared API helpers | `http.ts` (`sendJson`, `readBodyBytes`, `readJsonObject`), `storage.ts` (`r2Storage`, the one reused R2 client), `migrations.ts` |
 | Private library | `library-files.ts` (facade), `library-read-metadata.ts`, `library-streaming.ts`, `upload-security.ts`, `upload-leases.ts`, `library-organization.ts` |
 | Projects, media, sharing | `project-actions.ts`, `project-media.ts`, `audio-stream.ts`, `project-sharing.ts`, `upload-portal.ts` |
+| E-mails from Pitch in 1CE Desktop | `gmail-connection.ts`, `pitch-emails.ts` (routes), `pitch-email-review.ts` (what would be sent), `pitch-email-worker.ts` (sending), `email-message.ts` (MIME) |
 | Profiles and social | `public-profiles.ts`, `profile-identity.ts`, `profile-follows.ts`, `profile-links.ts` |
 | Trash and R2 delete outbox | `trash.ts` |
 | Publishing (YouTube, Instagram, TikTok) | `publishing-api.ts`, `publication-queue.ts`, `publication-worker.ts`, `publication-renderer.ts`, `*-connection.ts`, `*-worker.ts` |
@@ -51,10 +52,18 @@ Every feature handler re-checks authorization on the server. File IDs and projec
 - No client-supplied object key may authorize deletion. `staging/` expires after 24 h by bucket lifecycle; nothing expires under `users/` or `verified/`.
 - Upload safety: ownership checks, media signature checks, size limits, hash dedup, completion leases, advisory locks and rate limits; fail closed on any mismatch.
 - **WAV is owner only:** any route that sends a track to someone else goes through `publicMp3` (`public-audio.ts`), which keeps one MP3 copy per WAV in `library_public_mp3s`. If the copy cannot be made the answer is 503, never the WAV.
-- **Share-link downloads** are addresses of the API that the browser opens (`GET /api/public/shared/:token/download/:beatId`, or `/download` for the pack as a ZIP of MP3s sent by `zip-stream.ts` without a temporary file). The page never builds the file, because phones lose it. `?check=1` applies every rule and counts nothing; the page asks it first to show the reason of a refusal.
+- **Share-link downloads** are addresses of the API that the browser opens (`GET /api/public/shared/:token/download/:beatId`, or `/download` for the pack as a ZIP of MP3s sent by `zip-stream.ts` without a temporary file). The page never builds the file, because phones lose it. `?check=1` applies every rule and counts nothing; the page asks it first to show the reason of a refusal. A person who opens the address itself and is refused goes to `/shared/:token`.
 - `apps/api/scripts/s2-orphan-audit.mjs` only **lists** orphan candidates; it is not a sweeper.
 
-## 5. Trash contract
+## 5. E-mails from Pitch
+
+- 1CE Desktop sends chosen beats from the user's **own Gmail** (`gmail.send` only: 1CE cannot read mail). The refresh token is sealed and never leaves the API. Closed until `GMAIL_REDIRECT_URI` is set, and then only for the accounts in `GMAIL_SEND_USERS`.
+- **Nothing leaves without a review:** sending needs the `revision` of what the person saw; any change in the beats, addresses, account or mode asks for a new review.
+- Loose MP3s, never a ZIP or a WAV. Above 20 MB encoded, the e-mail has one `/d/:token/:beatId` link per track, under the owner's own share settings.
+- **No duplicates:** the Desktop makes one id per review, and each address is claimed in the database before its message leaves. If Gmail's answer is lost the address becomes `unknown`, and only the person can ask for it again.
+- Limits: 10 addresses per e-mail, 50 addresses in 24 hours. E-mails are kept for 90 days.
+
+## 6. Trash contract
 
 - **Delete** soft-deletes a beat or pack, hides it everywhere and revokes publishing, saves, grants and share links. Restore window: 30 days. Restore does not republish or reinstate revoked grants.
 - **Pack cascade:** deleting a pack also trashes beats that exist only inside it; standalone or shared beats are kept. Restoring the pack revives only the beats it cascaded.
@@ -62,7 +71,7 @@ Every feature handler re-checks authorization on the server. File IDs and projec
 - R2 deletes run **after COMMIT** in bounded, leased batches with retry. A partial R2 failure is not success.
 - Never delete a whole `users/` prefix, another owner's object, `staging/`, an attached file or an unverified key. An R2 delete cannot be undone by a Git revert, SQL rollback or older deploy.
 
-## 6. Auth, configuration and health
+## 7. Auth, configuration and health
 
 - The database has a daily, restore-tested copy in a separate private R2 bucket. Schedule, retention and restore steps: `ops/db-backup/README.md`.
 - Secrets live only in Railway/Vercel settings, never in Git or frontend code. Copy variable **names** from `apps/*/.env.example`.
@@ -70,13 +79,13 @@ Every feature handler re-checks authorization on the server. File IDs and projec
 - `GET /health` → `200 {"ok":true,"service":"1ce-v2-api"}`; `GET /health/db` → `200 {"ok":true,"database":"connected"}`; `GET /auth/me` without a session → `401`.
 - The publication worker starts inside the API process when `DATABASE_URL` is set (`server.ts`).
 
-## 7. CI and merge rules
+## 8. CI and merge rules
 
 - GitHub Actions (`.github/workflows/api-tests.yml`) runs on every PR with no path filter and cancels superseded runs. The `1ce-main-protection` ruleset requires seven checks: `api-tests`, `web-build` (Node 22 and 26), `s2-postgres-migration-smoke`, `railway-api-smoke`, `dependency-audit` and `s2-local-s3-syntax-preflight`. Merges are squash via PR; force-push and branch deletion on `main` are blocked.
 - CI uses disposable PostgreSQL. The syntax-only R2 preflight is not a live R2 test; any live PostgreSQL/R2 test must be isolated and never touch production media.
 - The earlier CircleCI pilot was removed; do not add a second CI system without approval.
 
-## 8. Change, release and rollback
+## 9. Change, release and rollback
 
 1. Read this guide, the affected modules, their tests and recent merged PRs. One coherent change per branch; no unrelated refactors or migration edits.
 2. Validate locally with the commands in `README.md`, then confirm all seven checks on the final head SHA.
@@ -84,7 +93,7 @@ Every feature handler re-checks authorization on the server. File IDs and projec
 4. After a release, check API and DB health, sign-in, Home/World, upload refresh, context menus, saves/shares, player/queue/waveform, CORS and pending R2/DB job counts.
 5. Roll back by returning API or web to a known-good deployment after checking database compatibility; additive migrations may stay. Rollbacks cannot recreate deleted R2 objects. If deletion safety is in doubt, stop destructive operations and keep evidence.
 
-## 9. Other documents
+## 10. Other documents
 
 - `docs/admin-api.md` — admin portal API: two-step sign-in, numbers, user search, audit log.
 - `docs/domain-cutover-1ce-lol.md` — domain move plan.

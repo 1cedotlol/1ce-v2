@@ -21,17 +21,19 @@ test('T165 desktop: only a well-formed dsk_ bearer token is read as a Desktop se
  assert.equal(apiKeyOfRequestV2(request('Bearer '+ACCESS)),null);
 });
 
-test('T165 desktop: an access token reaches GET /auth/me, the library and Google Drive only',()=>{
+test('T165 desktop: an access token reaches GET /auth/me, the library, Google Drive and Gmail only',()=>{
  for(const [method,path] of [['GET','/auth/me'],['GET','/api/library/files/items'],['POST','/api/library/files/init'],['POST','/api/library/files/beats'],
   ['GET','/api/library/audio/7'],['GET','/api/library'],['POST','/api/desktop/google-drive/pick'],['GET','/api/desktop/google-drive/files/abc/content'],
   ['DELETE','/api/desktop/google-drive/connection'],
+  // T205 Pitch tab: e-mails from the user's own Gmail.
+  ['GET','/api/desktop/gmail/status'],['POST','/api/desktop/emails'],['POST','/api/desktop/emails/review'],
   // T170 Pitch tab: share links and their opens, POST only.
   ['POST','/api/public/share/beat/0b7c3a52-9f1e-4c2d-8a6b-1d2e3f4a5b6c'],['POST','/api/public/share/pack/0B7C3A52-9F1E-4C2D-8A6B-1D2E3F4A5B6C'],
   ['POST','/api/sharing/links/opens']])
   assert.equal(desktopRouteAllowedV2(method,path),true,method+' '+path);
  for(const [method,path] of [['POST','/auth/me'],['POST','/auth/logout'],['GET','/api/account/api-keys'],['GET','/api/account/desktop-sessions'],
   ['DELETE','/api/account/desktop-sessions/x'],['POST','/auth/desktop-upload/token'],['GET','/api/admin/users'],['GET','/api/libraryx'],
-  ['GET','/api/desktop/google-drivex'],['GET','/api/profile'],['POST','/api/publishing/youtube/connect'],['PATCH','/api/theme'],
+  ['GET','/api/desktop/google-drivex'],['GET','/api/desktop/gmailx'],['POST','/api/desktop/emailsx'],['GET','/api/profile'],['POST','/api/publishing/youtube/connect'],['PATCH','/api/theme'],
   ['GET','/api/public/share/beat/0b7c3a52-9f1e-4c2d-8a6b-1d2e3f4a5b6c'],['POST','/api/public/share/song/0b7c3a52-9f1e-4c2d-8a6b-1d2e3f4a5b6c'],
   ['POST','/api/public/share/beat/not-a-uuid'],['POST','/api/public/share/beat/0b7c3a52-9f1e-4c2d-8a6b-1d2e3f4a5b6c/x'],['POST','/api/public/redeem/abc'],
   ['POST','/api/public/publish/beat/0b7c3a52-9f1e-4c2d-8a6b-1d2e3f4a5b6c'],['GET','/api/sharing/links/opens'],['PATCH','/api/sharing/beat/0b7c3a52-9f1e-4c2d-8a6b-1d2e3f4a5b6c'],

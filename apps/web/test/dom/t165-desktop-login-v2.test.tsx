@@ -1,10 +1,11 @@
-// T165: the 1CE Desktop sign-in page, the Google Drive return page and Settings >
+// T165: the 1CE Desktop sign-in page, the Google Drive and Gmail return pages and Settings >
 // Desktop devices, in happy-dom; a fetch stub answers the API.
 import React from 'react';
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
 import DesktopLoginConsent from '../../src/desktop-login-consent';
+import DesktopGmailPage from '../../src/desktop-gmail-page';
 import DesktopGoogleDrivePage from '../../src/desktop-google-drive-page';
 import DesktopDevicesSettingsV2,{type DesktopDeviceV2} from '../../src/desktop-devices-settings-v2';
 import AccountSettingsV2 from '../../src/account-settings-v2';
@@ -117,6 +118,18 @@ describe('Google Drive return page',()=>{
   for(const [status,title] of [['connected','Google Drive connected'],['cancelled','No files added'],['error','Google Drive could not connect'],
    ['','Google Drive'],['other','Google Drive']]){
    render(<MemoryRouter initialEntries={['/app/desktop-google-drive'+(status?'?status='+status:'')]}><DesktopGoogleDrivePage/></MemoryRouter>);
+   expect(screen.getByRole('heading').textContent).toBe(title);
+   expect(screen.getByText('Return to 1CE Desktop. You can close this tab.')).toBeTruthy();
+   cleanup();
+  }
+ });
+});
+
+describe('Gmail return page (T205)',()=>{
+ it('only says how connecting ended and where to go next',()=>{
+  for(const [status,title] of [['connected','Gmail connected'],['cancelled','Gmail not connected'],['error','Gmail could not connect'],
+   ['','Gmail'],['other','Gmail']]){
+   render(<MemoryRouter initialEntries={['/app/desktop-gmail'+(status?'?status='+status:'')]}><DesktopGmailPage/></MemoryRouter>);
    expect(screen.getByRole('heading').textContent).toBe(title);
    expect(screen.getByText('Return to 1CE Desktop. You can close this tab.')).toBeTruthy();
    cleanup();

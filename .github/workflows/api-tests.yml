@@ -131,6 +131,10 @@ jobs:
         env:
           S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci
         run: node apps/api/scripts/t207-link-downloads.mjs
+      - name: T205 e-mails from Pitch (connect Gmail, review, send, retry, links) on a fresh disposable database, with a fake Google
+        env:
+          S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci
+        run: node apps/api/scripts/t205-gmail-send.mjs
       - name: T156 startup migrations (fresh, production baseline, failure, concurrent starts) on fresh disposable databases
         env:
           S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci

@@ -7,7 +7,8 @@
 //                 GET /api/sharing/:kind/:id/listens  (owner: who listened, share-listens.ts)
 //                 GET|DELETE /api/sharing/:kind/:id/contacts[/:id]  (owner: who left a name, share-download-access.ts)
 // Link routes:    /api/public/shared/:token/(unlock|download|contact|play|listens|comments)
-//                 /download/:beatId is one MP3, /download the whole pack as a ZIP (T207)
+//                 /download/:beatId is one MP3, /download the whole pack as a ZIP (T207);
+//                 https://1ce.lol/d/:token/:beatId in an e-mail opens the first one (T205)
 import {randomBytes,createHash,scrypt as scryptCallback,timingSafeEqual} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
 import {promisify} from 'node:util';
@@ -281,7 +282,7 @@ async function addCollaborator(pool:TxPoolV2,owner:number,kind:ProjectKindV2,id:
 
 type LinkStorageV2=NonNullable<ReturnType<StorageFactoryV2>>;
 type AudioFileV2={object_key:string;content_type:string;byte_size:number|string};
-const safeFileName=(title:string,extension:string)=>([...title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g,' ').replace(/\s+/g,' ').trim()].slice(0,120).join('')||'beat')+'.'+extension;
+export const safeFileName=(title:string,extension:string)=>([...title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g,' ').replace(/\s+/g,' ').trim()].slice(0,120).join('')||'beat')+'.'+extension;
 const logFailure=(what:string,error:unknown)=>console.error(what,redactSensitiveLogText(error instanceof Error?error.message:String(error)));
 async function readObject(storage:LinkStorageV2,key:string):Promise<R2ReadableBody|null>{
  const body=(await storage.s3.send(new GetObjectCommand({Bucket:storage.bucket,Key:key})) as {Body?:unknown}).Body;
@@ -324,6 +325,12 @@ const validOwner=(value:unknown):value is number=>typeof value==='number'&&Numbe
 const querySearch=(req:IncomingMessage)=>new URL(req.url||'/','http://localhost').searchParams;
 
 const DOWNLOADS_PER_HOUR=200;
+type RefuseV2=(status:number,data:unknown,answer?:()=>void)=>void;
+/** Someone who opened the address itself, such as from an e-mail (T205), lands on the link's page: it says what happened and has the password or name form. */
+const linkRefusal=(req:IncomingMessage,res:ServerResponse,token:string):RefuseV2=>(status,data,answer=()=>send(res,status,data))=>{
+ if(!shareToken.test(token)||querySearch(req).get('check')==='1'||!/text\/html/i.test(String(req.headers.accept??'')))return answer();
+ res.writeHead(303,{Location:(process.env.WEB_ORIGIN||'http://localhost:5173')+'/shared/'+token,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});res.end();
+};
 /**
  * T207: one track as MP3, or without a track the whole pack as a ZIP. Both go
  * out as a file the browser saves by itself, because the browsers of a phone
@@ -331,30 +338,30 @@ const DOWNLOADS_PER_HOUR=200;
  * same rules answer and the MP3s are prepared, but nothing is sent or counted:
  * the page asks first, so a refusal shows there and not on an empty page.
  */
-async function linkDownload(req:IncomingMessage,res:ServerResponse,pool:TxPoolV2,access:ShareAccessV2,viewer:AccountV2|null,storage:StorageFactoryV2,beatId?:string):Promise<void>{
+async function linkDownload(req:IncomingMessage,res:ServerResponse,pool:TxPoolV2,access:ShareAccessV2,viewer:AccountV2|null,storage:StorageFactoryV2,refuse:RefuseV2,beatId?:string):Promise<void>{
  const query=querySearch(req),viewerId=viewer?.id??null;
  const one=beatId===undefined?null:await sharedBeat(pool,access,beatId);
  const asked=beatId===undefined?await sharedBeats(pool,access):one?[one]:[];
- if(!asked.length)return send(res,404,{error:'Track not found'});
+ if(!asked.length)return refuse(404,{error:'Track not found'});
  const allowed=await downloadableTracksV2(pool,access,asked.map(beat=>beat.id));
  const beats=asked.filter(beat=>allowed[beat.id]);
- if(!beats.length)return send(res,403,{error:'Downloads are off for this '+(one?'track':'link')});
+ if(!beats.length)return refuse(403,{error:'Downloads are off for this '+(one?'track':'link')});
  const decision=await authorizeShareDownloadV2(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,access:access.settings.downloadAccess},viewerId,query.get('d'));
- if(!decision.ok)return send(res,decision.refusal.status,decision.refusal.data);
+ if(!decision.ok)return refuse(decision.refusal.status,decision.refusal.data);
  const files:AudioFileV2[]=[];
  for(const beat of beats){
   const file=await resolveAuthorizedMediaFile(pool,{ownerId:access.ownerId,viewerId,fileId:beat.audio_file_id,kind:'audio',shareTokenHash:access.tokenHash});
-  if(!file)return send(res,404,{error:'Track not found'});
+  if(!file)return refuse(404,{error:'Track not found'});
   files.push(file);
  }
  // A ZIP counts one download per track, as when the page fetched them one by one.
  const check=query.get('check')==='1',hits=Math.min(beats.length,DOWNLOADS_PER_HOUR);
- if(await (check?rateLimitWouldExceed:rateLimitExceeded)(pool,'share-download',access.tokenHash,DOWNLOADS_PER_HOUR,60,hits))return send(res,429,{error:'Too many downloads. Try again later.'});
+ if(await (check?rateLimitWouldExceed:rateLimitExceeded)(pool,'share-download',access.tokenHash,DOWNLOADS_PER_HOUR,60,hits))return refuse(429,{error:'Too many downloads. Try again later.'});
  const r2=storage();
- if(!r2)return send(res,503,{error:'Storage unavailable'});
+ if(!r2)return refuse(503,{error:'Storage unavailable'});
  const mp3s:AudioFileV2[]=[];
  for(const mp3 of await Promise.all(beats.map((beat,index)=>publicMp3(pool,r2,access.ownerId,beat.audio_file_id,files[index])))){
-  if(!mp3)return sendMp3Unavailable(res);
+  if(!mp3)return refuse(503,null,()=>sendMp3Unavailable(res));
   mp3s.push(mp3);
  }
  const record=async(beat:SharedBeatV2)=>{
@@ -373,7 +380,7 @@ async function linkDownload(req:IncomingMessage,res:ServerResponse,pool:TxPoolV2
   sent:()=>record(beat).catch(error=>logFailure('Download was not recorded:',error))
  }));
  const size=zipSize(entries);
- if(size>ZIP_MAX_BYTES)return send(res,413,{error:'This pack is too big for one file. Download the tracks one by one.'});
+ if(size>ZIP_MAX_BYTES)return refuse(413,{error:'This pack is too big for one file. Download the tracks one by one.'});
  if(check)return send(res,200,{ok:true,files:entries.length,bytes:size});
  const title=access.kind==='beat'?beats[0].title:(await ownedProject(pool,access.ownerId,access.kind,access.projectId))?.title;
  await sendAttachment(res,{name:safeFileName(title||'pack','zip'),type:'application/zip',size},zipStream(entries));
@@ -403,9 +410,11 @@ async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:stri
  }
  const key=querySearch(req).get('k');
  const share=await resolveShareTokenV2(pool,token,key);
- if(share.status!=='ok'){send(res,share.status==='locked'?401:404,share.status==='locked'?{error:'Password required',passwordRequired:true}:{error:'Shared project not found'});return true;}
+ const download=action==='download'&&(parts.length===5||parts.length===6)&&req.method==='GET';
+ const refuse:RefuseV2=download?linkRefusal(req,res,token):(status,data)=>send(res,status,data);
+ if(share.status!=='ok'){refuse(share.status==='locked'?401:404,share.status==='locked'?{error:'Password required',passwordRequired:true}:{error:'Shared project not found'});return true;}
  const access=share.access;
- if(action==='download'&&(parts.length===5||parts.length===6)&&req.method==='GET'){await linkDownload(req,res,pool,access,viewer,storage,parts[5]);return true;}
+ if(download){await linkDownload(req,res,pool,access,viewer,storage,refuse,parts[5]);return true;}
  // T200: the name and e-mail some links ask for before a download.
  if(action==='contact'&&parts.length===5&&req.method==='POST'){
   const ip=portalClientIpV2(req as IncomingMessage&{socket?:{remoteAddress?:string}});
