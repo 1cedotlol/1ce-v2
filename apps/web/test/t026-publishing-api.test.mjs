@@ -148,3 +148,9 @@ test('TikTok connection status distinguishes OAuth from draft upload availabilit
   assert.match(publishingErrorMessage('tiktok_scope_not_approved'),/video\.upload/);
  }finally{globalThis.fetch=original;}
 });
+test('only a rejected TikTok app blames the client key',()=>{
+ assert.match(publishingErrorMessage('tiktok_client_rejected'),/client key and secret/);
+ assert.match(publishingErrorMessage('tiktok_redirect_mismatch'),/callback URL.*did not match/);
+ for(const code of ['tiktok_redirect_mismatch','tiktok_token_exchange_failed','tiktok_authorization_failed'])
+  assert.doesNotMatch(publishingErrorMessage(code),/client key|secret/i);
+});

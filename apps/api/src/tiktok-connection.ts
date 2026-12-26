@@ -47,6 +47,17 @@ function tokenPair(data:unknown):TokenPair{
  return {access:data.access_token,refresh:data.refresh_token,openId:data.open_id,
   scope:data.scope,accessSeconds,refreshSeconds};
 }
+// Error codes documented by TikTok for the token endpoint. Only these reach the log.
+const oauthErrors=new Set(['access_denied','invalid_client','invalid_grant','invalid_request','invalid_scope',
+ 'server_error','temporarily_unavailable','unauthorized_client','unsupported_grant_type','unsupported_response_type']);
+function tokenError(data:unknown):{reason:string;provider:string}|null{
+ if(!record(data)||typeof data.error!=='string'||!data.error)return null;
+ const provider=oauthErrors.has(data.error)?data.error:'unknown';
+ // TikTok reports a different callback URL as invalid_request, and names it only in the description.
+ const redirect=typeof data.error_description==='string'&&/redirect/i.test(data.error_description);
+ return {provider,reason:provider==='invalid_client'?'tiktok_client_rejected':
+  provider==='invalid_grant'||redirect?'tiktok_redirect_mismatch':'tiktok_token_exchange_failed'};
+}
 async function mutating<T>(pool:PublishingPool,owner:number,task:(db:QueryableV2)=>Promise<T>):Promise<T>{
  const db=await pool.connect();
  try{
@@ -80,7 +91,7 @@ export async function startTikTokConnection(pool:PublishingPool,owner:number,sta
 export async function finishTikTokConnection(req:IncomingMessage,res:ServerResponse,url:URL,pool:PublishingPool,
  config:TikTokConfig,owner:number|null,http:typeof fetch=fetch):Promise<void>{
  const clear=`${stateCookie}=; HttpOnly; Secure; SameSite=Lax; Path=/auth/tiktok/callback; Max-Age=0`;
- let outcome='error',reason='tiktok_authorization_failed',step='session';
+ let outcome='error',reason='tiktok_authorization_failed',step='session',provider='none';
  try{
   const state=url.searchParams.get('state')||'',code=url.searchParams.get('code')||'';
   const browser=(req.headers.cookie||'').split(';').map(v=>v.trim())
@@ -104,6 +115,9 @@ export async function finishTikTokConnection(req:IncomingMessage,res:ServerRespo
    signal:AbortSignal.timeout(15000)
   });
   const data:unknown=await response.json().catch(()=>null);
+  // The docs give no HTTP status for an error body, so read it before the status.
+  const failure=tokenError(data);
+  if(failure){provider=failure.provider;throw new PublishingError(failure.reason,409);}
   if(!response.ok)throw new PublishingError('tiktok_token_exchange_failed',409);
   const token=tokenPair(data);
   if(!hasUploadScope(token.scope))
@@ -143,10 +157,11 @@ export async function finishTikTokConnection(req:IncomingMessage,res:ServerRespo
  }catch(error){
   // Never log provider body, code, callback URL, token or cookie.
   const allowed=new Set(['tiktok_session_missing','tiktok_consent_denied','tiktok_state_expired',
-   'tiktok_token_exchange_failed','tiktok_scope_not_approved','tiktok_identity_mismatch']);
+   'tiktok_client_rejected','tiktok_redirect_mismatch','tiktok_token_exchange_failed',
+   'tiktok_scope_not_approved','tiktok_identity_mismatch']);
   reason=error instanceof PublishingError&&allowed.has(error.code)?error.code:
    step==='token'?'tiktok_token_exchange_failed':step==='state'?'tiktok_state_expired':'tiktok_authorization_failed';
-  console.warn('TikTok account connection failed',{step,reason});
+  console.warn('TikTok account connection failed',{step,reason,provider});
  }
  res.writeHead(302,{'Location':config.webOrigin+'/app/upload?publishing=tiktok-'+outcome+
   (outcome==='error'?'&reason='+encodeURIComponent(reason):''),

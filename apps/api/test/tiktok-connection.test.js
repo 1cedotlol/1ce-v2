@@ -95,6 +95,8 @@ test('TikTok callback saves only encrypted access/refresh grants and validates s
  assert.equal(saved.args[8],'Fixture creator');
  assert.equal(saved.args[0],42);
  assert.equal(saved.args[1],'test-open-id');
+ assert.equal(saved.args[5],7200,'a two-hour access token is accepted and stored with its lifetime');
+ assert.equal(saved.args[6],15552000);
  assert.equal(openPublishing(saved.args[3],'tiktok-access:42',config.encryptionSecret),'synthetic-access');
  assert.equal(openPublishing(saved.args[4],'tiktok-refresh:42',config.encryptionSecret),'synthetic-refresh');
  assert.doesNotMatch(JSON.stringify(saved),/synthetic-access|synthetic-refresh/);
@@ -115,6 +117,35 @@ test('TikTok scope omission prevents connecting, even with a valid token',async(
  });
  assert.equal(calls.length,1);
  assert.match(res.headers.Location,/reason=tiktok_scope_not_approved/);
+});
+test('TikTok token errors keep their own reason, whatever the HTTP status, and never reach the log',async t=>{
+ const logged=t.mock.method(console,'warn',()=>{});
+ const mismatch='Redirect_uri is not matched with the uri when requesting code.';
+ const cases=[
+  [{error:'invalid_client',error_description:'Client key or secret is incorrect.'},'tiktok_client_rejected','invalid_client'],
+  [{error:'invalid_request',error_description:mismatch},'tiktok_redirect_mismatch','invalid_request'],
+  [{error:'invalid_grant',error_description:'Authorization code is expired.'},'tiktok_redirect_mismatch','invalid_grant'],
+  [{error:'invalid_request',error_description:'The request parameters are malformed.'},'tiktok_token_exchange_failed','invalid_request'],
+  [{error:'server_error'},'tiktok_token_exchange_failed','server_error'],
+  [{error:'echo fixture-code '+config.clientSecret,error_description:browser},'tiktok_token_exchange_failed','unknown']
+ ];
+ for(const status of [200,400,401,500])for(const [body,reason,provider] of cases){
+  const {pool,calls}=dbMock(),{req,url}=callback(),res=response();let requests=0;
+  await finishTikTokConnection(req,res,url,pool,config,42,async()=>{requests++;
+   return Response.json({...body,log_id:'fixture-log-id'},{status});});
+  const label=status+' '+body.error;
+  assert.equal(requests,1,label);
+  assert.equal(res.headers.Location,'https://1ce.lol/app/upload?publishing=tiktok-error&reason='+reason,label);
+  assert.deepEqual(logged.mock.calls.at(-1).arguments,['TikTok account connection failed',{step:'token',reason,provider}],label);
+  assert.ok(!calls.some(x=>x.sql.includes('INSERT INTO v2_tiktok_connections')),label);
+ }
+ for(const reply of [()=>new Response('<html>',{status:502}),()=>Response.json({}),()=>{throw Error('fixture-code')}]){
+  const {pool}=dbMock(),{req,url}=callback(),res=response();
+  await finishTikTokConnection(req,res,url,pool,config,42,async()=>reply());
+  assert.match(res.headers.Location,/reason=tiktok_token_exchange_failed$/);
+ }
+ assert.doesNotMatch(JSON.stringify(logged.mock.calls.map(call=>call.arguments)),
+  /fixture-code|fixture-tiktok-client-secret|fixture-log-id|Redirect_uri|b{43}/);
 });
 test('TikTok status depends on valid encrypted refresh credentials, not access-token expiry',async()=>{
  const row={refresh_cipher:sealPublishing('synthetic-refresh','tiktok-refresh:42',config.encryptionSecret),
