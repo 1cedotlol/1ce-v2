@@ -131,7 +131,7 @@ export async function publishingRequest<T>(api:string,path:string,signal:AbortSi
  if(path==='/jobs'&&(typeof result.id!=='string'||typeof result.state!=='string'))throw Error('Invalid queue response; retry without editing');
  return result as T;
 }
-/** T194: null on any failure, so the option only shows when the server offers it. */
+/** Null on any failure, so the DM option only shows when the server offers it. */
 export async function instagramInboxStatus(api:string,signal:AbortSignal):Promise<InstagramInboxStatus|null>{
  try{
   const response=await fetch(api+'/api/instagram/inbox/status',{credentials:'include',cache:'no-store',signal});

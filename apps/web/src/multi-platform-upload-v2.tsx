@@ -2,7 +2,7 @@ import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type CSSProperti
 import {createPortal} from 'react-dom';
 import {ArrowLeft,Check,ChevronDown,ChevronUp,Globe2,ImagePlus,Instagram,MessageCircle,MoreHorizontal,Music2,Send,SlidersHorizontal,UploadCloud,Video,Youtube} from 'lucide-react';
 import './multi-platform-upload-v2.css';
-import {publishingRequest,publishingAuthorizationUrl,canRetryPublishingTarget,publishingErrorMessage,instagramInboxStatus,type InstagramInboxStatus,type PublishingStatus,type PublishingPayload} from './publishing-api-v2';
+import {publishingRequest,publishingAuthorizationUrl,canRetryPublishingTarget,publishingErrorMessage,instagramInboxStatus,type PublishingStatus,type PublishingPayload} from './publishing-api-v2';
 import {apiBase} from './api-client-v2';
 import {tiktokDraftForSubmission,tikTokMinDuration,tikTokMaxDuration} from './tiktok-draft-v2';
 import {uploadPublishingFile} from './upload-file-v2';
@@ -24,10 +24,7 @@ type DestinationPickerProps={
  selectedYouTubeFormats:Format[];
  onToggleYouTubeFormat:(format:Format)=>void;
  onToggle:(platform:Platform)=>void;
- onConnection:(platform:'YouTube'|'Instagram'|'TikTok')=>void;
- /** T194: null hides the option (this account cannot read DMs yet). */
- inbox:InstagramInboxStatus|null;
- onAllowMessages:()=>void;
+ onConnection:(platform:'YouTube'|'Instagram'|'TikTok',messages?:boolean)=>void;
 };
 // Same compact, anchored destination list used by the original 1CE upload.
 // The popover lives outside the card overflow, with viewport-aware placement.
@@ -38,15 +35,21 @@ function DestinationSymbol({platform}:{platform:Platform}){
  if(platform==='Telegram')return <Send size={17}/>;
  return <MessageCircle size={17}/>;
 }
-function DestinationPicker({selected,disabled,status,selectedYouTubeFormats,onToggleYouTubeFormat,onToggle,onConnection,inbox,onAllowMessages}:DestinationPickerProps){
+function DestinationPicker({selected,disabled,status,selectedYouTubeFormats,onToggleYouTubeFormat,onToggle,onConnection}:DestinationPickerProps){
  const [open,setOpen]=useState(false);
  const [youtubeFormatsOpen,setYoutubeFormatsOpen]=useState(false);
+ // T197: null until Connect finds out that this account may also share its DMs with 1CE Desktop.
+ const [shareMessages,setShareMessages]=useState<boolean|null>(null);
+ const [checking,setChecking]=useState(false);
+ const check=useRef<AbortController|null>(null);
  const [position,setPosition]=useState<CSSProperties>({});
  const trigger=useRef<HTMLButtonElement|null>(null);
  const panel=useRef<HTMLDivElement|null>(null);
  const panelId=useId();
  const formatsId=useId();
+ const messagesId=useId();
  useEffect(()=>{if(!open)setYoutubeFormatsOpen(false)},[open]);
+ useEffect(()=>()=>{check.current?.abort();check.current=null;setChecking(false);setShareMessages(null);},[open]);
  useEffect(()=>{if(disabled)setOpen(false)},[disabled]);
  useLayoutEffect(()=>{
   if(!open)return;
@@ -85,6 +88,16 @@ function DestinationPicker({selected,disabled,status,selectedYouTubeFormats,onTo
   document.addEventListener('keydown',onEscape);
   return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',onEscape);};
  },[open]);
+ // Most accounts go straight to Instagram; the extra choice only opens for the ones that have it.
+ const connectInstagram=async()=>{
+  if(shareMessages!==null){setShareMessages(null);return;}
+  if(check.current)return;
+  const controller=check.current=new AbortController();setChecking(true);
+  const inbox=await instagramInboxStatus(apiBase,controller.signal);
+  if(controller.signal.aborted)return;
+  check.current=null;setChecking(false);
+  if(inbox?.available)setShareMessages(false);else onConnection('Instagram');
+ };
  return <div className="onece-multi-destination-picker">
   <button ref={trigger} type="button" className="onece-multi-destination-trigger"
    disabled={disabled} aria-expanded={open} aria-controls={panelId}
@@ -130,17 +143,21 @@ function DestinationPicker({selected,disabled,status,selectedYouTubeFormats,onTo
          <MoreHorizontal size={18}/>
         </button>}
         {(youtube||instagram||tiktok)&&<button type="button" className="onece-multi-destination-account"
-         disabled={disabled||!status||(instagram&&!status.instagram?.available)||
+         disabled={disabled||!status||(instagram&&(checking||!status.instagram?.available))||
           (tiktok&&!status.tiktok?.available)}
-         onClick={()=>onConnection(platform)}>
+         {...(instagram&&!connected&&shareMessages!==null?{'aria-expanded':true,'aria-controls':messagesId}:{})}
+         onClick={()=>{if(instagram&&!connected)void connectInstagram();else onConnection(platform);}}>
          {connected?'Disconnect':'Connect'}
         </button>}
        </div>
-       {instagram&&!!status?.instagram?.available&&inbox?.available&&<div className="onece-multi-destination-messages">
-        <small>Read your DMs in 1CE Desktop</small>
-        {inbox.messagesGranted?<span><Check size={12}/> Messages allowed</span>:
-         <button type="button" className="onece-multi-destination-account" disabled={disabled}
-          onClick={onAllowMessages}>Allow messages</button>}
+       {instagram&&!connected&&shareMessages!==null&&<div id={messagesId} className="onece-multi-destination-messages">
+        <button type="button" role="checkbox" aria-checked={shareMessages} disabled={disabled}
+         onClick={()=>setShareMessages(value=>!value)}>
+         <span className="onece-multi-checkbox">{shareMessages&&<Check size={12}/>}</span>
+         <span>Also read my DMs in 1CE Desktop<small>Optional, read only</small></span>
+        </button>
+        <button type="button" className="onece-multi-destination-account" disabled={disabled}
+         onClick={()=>onConnection('Instagram',shareMessages)}>Continue</button>
        </div>}
        {youtube&&youtubeFormatsOpen&&<div id={formatsId} className="onece-multi-youtube-formats"
         role="group" aria-label="YouTube video formats">
@@ -250,7 +267,6 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
  const tiktokConsent=consentedScope===consentScope;
  const tiktokDraft=tiktokDraftForSubmission(tiktokConnectionId,duration,tiktokConsent);
  const tiktokReady=!tiktokSelected||!!tiktokDraft;
- const [inbox,setInbox]=useState<{viewer:number;value:InstagramInboxStatus|null}|null>(null);
  const operation=useRef<AbortController|null>(null);
  const pending=useRef<PublishingPayload|null>(null);
  const viewer=useRef(userId);viewer.current=userId;
@@ -316,14 +332,6 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
   };
   void poll();return()=>{controller.abort();clearTimeout(timer);};
  },[active,userId,revision]);
- // T194: asked again only when the Instagram connection changes, not on every status poll.
- const instagramConnected=!!currentStatus?.instagram?.connected;
- useEffect(()=>{
-  if(!active||!userId)return;
-  const controller=new AbortController();
-  void instagramInboxStatus(apiBase,controller.signal).then(value=>{if(!controller.signal.aborted)setInbox({viewer:userId,value});});
-  return()=>controller.abort();
- },[active,userId,instagramConnected]);
  useEffect(()=>{if(!active){operation.current?.abort();operation.current=null;setBusy(false);}},[active]);
  const youtubeSelected=selectedPlatforms.includes('YouTube');
  const instagramSelected=selectedPlatforms.includes('Instagram');
@@ -386,7 +394,7 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
   if(platform==='TikTok')setConsentedScope(null);
   setSelectedPlatforms(current=>current.includes(platform)?current.filter(item=>item!==platform):[...current,platform]);
  };
- const manageDestination=(platform:'YouTube'|'Instagram'|'TikTok')=>void act(async signal=>{
+ const manageDestination=(platform:'YouTube'|'Instagram'|'TikTok',messages=false)=>void act(async signal=>{
   if(platform==='YouTube'){
    if(currentStatus?.connected){
     await publishingRequest(apiBase,'/youtube/disconnect',signal,{});
@@ -400,7 +408,7 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
     await publishingRequest(apiBase,'/instagram/disconnect',signal,{});
     signal.throwIfAborted();setStatus(null);
    }else{
-    const result=await publishingRequest<{url:string}>(apiBase,'/instagram/connect',signal,{});
+    const result=await publishingRequest<{url:string}>(apiBase,'/instagram/connect',signal,messages?{messages:true}:{});
     signal.throwIfAborted();window.location.assign(publishingAuthorizationUrl(apiBase,result.url));
    }
   }else{
@@ -415,10 +423,6 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
     signal.throwIfAborted();window.location.assign(publishingAuthorizationUrl(apiBase,result.url));
    }
   }
- });
- const allowInstagramMessages=()=>void act(async signal=>{
-  const result=await publishingRequest<{url:string}>(apiBase,'/instagram/connect',signal,{messages:true});
-  signal.throwIfAborted();window.location.assign(publishingAuthorizationUrl(apiBase,result.url));
  });
  const toggleYouTubeFormat=(format:Format)=>{
   setSelectedYouTubeFormats(current=>current.includes(format)
@@ -515,8 +519,7 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
       <DestinationPicker selected={selectedPlatforms} disabled={busy||!active}
        status={currentStatus} selectedYouTubeFormats={selectedYouTubeFormats}
        onToggleYouTubeFormat={toggleYouTubeFormat}
-       onToggle={togglePlatform} onConnection={manageDestination}
-       inbox={inbox&&inbox.viewer===userId?inbox.value:null} onAllowMessages={allowInstagramMessages}/>
+       onToggle={togglePlatform} onConnection={manageDestination}/>
      </div>
      {tiktokSelected&&tiktokConnectionId&&<div className="onece-multi-panel onece-multi-metadata onece-multi-tiktok">
       <h2>TikTok draft</h2>
