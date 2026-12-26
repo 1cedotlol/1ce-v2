@@ -6,8 +6,9 @@ import {resolveAuthorizedMediaFile,resolvePlayableProject} from './project-media
 import {streamAuthorizedAudio} from './audio-stream.js';
 import {readProfileLinksV2} from './profile-links.js';
 import {isR2ReadableBody} from './r2-body.js';
-import {downloadableTracksV2,recordShareOpenV2,resolveShareTokenV2,type ShareAccessV2} from './project-sharing.js';
+import {appDownloadsV2,downloadableTracksV2,recordShareOpenV2,resolveShareTokenV2,type ShareAccessV2} from './project-sharing.js';
 import {shareRecipientV2} from './share-listens.js';
+import {deleteOwnShareContactV2} from './share-download-access.js';
 import {sendJson as send,readJsonObject} from './http.js';
 import {checkPublishSongs} from './song-tracks.js';
 import {r2Storage} from './storage.js';
@@ -91,8 +92,14 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
  if(parts.length===6&&parts[2]==='play'&&/^\d+$/.test(parts[3])&&isProjectKindV2(parts[4])&&uuid.test(parts[5])&&req.method==='GET'){
   const project=await resolvePlayableProject(pool,{ownerId:parts[3],viewerId:user?.id,kind:parts[4],projectId:parts[5]});
   if(!project){send(res,404,{error:'Project not available for playback'});return true;}
-  const styles=await coverStylesFor(pool,project.owner_id,project.kind,project.id,project.tracks.map(track=>track.id));
-  send(res,200,{project:{...project,cover_style:styles.project,tracks:project.tracks.map(track=>({...track,cover_style:styles.tracks.get(track.id)??null}))}});return true;
+  const trackIds=project.tracks.map(track=>track.id);
+  const [styles,rule]=await Promise.all([
+   coverStylesFor(pool,project.owner_id,project.kind,project.id,trackIds),
+   user?appDownloadsV2(pool,{ownerId:project.owner_id,kind:project.kind,projectId:project.id},user.id,trackIds):null
+  ]);
+  // T200: null = download as before (own, published or saved). Otherwise the app uses /api/activity/download.
+  const downloads=rule&&!rule.published?{access:rule.access}:null;
+  send(res,200,{project:{...project,downloads,cover_style:styles.project,tracks:project.tracks.map(track=>({...track,...(downloads?{download:rule?.tracks[track.id]===true}:{}),cover_style:styles.tracks.get(track.id)??null}))}});return true;
  }
  if(parts.length===5&&parts[2]==='cover'&&/^\d+$/.test(parts[3])&&/^\d+$/.test(parts[4])&&req.method==='GET'){
   const owner=parts[3],fileId=parts[4];
@@ -107,6 +114,12 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
   for await(const chunk of obj.Body)res.write(chunk);
   res.end();return true;
  }
+ // T200: a visitor deletes the name and e-mail they left. No account, and the
+ // link may be off or gone: the key itself is the only proof.
+ if(parts.length===4&&parts[2]==='share-contact'&&parts[3]==='delete'&&req.method==='POST'){
+  const out=await deleteOwnShareContactV2(pool,await readJsonObject(req,2048));
+  send(res,out.status,out.data);return true;
+ }
  // Anonymous preview of a pack or beat shared by link. Only the linked project
  // and its member audio/covers are reachable; the owner's library is never listed.
  if(parts.length===4&&parts[2]==='shared'&&req.method==='GET'){
@@ -115,14 +128,16 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
   const access=share.access;
   const project=await resolvePlayableProject(pool,{ownerId:access.ownerId,viewerId:user?.id??null,kind:access.kind,projectId:access.projectId,shareTokenHash:access.tokenHash});
   if(!project){send(res,404,{error:'Shared project not found'});return true;}
-  const [styles,downloads]=await Promise.all([
+  const [styles,downloads,author]=await Promise.all([
    coverStylesFor(pool,access.ownerId,access.kind,access.projectId,project.tracks.map(track=>track.id)),
-   downloadableTracksV2(pool,access,project.tracks.map(track=>track.id))
+   downloadableTracksV2(pool,access,project.tracks.map(track=>track.id)),
+   pool.query('SELECT name,username FROM account_users WHERE id=$1',[access.ownerId])
   ]);
   await recordShareOpenV2(pool,access,user?.id??null,req);
   send(res,200,{
    project:{...project,cover_style:styles.project,tracks:project.tracks.map(track=>({...track,cover_style:styles.tracks.get(track.id)??null,download:downloads[track.id]===true}))},
-   link:{downloads:access.settings.downloads,comments:access.settings.comments,protected:!!access.settings.passwordHash}
+   link:{downloads:access.settings.downloads,downloadAccess:access.settings.downloadAccess,comments:access.settings.comments,protected:!!access.settings.passwordHash,
+    owner:{name:publicAuthorName(author.rows[0])}}
   });return true;
  }
  // T188: title and cover for link-preview robots (Instagram, WhatsApp...). Same

@@ -5,6 +5,7 @@
 import type {IncomingHttpHeaders,IncomingMessage} from 'node:http';
 import type {ProjectKindV2,QueryableV2} from '../../../packages/shared/contracts.js';
 import {rateLimitExceeded} from './api-rate-limits.js';
+import {deleteOldShareContactsV2} from './share-download-access.js';
 
 export const SHARE_VISIT_RETENTION_DAYS_V2=90;
 const MAX_ITEMS=10,MAX_VISITS=100,MAX_SECONDS=36000,CLOCK_SLACK_SECONDS=60;
@@ -169,12 +170,13 @@ export async function readShareListensV2(db:QueryableV2,project:ProjectRefV2):Pr
    FROM v2_share_events e LEFT JOIN library_beats b ON b.id=e.beat_id AND b.user_id=e.owner_id
    WHERE ${recentVisits} AND e.event IN ('play','download') AND e.beat_id IS NOT NULL
    GROUP BY e.beat_id,b.title ORDER BY listened DESC,plays DESC,e.beat_id`,args),
-  await db.query(`SELECT v.*,u.username,u.name,(u.avatar_key IS NOT NULL) AS has_avatar,l.recipient FROM (
-    SELECT e.visit_id,e.viewer_id,e.token_hash,min(e.created_at) AS started_at,max(COALESCE(e.updated_at,e.created_at)) AS last_at,bool_or(e.event='open') AS opened
+  await db.query(`SELECT v.*,u.username,u.name,(u.avatar_key IS NOT NULL) AS has_avatar,l.recipient,c.name AS contact_name,c.email AS contact_email FROM (
+    SELECT e.visit_id,e.viewer_id,e.token_hash,min(e.created_at) AS started_at,max(COALESCE(e.updated_at,e.created_at)) AS last_at,bool_or(e.event='open') AS opened,max(e.contact_id) AS contact_id
     FROM v2_share_events e WHERE ${recentVisits} AND e.event IN ('open','play','download')
     GROUP BY e.visit_id,e.viewer_id,e.token_hash ORDER BY last_at DESC,e.visit_id LIMIT ${MAX_VISITS+1}) v
    LEFT JOIN account_users u ON u.id=v.viewer_id
    LEFT JOIN v2_project_share_links l ON l.token_hash=v.token_hash AND l.owner_id=$1
+   LEFT JOIN v2_share_contacts c ON c.id=v.contact_id AND c.owner_id=$1
    ORDER BY v.last_at DESC,v.visit_id`,args)
  ];
  const shown=visits.rows.slice(0,MAX_VISITS);
@@ -204,24 +206,29 @@ export async function readShareListensV2(db:QueryableV2,project:ProjectRefV2):Pr
    visitor:row.viewer_id!=null?{type:'profile',userId:number(row.viewer_id),username:text(row.username),name:text(row.name),hasAvatar:row.has_avatar===true}
     :row.recipient?{type:'recipient',name:String(row.recipient)}:{type:'anonymous'},
    link:row.token_hash?{recipient:text(row.recipient)}:null,
+   // T200: what the visitor typed before a download. Never proof of who it was.
+   contact:row.contact_name==null?null:{id:String(row.contact_id),name:String(row.contact_name),email:String(row.contact_email)},
    startedAt:row.started_at,lastAt:row.last_at,opened:row.opened===true,tracks:tracks.get(key(row))??[]
   }))
  };
 }
 
-/** Retention: an old visit loses its account and visit id; the event stays as a count. */
+/** Retention: an old visit loses its account, visit id and typed name; the event stays as a count. */
 export async function anonymizeOldVisitsV2(db:QueryableV2,batchSize=2000):Promise<number>{
  let total=0;
  for(;;){
-  const q=await db.query(`UPDATE v2_share_events SET viewer_id=NULL,visit_id=NULL WHERE id IN (
-   SELECT id FROM v2_share_events WHERE visit_id IS NOT NULL AND created_at<now()-$1::int*interval '1 day' ORDER BY created_at LIMIT $2)`,[SHARE_VISIT_RETENTION_DAYS_V2,batchSize]);
+  const q=await db.query(`UPDATE v2_share_events SET viewer_id=NULL,visit_id=NULL,contact_id=NULL WHERE id IN (
+   SELECT id FROM v2_share_events WHERE (visit_id IS NOT NULL OR contact_id IS NOT NULL) AND created_at<now()-$1::int*interval '1 day' ORDER BY created_at LIMIT $2)`,[SHARE_VISIT_RETENTION_DAYS_V2,batchSize]);
   const changed=Number(q.rowCount||0);total+=changed;
   if(changed<batchSize)return total;
  }
 }
 /** Runs the retention at start and once a day; returns the stop function. */
 export function startShareRetentionV2(db:QueryableV2):()=>void{
- const run=()=>{void anonymizeOldVisitsV2(db).catch(()=>console.error('v2 share visit retention failed'));};
+ const run=()=>{
+  void anonymizeOldVisitsV2(db).catch(()=>console.error('v2 share visit retention failed'));
+  void deleteOldShareContactsV2(db).catch(()=>console.error('v2 share contact retention failed'));
+ };
  run();
  const timer=setInterval(run,24*60*60_000);timer.unref();
  return()=>clearInterval(timer);

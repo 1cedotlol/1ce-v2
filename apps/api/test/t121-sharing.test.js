@@ -53,7 +53,8 @@ function sharedPackDb({settings=null,trackDownloads={},unlocks=[],collaborators=
   ]:undefined,
   (sql,args)=>sql.startsWith('SELECT f.object_key')?[{object_key:'users/7/assets/audio/verified/x.mp3',content_type:'audio/mpeg',byte_size:4}].filter(()=>[11,21].includes(Number(args[0]))):undefined,
   (sql)=>sql.startsWith('SELECT 1 FROM (')?[{'?column?':1}]:undefined,
-  (sql,args)=>sql.startsWith("SELECT 1 FROM v2_project_collaborators WHERE owner_id=$1 AND user_id=$2")?collaborators.filter(c=>c.user_id===args[1]&&['download','edit'].includes(c.permission)):undefined
+  // T200: one lookup answers how the signed-in person got the project.
+  (sql,args)=>sql.includes('AS permission')&&sql.includes('FROM v2_project_collaborators c')?[{published:false,linked:false,token_hash:null,permission:collaborators.find(c=>c.user_id===args[1])?.permission??null}]:undefined
  ]);
 }
 async function call(handler,db,path,{method='GET',viewer=null,body,search=''}={}){
@@ -216,7 +217,8 @@ test('collaborators are added by @username and their permission is enforced for 
  assert.equal((await sharingRoute(db,'/api/sharing/pack/'+packId+'/people',{method:'POST',viewer:OTHER,body:{username:'belinelson',permission:'edit'}})).status,404,'only the owner invites');
  const path='/api/activity/download/'+OWNER+'/pack/'+packId+'/'+beatOne;
  const listener=sharedPackDb({collaborators:[{user_id:VISITOR,permission:'listen'}]});
- assert.equal((await sharingRoute(listener,path,{viewer:VISITOR})).status,404,'listen cannot download');
+ assert.equal((await sharingRoute(listener,path,{viewer:VISITOR})).status,403,'listen cannot download');
+ assert.equal((await sharingRoute(listener,path,{viewer:OTHER})).status,404,'no access, no sign that the pack exists');
  const downloader=sharedPackDb({collaborators:[{user_id:VISITOR,permission:'download'}]});
  const file=await sharingRoute(downloader,path,{viewer:VISITOR});
  assert.equal(file.status,200);
