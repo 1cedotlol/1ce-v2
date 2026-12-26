@@ -18,6 +18,7 @@ import {resolveAuthorizedMediaFile} from './project-media.js';
 import {isR2ReadableBody} from './r2-body.js';
 import {sendJson as send,readJsonObject} from './http.js';
 import {r2Storage} from './storage.js';
+import {publicMp3,sendMp3Unavailable} from './public-audio.js';
 import {authorizeShareDownloadV2,createShareContactV2,deleteShareContactsV2,downloadAccessOptionsV2,isDownloadAccessV2,readShareContactsV2,type DownloadAccessV2} from './share-download-access.js';
 import {portalClientIpV2} from './upload-portal.js';
 import {isRobotRequestV2,readShareListensV2,recordAccountListensV2,recordLinkListensV2,visitIdOfV2} from './share-listens.js';
@@ -275,14 +276,12 @@ async function addCollaborator(pool:TxPoolV2,owner:number,kind:ProjectKindV2,id:
 }
 
 const safeFileName=(title:string,extension:string)=>(title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g,' ').replace(/\s+/g,' ').trim().slice(0,120)||'beat')+'.'+extension;
-/** Streams an authorized original as an attachment. */
-async function sendAttachment(res:ServerResponse,storage:ReturnType<StorageFactoryV2>,file:{object_key:string;content_type:string;byte_size:number|string},title:string){
- if(!storage){send(res,503,{error:'Storage unavailable'});return;}
+/** Streams an authorized track as an MP3 attachment, never the owner's WAV (T206). */
+async function sendAttachment(res:ServerResponse,storage:NonNullable<ReturnType<StorageFactoryV2>>,file:{object_key:string;content_type:string;byte_size:number|string},title:string){
  const object=await storage.s3.send(new GetObjectCommand({Bucket:storage.bucket,Key:file.object_key}));
  const body=(object as {Body?:unknown}).Body;
  if(!isR2ReadableBody(body)){send(res,503,{error:'Storage unavailable'});return;}
- const extension=/wav/i.test(file.content_type)?'wav':'mp3';
- const name=safeFileName(title,extension);
+ const name=safeFileName(title,'mp3');
  res.writeHead(200,{'Content-Type':file.content_type,'Content-Length':String(file.byte_size),
   'Content-Disposition':"attachment; filename=\""+name.replace(/[^\x20-\x7e]/g,'_')+"\"; filename*=UTF-8''"+encodeURIComponent(name),
   'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
@@ -338,8 +337,12 @@ async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:stri
   const file=await resolveAuthorizedMediaFile(pool,{ownerId:access.ownerId,viewerId:viewer?.id??null,fileId:beat.audio_file_id,kind:'audio',shareTokenHash:access.tokenHash});
   if(!file){send(res,404,{error:'Track not found'});return true;}
   if(await rateLimitExceeded(pool,'share-download',access.tokenHash,200,60)){send(res,429,{error:'Too many downloads. Try again later.'});return true;}
+  const r2=storage();
+  if(!r2){send(res,503,{error:'Storage unavailable'});return true;}
+  const mp3=await publicMp3(pool,r2,access.ownerId,beat.audio_file_id,file);
+  if(!mp3){sendMp3Unavailable(res);return true;}
   if(viewer||!isRobotRequestV2(req.headers))await recordEvent(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId:viewer?.id??null,event:'download',beatId:beat.id,tokenHash:access.tokenHash,visitId:visitIdOfV2(req),contactId:decision.contactId});
-  await sendAttachment(res,storage(),file,beat.title);return true;
+  await sendAttachment(res,r2,mp3,beat.title);return true;
  }
  // T200: the name and e-mail some links ask for before a download.
  if(action==='contact'&&parts.length===5&&req.method==='POST'){
@@ -494,8 +497,12 @@ export async function handleProjectSharing(req:IncomingMessage,res:ServerRespons
    const file=await resolveAuthorizedMediaFile(pool,{ownerId:project.ownerId,viewerId:owner,fileId:beat.audio_file_id,kind:'audio'});
    if(!file){send(res,404,{error:'Track not found'});return true;}
    if(await rateLimitExceeded(pool,'activity-download',owner,200,60)){send(res,429,{error:'Too many downloads. Try again later.'});return true;}
+   const r2=storageFactory();
+   if(!r2){send(res,503,{error:'Storage unavailable'});return true;}
+   const mp3=await publicMp3(pool,r2,project.ownerId,beat.audio_file_id,file);
+   if(!mp3){sendMp3Unavailable(res);return true;}
    await recordEvent(pool,{...project,viewerId:owner,event:'download',beatId:beat.id,tokenHash:rule.tokenHash,visitId:visitIdOfV2(req),contactId:decision.contactId});
-   await sendAttachment(res,storageFactory(),file,beat.title);return true;
+   await sendAttachment(res,r2,mp3,beat.title);return true;
   }
   // The same form as the guest page, for a signed-in person who came through a link.
   if(parts.length===3&&parts[2]==='contact'&&req.method==='POST'){

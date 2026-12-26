@@ -70,7 +70,7 @@ async function account(username,name){
 const owner=await account('alice_t200','Alice'),nina=await account('nina_t200','Nina'),stranger=await account('bob_t200','Bob');
 async function beat(user,title){
  const file=(await db.query(`INSERT INTO library_files(user_id,kind,object_key,original_name,content_type,byte_size,status,sha256)
-  VALUES($1,'audio',$2,$3,'audio/mpeg',4,'ready',$4) RETURNING id`,[user.id,'users/'+user.id+'/t200/'+randomUUID(),title+'.mp3',sha(randomUUID())])).rows[0].id;
+  VALUES($1,'audio',$2,$3,'audio/mpeg',4,'ready',$4) RETURNING id`,[user.id,'users/'+user.id+'/t200/'+randomUUID()+'.mp3',title+'.mp3',sha(randomUUID())])).rows[0].id;
  const id=randomUUID();
  await db.query('INSERT INTO library_beats(id,user_id,title,audio_file_id) VALUES($1,$2,$3,$4)',[id,user.id,title,file]);
  return id;

@@ -30,6 +30,7 @@ function run(args:string[],{signal,output,timeout=15000}:{signal:AbortSignal;out
   });
  });
 }
+export {run as runFfmpeg};
 export function parseMediaDuration(stderr:string):number{
  const match=/Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(stderr);
  if(!match)throw new PublishingError('audio_duration_unavailable',422);

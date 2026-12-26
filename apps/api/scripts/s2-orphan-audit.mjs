@@ -39,7 +39,7 @@ try{
    try{
     await db.query('BEGIN READ ONLY');
     // Look at every status. Do NOT assume only ready rows reference storage.
-    const q=await db.query('SELECT object_key FROM library_files WHERE object_key=ANY($1::text[])',[keys]);
+    const q=await db.query('SELECT object_key FROM library_files WHERE object_key=ANY($1::text[]) UNION ALL SELECT object_key FROM library_public_mp3s WHERE object_key=ANY($1::text[])',[keys]);
     await db.query('COMMIT');
     return q.rows.map(row=>row.object_key);
    }catch(error){

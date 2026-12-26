@@ -14,7 +14,7 @@ import type {ProjectKindV2,QueryableV2} from '../../../packages/shared/contracts
 import {rateLimitExceeded} from './api-rate-limits.js';
 import {parseCoverStyleV2} from './cover-style.js';
 import {libraryStorageV2} from './library-files.js';
-import {processPendingTrashJobs,retireMedia,unpairWavs} from './trash.js';
+import {processPendingTrashJobs,publicCopiesSql,retireMedia,unpairWavs} from './trash.js';
 import {sendJson as send,readJsonObject} from './http.js';
 
 type TxClientV2=QueryableV2&{release():void};
@@ -241,7 +241,7 @@ async function trimRoute(req:IncomingMessage,res:ServerResponse,beatId:string,po
   try{
    // The WAV master belongs to the uncut audio (T203): it goes with it.
    const wavs=await unpairWavs(db,owner,[original]);
-   const q=await db.query("WITH retired AS (DELETE FROM library_files f WHERE f.user_id=$1 AND f.id=$2 AND f.status='ready' AND f.object_key ~ ('^users/' || $1::text || '/assets/audio/verified/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}[.](mp3|wav)$') AND NOT EXISTS (SELECT 1 FROM library_beats b WHERE b.audio_file_id=f.id) AND NOT EXISTS (SELECT 1 FROM library_beat_versions v WHERE v.audio_file_id=f.id) AND NOT EXISTS (SELECT 1 FROM library_audio_wavs w WHERE w.audio_file_id=f.id OR w.wav_file_id=f.id) RETURNING f.user_id,f.object_key) INSERT INTO v2_r2_delete_jobs(user_id,object_key) SELECT user_id,object_key FROM retired ON CONFLICT (object_key) DO NOTHING RETURNING id",[owner,original]);
+   const q=await db.query("WITH retired AS (DELETE FROM library_files f WHERE f.user_id=$1 AND f.id=$2 AND f.status='ready' AND f.object_key ~ ('^users/' || $1::text || '/assets/audio/verified/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}[.](mp3|wav)$') AND NOT EXISTS (SELECT 1 FROM library_beats b WHERE b.audio_file_id=f.id) AND NOT EXISTS (SELECT 1 FROM library_beat_versions v WHERE v.audio_file_id=f.id) AND NOT EXISTS (SELECT 1 FROM library_audio_wavs w WHERE w.audio_file_id=f.id OR w.wav_file_id=f.id) RETURNING f.id,f.user_id,f.object_key), "+publicCopiesSql+" INSERT INTO v2_r2_delete_jobs(user_id,object_key) SELECT user_id,object_key FROM retired UNION ALL SELECT user_id,object_key FROM copies ON CONFLICT (object_key) DO NOTHING RETURNING id",[owner,original]);
    retired=(q.rowCount??0)>0;
    if(wavs.length)await retireMedia(db,owner,wavs);
    await db.query('RELEASE SAVEPOINT trim_retire');
