@@ -478,7 +478,10 @@ const robot=await call('GET',`/api/public/shared/${forBen}/preview`);
 eq(robot.status,200);eq(robot.json.preview.id,nightDrive);eq(robot.json.preview.kind,'beat');eq(robot.json.preview.track_count,null);
 eq((await opens(pitch,[forBen])).json.links[0].opens,0,'a preview is not an open');
 // Someone opens and plays Ben's link; the owner's own visit is not counted.
+// T198: only a person's browser counts; this script's own user agent is a robot.
 eq((await call('GET',`/api/public/shared/${forBen}`)).status,200);
+eq((await opens(pitch,[forBen])).json.links[0].opens,0,'a robot is not an open');
+eq((await call('GET',`/api/public/shared/${forBen}`,{headers:{'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36'}})).status,200);
 eq((await call('GET',`/api/public/shared/${forBen}`,web(alice))).status,200);
 eq((await call('POST',`/api/public/shared/${forBen}/play`,{body:{beatId:nightDrive,playId:randomUUID(),seconds:12,duration:120}})).status,200);
 const afterVisit=(await opens(pitch,[forBen,forZoe])).json.links;

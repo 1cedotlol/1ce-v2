@@ -4,7 +4,8 @@
 // Owner routes:   /api/sharing/:kind/:id[...]      (session, owner only)
 //                 POST /api/sharing/links/opens    (session or 1CE Desktop: opens, plays, downloads per link)
 // Viewer routes:  /api/notifications, /api/activity/*  (session)
-// Link routes:    /api/public/shared/:token/(unlock|download|play|comments)
+//                 GET /api/sharing/:kind/:id/listens  (owner: who listened, share-listens.ts)
+// Link routes:    /api/public/shared/:token/(unlock|download|play|listens|comments)
 import {randomBytes,createHash,scrypt as scryptCallback,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
 import type {IncomingMessage,ServerResponse} from 'node:http';
@@ -16,6 +17,7 @@ import {resolveAuthorizedMediaFile} from './project-media.js';
 import {isR2ReadableBody} from './r2-body.js';
 import {sendJson as send,readJsonObject} from './http.js';
 import {r2Storage} from './storage.js';
+import {isRobotRequestV2,readShareListensV2,recordAccountListensV2,recordLinkListensV2,visitIdOfV2} from './share-listens.js';
 
 type TxClientV2=QueryableV2&{release():void};
 type TxPoolV2=QueryableV2&{connect():Promise<TxClientV2>};
@@ -107,16 +109,16 @@ export async function downloadableTracksV2(db:QueryableV2,access:Pick<ShareAcces
  return allowed;
 }
 
-async function recordEvent(db:QueryableV2,event:{ownerId:number;kind:ProjectKindV2;projectId:string;viewerId:number|null;event:'open'|'play'|'download'|'comment';beatId?:string|null;tokenHash?:string|null}){
+async function recordEvent(db:QueryableV2,event:{ownerId:number;kind:ProjectKindV2;projectId:string;viewerId:number|null;event:'open'|'play'|'download'|'comment';beatId?:string|null;tokenHash?:string|null;visitId?:string|null}){
  if(event.viewerId===event.ownerId)return;
- await db.query('INSERT INTO v2_share_events(owner_id,kind,project_id,viewer_id,event,beat_id,token_hash) VALUES($1,$2,$3,$4,$5,$6,$7)',
-  [event.ownerId,event.kind,event.projectId,event.viewerId,event.event,event.beatId??null,event.tokenHash??null]);
+ await db.query('INSERT INTO v2_share_events(owner_id,kind,project_id,viewer_id,event,beat_id,token_hash,visit_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+  [event.ownerId,event.kind,event.projectId,event.viewerId,event.event,event.beatId??null,event.tokenHash??null,event.visitId??null]);
 }
-export async function recordShareOpenV2(db:QueryableV2,access:ShareAccessV2,viewerId:number|null):Promise<void>{
- if(viewerId===access.ownerId)return;
+export async function recordShareOpenV2(db:QueryableV2,access:ShareAccessV2,viewerId:number|null,req:IncomingMessage):Promise<void>{
+ if(viewerId===access.ownerId||viewerId===null&&isRobotRequestV2(req.headers))return;
  // Bounded growth: at most 300 recorded opens per link per hour.
  if(await rateLimitExceeded(db,'share-open',access.tokenHash,300,60))return;
- await recordEvent(db,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId,event:'open',tokenHash:access.tokenHash});
+ await recordEvent(db,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId,event:'open',tokenHash:access.tokenHash,visitId:visitIdOfV2(req)});
 }
 
 const readBody=(req:IncomingMessage)=>readJsonObject(req,4096);
@@ -150,7 +152,7 @@ async function ownerSettingsView(db:QueryableV2,owner:number,kind:ProjectKindV2,
  }));
  const stats=(await db.query(`SELECT
    count(*) FILTER (WHERE event='play')::int AS plays,
-   count(DISTINCT COALESCE(viewer_id::text,play_id::text)) FILTER (WHERE event='play')::int AS listeners,
+   count(DISTINCT COALESCE(viewer_id::text,visit_id::text,play_id::text)) FILTER (WHERE event='play')::int AS listeners,
    count(*) FILTER (WHERE event='download')::int AS downloads,
    count(*) FILTER (WHERE event='open')::int AS opens
    FROM v2_share_events WHERE owner_id=$1 AND kind=$2 AND project_id=$3`,[owner,kind,id])).rows[0]||{};
@@ -265,7 +267,7 @@ const querySearch=(req:IncomingMessage)=>new URL(req.url||'/','http://localhost'
 async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:string[],pool:TxPoolV2,currentUser:CurrentUserV2,storage:StorageFactoryV2):Promise<boolean>{
  // parts: api public shared :token action [:beatId]
  const token=parts[3],action=parts[4];
- if(!['unlock','download','play','comments'].includes(action))return false;
+ if(!['unlock','download','play','listens','comments'].includes(action))return false;
  const viewer=await currentUser(req);
  if(action==='unlock'&&parts.length===5&&req.method==='POST'){
   const body=await readBody(req);
@@ -296,9 +298,15 @@ async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:stri
   const file=await resolveAuthorizedMediaFile(pool,{ownerId:access.ownerId,viewerId:viewer?.id??null,fileId:beat.audio_file_id,kind:'audio',shareTokenHash:access.tokenHash});
   if(!file){send(res,404,{error:'Track not found'});return true;}
   if(await rateLimitExceeded(pool,'share-download',access.tokenHash,200,60)){send(res,429,{error:'Too many downloads. Try again later.'});return true;}
-  await recordEvent(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId:viewer?.id??null,event:'download',beatId:beat.id,tokenHash:access.tokenHash});
+  if(viewer||!isRobotRequestV2(req.headers))await recordEvent(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId:viewer?.id??null,event:'download',beatId:beat.id,tokenHash:access.tokenHash,visitId:visitIdOfV2(req)});
   await sendAttachment(res,storage(),file,beat.title);return true;
  }
+ // T198: seconds really played, per track and visit (share-listens.ts).
+ if(action==='listens'&&parts.length===5&&req.method==='POST'){
+  const out=await recordLinkListensV2(pool,access,viewer?.id??null,!viewer&&isRobotRequestV2(req.headers),await readBody(req));
+  send(res,out.status,out.data);return true;
+ }
+ // Before T198 the page reported the player position here; tabs still open use it.
  if(action==='play'&&parts.length===5&&req.method==='POST'){
   const body=await readBody(req);
   const beatId=typeof body?.beatId==='string'?body.beatId:'';
@@ -342,14 +350,16 @@ async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:stri
  send(res,405,{error:'Method not allowed'});return true;
 }
 
-const eventSql=`SELECT e.id,e.event,e.kind,e.project_id,e.beat_id,e.seconds,e.duration,e.created_at,
+const eventSql=`SELECT e.id,e.event,e.kind,e.project_id,e.beat_id,e.seconds,e.duration,e.listened,e.created_at,
   u.username AS viewer_username,u.name AS viewer_name,
-  COALESCE(pk.title,bp.title) AS project_title,bt.title AS beat_title,ps.sender_name
+  COALESCE(pk.title,bp.title) AS project_title,bt.title AS beat_title,ps.sender_name,
+  CASE WHEN e.visit_id IS NOT NULL THEN sl.recipient END AS recipient
  FROM v2_share_events e
  LEFT JOIN account_users u ON u.id=e.viewer_id
  LEFT JOIN library_packs pk ON e.kind='pack' AND pk.id=e.project_id
  LEFT JOIN library_beats bp ON e.kind='beat' AND bp.id=e.project_id
  LEFT JOIN library_beats bt ON bt.id=e.beat_id
+ LEFT JOIN v2_project_share_links sl ON sl.token_hash=e.token_hash AND sl.owner_id=e.owner_id
  LEFT JOIN LATERAL (SELECT s.sender_name FROM v2_portal_submissions s
   WHERE e.event='upload' AND s.owner_id=e.owner_id AND s.kind=e.kind AND s.project_id=e.project_id LIMIT 1) ps ON true`;
 const decodeEvent=(row:Record<string,unknown>)=>({
@@ -357,6 +367,9 @@ const decodeEvent=(row:Record<string,unknown>)=>({
  projectTitle:row.project_title==null?null:String(row.project_title),
  beatId:row.beat_id==null?null:String(row.beat_id),beatTitle:row.beat_title==null?null:String(row.beat_title),
  seconds:row.seconds==null?null:Number(row.seconds),duration:row.duration==null?null:Number(row.duration),
+ listenedSeconds:row.listened==null?null:Number(row.listened),
+ // T198: the person the link was created for (never proof that it was them).
+ recipient:row.recipient==null?null:String(row.recipient),
  // Upload portal (T123) senders have no account: show the name they gave.
  viewer:row.viewer_username||row.viewer_name?{username:row.viewer_username??null,name:row.viewer_name??null}
   :row.sender_name?{username:null,name:String(row.sender_name)}:null,
@@ -393,6 +406,11 @@ export async function handleProjectSharing(req:IncomingMessage,res:ServerRespons
  }
 
  if(parts[1]==='activity'){
+  // T198: the app player reports listening time and downloads of shared projects.
+  if(parts.length===3&&parts[2]==='listens'&&req.method==='POST'){
+   const out=await recordAccountListensV2(pool,owner,await readJsonObject(req,8192));
+   send(res,out.status,out.data);return true;
+  }
   // In-app plays of someone else's project the viewer can access (link grant or collaborator).
   if(parts.length===3&&parts[2]==='play'&&req.method==='POST'){
    const body=await readBody(req);
@@ -492,6 +510,10 @@ export async function handleProjectSharing(req:IncomingMessage,res:ServerRespons
   if(!await ownedProject(pool,owner,kind,id)){send(res,404,{error:'Project not found'});return true;}
   const q=await pool.query(eventSql+' WHERE e.owner_id=$1 AND e.kind=$2 AND e.project_id=$3 ORDER BY e.created_at DESC LIMIT 100',[owner,kind,id]);
   send(res,200,{items:q.rows.map(decodeEvent)});return true;
+ }
+ if(parts.length===5&&parts[4]==='listens'&&req.method==='GET'){
+  if(!await ownedProject(pool,owner,kind,id)){send(res,404,{error:'Project not found'});return true;}
+  send(res,200,await readShareListensV2(pool,{ownerId:owner,kind,projectId:id}));return true;
  }
  if(parts.length===5&&parts[4]==='people'&&req.method==='POST'){
   const body=await readBody(req);
