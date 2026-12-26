@@ -1,6 +1,7 @@
 // What the Google connections of 1CE Desktop share: Google Drive
 // (google-drive-connection.ts) and Gmail (gmail-connection.ts).
 import {createHash,randomBytes} from 'node:crypto';
+import type {IncomingMessage} from 'node:http';
 
 export const TOKEN_URL='https://oauth2.googleapis.com/token',REVOKE_URL='https://oauth2.googleapis.com/revoke';
 /** How long the browser has to finish, and how long its result can be read after that. */
@@ -15,6 +16,17 @@ export const form=(fields:Record<string,string>):RequestInit=>({method:'POST',
  headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(fields)});
 export const cookieOf=(header:string|undefined,name:string)=>
  (header||'').split(';').map(part=>part.trim()).find(part=>part.startsWith(name+'='))?.slice(name.length+1)||'';
+
+/** The 1CE account signed in to the browser that made the request (its session cookie, server.ts). */
+export type SessionUserV2=(req:IncomingMessage)=>Promise<{id:number|string}|null>;
+export type BrowserRefusalV2='session_missing'|'other_account';
+export const browserAccount=async(req:IncomingMessage,sessionUser:SessionUserV2)=>Number((await sessionUser(req))?.id)||null;
+/**
+ * Null when the browser is signed in to the account that asked for the link. Otherwise a link
+ * sent to somebody else would connect THEIR Google account to the 1CE account of the sender.
+ */
+export const browserRefusal=(account:number|null,owner:number):BrowserRefusalV2|null=>
+ !account?'session_missing':account===owner?null:'other_account';
 
 /** An HTTPS address on exactly this path, as registered in the Google client. */
 export function callbackUriOk(uri:string,path:string):boolean{

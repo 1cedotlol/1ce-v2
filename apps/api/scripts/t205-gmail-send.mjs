@@ -55,11 +55,12 @@ const sha=value=>createHash('sha256').update(value).digest('hex');
 // ---------- Fake Google and Gmail ----------
 const google={account:{sub:'g-1',email:'me@gmail.t205.invalid',email_verified:true},scope:'openid email '+SCOPE,code:null,challenge:null,revoke:200,refresh:200};
 const grants=new Map(),accessTokens=new Map(),revoked=[],unsafe=[],mail=[],plan=new Map();
-let serial=0,refreshes=0,onSend=null;
+let serial=0,refreshes=0,googleCalls=0,onSend=null;
 const reply=(status,body)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
 const gmailError=(status,reason)=>()=>reply(status,{error:{code:status,errors:[{reason}]}});
 const cut=code=>()=>{throw Object.assign(new TypeError('fetch failed'),{cause:Object.assign(Error(code),{code})});};
 async function http(input,init={}){
+ googleCalls++;
  const url=String(input),headers=new Headers(init.headers);
  if(init.redirect!=='error')unsafe.push('redirect '+url);
  if(url==='https://oauth2.googleapis.com/token'){
@@ -139,10 +140,12 @@ await db.query("UPDATE library_files SET status='failed' WHERE id=$1",[lost.id])
 const winter=await pack('Winter',[night,master,empty,twin]);
 
 // ---------- The API, signed in as `user` ----------
+// The browser's own 1CE session (server.ts reads the real one: t165-desktop-login-drive.mjs).
+const sessionUser=async req=>{const id=Number(/(?:^|; )t205_session=(\d+)/.exec(req.headers.cookie??'')?.[1]);return id?{id:String(id)}:null;};
 const server=createServer((req,res)=>{
  const {pathname}=new URL(req.url,'http://localhost'),user=Number(req.headers['x-test-user'])||null;
  (async()=>{
-  if(await handleGmailV2(req,res,pathname,db,user,WEB,{http,config}))return;
+  if(await handleGmailV2(req,res,pathname,db,user,WEB,sessionUser,{http,config}))return;
   if(await handlePitchEmailsV2(req,res,pathname,db,user,{config,storage:()=>storage,reviewWaitMs:250}))return;
   if(await handleProjectSharing(req,res,pathname,db,async()=>null,{storageFactory:()=>storage,mp3WaitMs:250}))return;
   res.writeHead(404);res.end('{}');
@@ -175,11 +178,15 @@ same((await call('GET',GMAIL+'/status')).json,{available:true,reason:null,connec
  limits:{recipients:10,items:20,tracks:100,subject:150,message:2000,perDay:50},remainingToday:50},'signs in with Google: that address is suggested');
 eq((await call('GET',GMAIL+'/status',{user:bob})).json.suggested,null,'an address that is not known to be Google is not');
 await says(call('POST',EMAILS+'/review',{body:{items:[{kind:'beat',id:night.id}],to:[]}}),409,'email_connect_required');
-const browser=(path,cookie)=>call('GET',path,{user:null,headers:cookie?{Cookie:cookie}:{}});
-async function connect({user=alice,other=false,query}={}){
- const begun=(await call('POST',GMAIL+'/connect',{user,body:{other}})).json,link=new URL(begun.authorizeUrl);
+/** A browser with these cookies, signed in to 1CE as `as` (null: nobody). */
+const browser=(path,cookie,as=alice)=>{
+ const cookies=[cookie,as&&'t205_session='+as].filter(Boolean).join('; ');
+ return call('GET',path,{user:null,headers:cookies?{Cookie:cookies}:{}});
+};
+async function connect({user=alice,other=false,query,begun}={}){
+ begun??=(await call('POST',GMAIL+'/connect',{user,body:{other}})).json;const link=new URL(begun.authorizeUrl);
  same([link.origin+link.pathname,begun.expiresIn],['https://api.t205.invalid/auth/gmail/start',600]);
- const start=await browser(link.pathname+link.search),cookie=start.headers.get('set-cookie').split(';')[0],asked=new URL(start.headers.get('location')).searchParams;
+ const start=await browser(link.pathname+link.search,null,user),cookie=start.headers.get('set-cookie').split(';')[0],asked=new URL(start.headers.get('location')).searchParams;
  google.code='code-'+(++serial);google.challenge=asked.get('code_challenge');
  const back='/auth/gmail/callback?'+new URLSearchParams({state:asked.get('state'),...query??{code:google.code}});
  return {begun,link,asked,cookie,back,poll:async()=>(await call('GET',GMAIL+'/flows/'+begun.flowId,{user})).json};
@@ -198,14 +205,44 @@ const status=(await call('GET',GMAIL+'/status')).json;
 same([status.connected,status.account,status.suggested],[true,{email:'me@gmail.t205.invalid'},null]);
 eq(JSON.stringify((await db.query('SELECT * FROM gmail_connections')).rows).includes('1//t205'),false,'the Google token is sealed');
 for(const [setup,end,error] of [[{query:{error:'access_denied'}},'cancelled',null],[{query:{error:'server_error'}},'error','gmail_denied'],[{query:{code:'wrong'}},'error','gmail_unavailable']]){
- const tried=await connect({user:bob,...setup});await browser(tried.back,tried.cookie);
+ const tried=await connect({user:bob,...setup});await browser(tried.back,tried.cookie,bob);
  same(await tried.poll(),{flowId:tried.begun.flowId,status:end,error});
 }
 google.scope='openid email';
-const unticked=await connect({user:bob,other:true});await browser(unticked.back,unticked.cookie);
+const unticked=await connect({user:bob,other:true});await browser(unticked.back,unticked.cookie,bob);
 same([(await unticked.poll()).error,unticked.asked.get('prompt'),unticked.asked.get('login_hint')],['gmail_scope_missing','select_account consent',null]);
 eq((await call('GET',GMAIL+'/status',{user:bob})).json.connected,false,'without the permission nothing is connected');
 google.scope='openid email '+SCOPE;
+
+// ---------- Only the browser of the same 1CE account ----------
+const gmailRows=async()=>(await db.query('SELECT to_jsonb(c) AS row FROM gmail_connections c ORDER BY user_id')).rows;
+const linkRow=async flowId=>(await db.query('SELECT browser_hash,status,completed_at FROM gmail_oauth_states WHERE flow_hash=$1',[sha(flowId)])).rows[0];
+const gmailPage=reason=>[302,WEB+'/app/desktop-gmail?status='+reason],gmailBefore=await gmailRows(),callsBefore=googleCalls;
+eq(gmailBefore.length,1);
+// Refused at the start: Google is never opened and the link is not spent.
+const bobs=(await call('POST',GMAIL+'/connect',{user:bob,body:{other:false}})).json,bobsLink=new URL(bobs.authorizeUrl);
+for(const [as,reason] of [[null,'session_missing'],[alice,'other_account']]){
+ const refused=await browser(bobsLink.pathname+bobsLink.search,null,as);
+ same([place(refused),refused.headers.get('set-cookie')],[gmailPage(reason),null]);
+ same(await linkRow(bobs.flowId),{browser_hash:'',status:'pending',completed_at:null});
+}
+eq((await call('GET',GMAIL+'/flows/'+bobs.flowId,{user:bob})).json.status,'pending');
+// The session changed while Google was open: the code is never used and nothing is saved.
+for(const [user,as,reason] of [[bob,null,'session_missing'],[bob,alice,'other_account'],[alice,null,'session_missing'],[alice,bob,'other_account']]){
+ const swapped=await connect({user}),refused=await browser(swapped.back,swapped.cookie,as);
+ same(place(refused),gmailPage(reason));
+ eq(refused.headers.get('set-cookie').startsWith('onece_v2_gmail_state=;'),true);
+ same(await swapped.poll(),{flowId:swapped.begun.flowId,status:'error',error:'gmail_'+reason});
+ same(place(await browser(swapped.back,swapped.cookie,user)),gmailPage('error'),'the right account cannot finish a refused return later');
+}
+same([googleCalls,await gmailRows()],[callsBefore,gmailBefore],'the Gmail connected before is untouched');
+// The link refused above still works for its own account, once.
+const reused=await connect({user:bob,begun:bobs});
+same(place(await browser(reused.back,reused.cookie,bob)),gmailPage('connected'));
+same([(await reused.poll()).status,(await call('GET',GMAIL+'/status',{user:bob})).json.connected],['connected',true]);
+same(place(await browser(bobsLink.pathname+bobsLink.search,null,bob)),gmailPage('error'));
+same((await call('DELETE',GMAIL+'/connection',{user:bob})).json,{ok:true});
+same(await gmailRows(),gmailBefore);
 
 // ---------- Review ----------
 const item=(kind,id)=>({kind,id:id.id??id}),A='artist@example.test',B='other@example.test';

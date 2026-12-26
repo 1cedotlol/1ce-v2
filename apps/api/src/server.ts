@@ -176,9 +176,9 @@ const server=createServer(async(req,res)=>{
    currentUser=async()=>account;
    desktopAccount=account;
   }
-  if(await handleGoogleDriveV2(req,res,pathname,pool,desktopAccount?.id??null,origin))return;
+  if(await handleGoogleDriveV2(req,res,pathname,pool,desktopAccount?.id??null,origin,sessionUser))return;
   // T205: Pitch sends beats by e-mail from the user's own Gmail.
-  if(await handleGmailV2(req,res,pathname,pool,desktopAccount?.id??null,origin))return;
+  if(await handleGmailV2(req,res,pathname,pool,desktopAccount?.id??null,origin,sessionUser))return;
   if(await handlePitchEmailsV2(req,res,pathname,pool,desktopAccount?.id??null))return;
   if(await handleInstagramDesktop(req,res,pathname,pool,desktopAccount?.id??null))return;
   // T169: 1CE Desktop picks up the exports a connected app asked for (desktop-jobs.ts).

@@ -14,7 +14,7 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {QueryableV2} from '../../../packages/shared/contracts.js';
 import {rateLimitExceeded} from './api-rate-limits.js';
 import {DESKTOP_ROUTE_FORBIDDEN_V2,DESKTOP_SESSION_EXPIRED_V2} from './desktop-login.js';
-import {FLOW_SECONDS,OPAQUE,REVOKE_URL,TOKEN_URL,callbackUriOk,cookieOf,credential,form,googleJson,hash,randomToken,record} from './google-oauth.js';
+import {FLOW_SECONDS,OPAQUE,REVOKE_URL,TOKEN_URL,browserAccount,browserRefusal,callbackUriOk,cookieOf,credential,form,googleJson,hash,randomToken,record,type BrowserRefusalV2,type SessionUserV2} from './google-oauth.js';
 import {sendJson as send,readJsonObject} from './http.js';
 import {EMAIL_LIMITS,emailsLeftToday} from './pitch-email-limits.js';
 import {openPublishing,sealPublishing} from './publishing-secrets.js';
@@ -105,12 +105,18 @@ function toPage(res:ServerResponse,webOrigin:string,status:string,cookie?:string
 }
 
 /** The browser that opens the link is the one that may finish it (cookie); then Google asks the user. */
-async function start(res:ServerResponse,url:URL,pool:QueryableV2,config:GmailConfigV2|null,webOrigin:string){
+async function start(req:IncomingMessage,res:ServerResponse,url:URL,pool:QueryableV2,config:GmailConfigV2|null,webOrigin:string,sessionUser:SessionUserV2){
  const state=url.searchParams.get('state')||'';
  if(!config||!OPAQUE.test(state)){toPage(res,webOrigin,'error');return;}
+ const unopened="browser_hash='' AND status='pending' AND completed_at IS NULL AND expires_at>now()";
+ const link=(await pool.query(`SELECT user_id FROM gmail_oauth_states WHERE state_hash=$1 AND ${unopened}`,[hash(state)])).rows[0];
+ if(!link){toPage(res,webOrigin,'error');return;}
+ // Refused before the link is spent: it still opens once the right account is signed in.
+ const account=await browserAccount(req,sessionUser),refusal=browserRefusal(account,Number(link.user_id));
+ if(refusal){toPage(res,webOrigin,refusal);return;}
  const browser=randomToken();
- const row=(await pool.query(`UPDATE gmail_oauth_states SET browser_hash=$2 WHERE state_hash=$1 AND browser_hash=''
-  AND status='pending' AND completed_at IS NULL AND expires_at>now() RETURNING user_id,verifier_cipher,use_suggested`,[hash(state),hash(browser)])).rows[0];
+ const row=(await pool.query(`UPDATE gmail_oauth_states SET browser_hash=$2 WHERE state_hash=$1 AND user_id=$3 AND ${unopened}
+  RETURNING user_id,verifier_cipher,use_suggested`,[hash(state),hash(browser),account])).rows[0];
  let verifier:string|null=null;
  try{if(row)verifier=openPublishing(String(row.verifier_cipher),'gmail-state:'+Number(row.user_id),config.encryptionSecret);}catch{verifier=null;}
  if(!row||!verifier){toPage(res,webOrigin,'error');return;}
@@ -191,20 +197,23 @@ async function finish(url:URL,pool:TxPoolV2,owner:number,stateHash:string,verifi
  return {status:'connected',error:null};
 }
 
-async function callback(req:IncomingMessage,res:ServerResponse,url:URL,pool:TxPoolV2,config:GmailConfigV2|null,webOrigin:string,http:typeof fetch){
- let status:FlowEndV2['status']='error';
+async function callback(req:IncomingMessage,res:ServerResponse,url:URL,pool:TxPoolV2,config:GmailConfigV2|null,webOrigin:string,sessionUser:SessionUserV2,http:typeof fetch){
+ let status:FlowEndV2['status']|BrowserRefusalV2='error';
  try{
   const state=url.searchParams.get('state')||'',browser=cookieOf(req.headers.cookie,COOKIE);
   if(config&&OPAQUE.test(state)&&OPAQUE.test(browser)){
-   const stateHash=hash(state);
+   const stateHash=hash(state),account=await browserAccount(req,sessionUser);
    const claimed=(await pool.query(`UPDATE gmail_oauth_states SET completed_at=now() WHERE state_hash=$1 AND browser_hash=$2
     AND status='pending' AND completed_at IS NULL AND expires_at>now() RETURNING user_id,verifier_cipher`,[stateHash,hash(browser)])).rows[0];
    if(claimed){
+    const owner=Number(claimed.user_id),refusal=browserRefusal(account,owner);
     let end:FlowEndV2;
-    try{end=await finish(url,pool,Number(claimed.user_id),stateHash,String(claimed.verifier_cipher),config,http);}
+    // Another account since the link was opened: the Google code is never used.
+    if(refusal)end=failed('gmail_'+refusal);
+    else try{end=await finish(url,pool,owner,stateHash,String(claimed.verifier_cipher),config,http);}
     catch{end=failed('gmail_unavailable');}
     if(end.status!=='connected')await endFlow(pool,stateHash,end);
-    status=end.status;
+    status=refusal??end.status;
    }
   }
  }catch{/* No Google code, token or payload reaches logs or the redirect. */}
@@ -286,17 +295,18 @@ export function desktopOnly(req:IncomingMessage,res:ServerResponse,desktopUserId
 
 /**
  * The browser routes (start, callback) and the Desktop routes. `desktopUserId` is
- * the account of a live Desktop access token (server.ts), else null.
+ * the account of a live Desktop access token (server.ts), else null; `sessionUser` is
+ * who is signed in to 1CE in the browser.
  */
 export async function handleGmailV2(
  req:IncomingMessage,res:ServerResponse,pathname:string,pool:TxPoolV2,desktopUserId:number|null,webOrigin:string,
- {http=fetch,config=gmailConfigV2()}:GmailDepsV2={}
+ sessionUser:SessionUserV2,{http=fetch,config=gmailConfigV2()}:GmailDepsV2={}
 ):Promise<boolean>{
  if(pathname===START_PATH||pathname===CALLBACK_PATH){
   if(req.method!=='GET'){send(res,405,{error:'Method not allowed'});return true;}
   const url=new URL(req.url||pathname,'http://localhost');
-  if(pathname===START_PATH)await start(res,url,pool,config,webOrigin);
-  else await callback(req,res,url,pool,config,webOrigin,http);
+  if(pathname===START_PATH)await start(req,res,url,pool,config,webOrigin,sessionUser);
+  else await callback(req,res,url,pool,config,webOrigin,sessionUser,http);
   return true;
  }
  if(pathname!==API&&!pathname.startsWith(API+'/'))return false;
