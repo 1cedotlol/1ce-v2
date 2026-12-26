@@ -3,21 +3,33 @@
 import {createHash} from 'node:crypto';
 import type {QueryableV2} from '../../../packages/shared/contracts.js';
 
-export async function rateLimitExceeded(pool:QueryableV2,scope:string,subject:string|number,limit:number,windowMinutes:number):Promise<boolean>{
+function checkedSubject(scope:string,subject:string|number,limit:number,windowMinutes:number,hits:number):string{
  if(!/^[a-z][a-z0-9-]{0,39}$/.test(scope)||
   !Number.isSafeInteger(limit)||limit<1||
-  !Number.isSafeInteger(windowMinutes)||windowMinutes<1||windowMinutes>1440)
+  !Number.isSafeInteger(windowMinutes)||windowMinutes<1||windowMinutes>1440||
+  !Number.isSafeInteger(hits)||hits<1||hits>limit)
   throw new Error('Invalid rate-limit configuration');
- const subjectHash=createHash('sha256').update(String(subject)).digest('hex');
+ return createHash('sha256').update(String(subject)).digest('hex');
+}
+/** `hits`: how many times this request counts, such as a ZIP with that many tracks. */
+export async function rateLimitExceeded(pool:QueryableV2,scope:string,subject:string|number,limit:number,windowMinutes:number,hits=1):Promise<boolean>{
+ const subjectHash=checkedSubject(scope,subject,limit,windowMinutes,hits);
  const result=await pool.query(`INSERT INTO v2_api_rate_limits(scope,subject_hash,window_started_at,hits)
-  VALUES($1,$2,now(),1)
+  VALUES($1,$2,now(),$4::int)
   ON CONFLICT (scope,subject_hash) DO UPDATE SET
    hits=CASE WHEN v2_api_rate_limits.window_started_at < now()-($3::int * interval '1 minute')
-    THEN 1 ELSE v2_api_rate_limits.hits+1 END,
+    THEN $4::int ELSE v2_api_rate_limits.hits+$4::int END,
    window_started_at=CASE WHEN v2_api_rate_limits.window_started_at < now()-($3::int * interval '1 minute')
     THEN now() ELSE v2_api_rate_limits.window_started_at END
-  RETURNING hits`,[scope,subjectHash,windowMinutes]);
+  RETURNING hits`,[scope,subjectHash,windowMinutes,hits]);
  return Number(result.rows[0]?.hits)>limit;
+}
+/** The answer rateLimitExceeded would give now, without counting. */
+export async function rateLimitWouldExceed(pool:QueryableV2,scope:string,subject:string|number,limit:number,windowMinutes:number,hits=1):Promise<boolean>{
+ const subjectHash=checkedSubject(scope,subject,limit,windowMinutes,hits);
+ const result=await pool.query(`SELECT hits FROM v2_api_rate_limits
+  WHERE scope=$1 AND subject_hash=$2 AND window_started_at>=now()-($3::int * interval '1 minute')`,[scope,subjectHash,windowMinutes]);
+ return Number(result.rows[0]?.hits??0)+hits>limit;
 }
 
 export const uploadLimits=Object.freeze({

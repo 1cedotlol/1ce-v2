@@ -3,12 +3,13 @@ import {Pause,Play,Download,LoaderCircle,Shuffle} from 'lucide-react';
 import './workspace-v1.css';
 import './library-items-v2.css';
 import './shared-pack-page-v2.css';
-import {safeMp3NameV2,saveDownloadV2,type PlayableProjectV2} from './public-project-actions-v2';
-import {contactKeyV2,downloadFailureV2,DownloadRefusedErrorV2,hasContactDetailsV2,type ContactProjectV2} from './share-contact-v2';
+import type {PlayableProjectV2} from './playable-manifest-v2';
+import {contactKeyV2,DownloadRefusedErrorV2,hasContactDetailsV2,type ContactProjectV2} from './share-contact-v2';
 import DownloadGateDialogV2,{DeleteDetailsDialogV2,type DownloadGateV2} from './share-download-gate-v2';
-import {sharedContactPathV2,sharedMediaUrlV2,sharedDownloadUrlV2,sharedWaveformUrlV2,sharedListensPathV2,type SharedLinkInfoV2} from './shared-link-v2';
+import OpenInBrowserDialogV2 from './open-in-browser-dialog-v2';
+import {inAppBrowserV2,type InAppBrowserV2} from './in-app-browser-v2';
+import {checkSharedDownloadV2,sharedContactPathV2,sharedMediaUrlV2,sharedWaveformUrlV2,sharedListensPathV2,type SharedLinkInfoV2} from './shared-link-v2';
 import SharedCommentsPanelV2,{useSharedTrackCommentsV2} from './shared-track-comments-v2';
-import {zipArchiveV2} from './zip-archive-v2';
 import ProjectCoverV2,{ProjectCoverCacheProviderV2,useProjectCoverUrlV2,useRecordDiscColorV2} from './project-cover-v2';
 import PackTrackListV2 from './pack-track-list-v2';
 import PlayerDockV2 from './player-dock-v2';
@@ -62,12 +63,12 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
  // The track that downloads now, or 'all'.
  const [busy,setBusy]=useState<string|null>(null);
  const [gate,setGate]=useState<DownloadGateV2|null>(null);
+ const [outside,setOutside]=useState<{browser:InAppBrowserV2;here:()=>void}|null>(null);
  const [deletingDetails,setDeletingDetails]=useState(false);
- const [progress,setProgress]=useState('');
  const [copyStatus,setCopyStatus]=useState('');
  const [total,setTotal]=useState<string|null>(null);
  const canDownload=(trackId:string)=>downloadable?downloadable.has(trackId):link.downloads!=='none';
- const anyDownload=tracks.some(track=>canDownload(track.id));
+ const allowed=tracks.filter(track=>canDownload(track.id));
  const packCoverUrl=useProjectCoverUrlV2(manifest.owner_id,manifest.cover_file_id);
  const coverUrl=useProjectCoverUrlV2(current?manifest.owner_id:null,current?.cover_file_id??null);
  const discColor=useRecordDiscColorV2(packCoverUrl);
@@ -159,63 +160,38 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
   if(audio.paused)void audio.play().then(()=>setPlaying(true)).catch(()=>{});
  };
  const copyLink=async()=>{
-  try{await navigator.clipboard.writeText(location.origin+location.pathname);setCopyStatus('Link copied');}
+  try{await navigator.clipboard.writeText(page);setCopyStatus('Link copied');}
   catch{setCopyStatus('Could not copy the link');}
  };
  // T201: the owner may ask for a name and an e-mail, or a 1CE account, first.
  const details:ContactProjectV2={ownerId:manifest.owner_id,kind:manifest.kind,projectId:manifest.id};
  const ask=(access:'contact'|'account',resume:()=>void)=>setGate({access,project:details,owner:link.ownerName,path:sharedContactPathV2(token),link:token,resume});
- const download=async(what:string,work:(signal:AbortSignal)=>Promise<void>,retry:()=>void)=>{
+ // T207: the phone downloads straight from the server, one track or the whole
+ // pack as a ZIP. A file put together in the page is lost on many phones. The
+ // check before it brings the server's reason back to the page.
+ const page=location.origin+location.pathname;
+ const download=async(trackId:string|null,here=false):Promise<void>=>{
   if(busy)return;
+  const retry=()=>void download(trackId,here);
+  const inApp=here?null:inAppBrowserV2(navigator.userAgent,page);
+  if(inApp){setOutside({browser:inApp,here:()=>void download(trackId,true)});return;}
   if(link.downloadAccess==='account'||link.downloadAccess==='contact'&&!contactKeyV2(details)){ask(link.downloadAccess,retry);return;}
   const controller=new AbortController();
   abortRef.current?.abort();
   abortRef.current=controller;
-  setBusy(what);setPlayerError('');setProgress('');
-  try{await work(controller.signal);}
-  catch(e){
+  setBusy(trackId??'all');setPlayerError('');
+  try{
+   const anchor=document.createElement('a');
+   anchor.href=await checkSharedDownloadV2(token,trackId,details,controller.signal);anchor.rel='noopener';
+   document.body.appendChild(anchor);anchor.click();anchor.remove();
+  }catch(e){
    if(controller.signal.aborted)return;
    if(e instanceof DownloadRefusedErrorV2)ask(e.access,retry);
    else setPlayerError(e instanceof Error?e.message:'Unable to download');
-  }finally{if(abortRef.current===controller){abortRef.current=null;setBusy(null);setProgress('');}}
+  }finally{if(abortRef.current===controller){abortRef.current=null;setBusy(null);}}
  };
- const fetchTrack=async(track:PlaybackQueueTrackV2,signal:AbortSignal)=>{
-  const response=await fetch(sharedDownloadUrlV2(token,track.id,details),{credentials:'include',cache:'no-store',signal});
-  if(response.ok)return response;
-  const failure=await downloadFailureV2(response,details,'Unable to download '+track.title);
-  throw response.status===403&&!(failure instanceof DownloadRefusedErrorV2)?Error('Downloads are off for '+track.title):failure;
- };
- const downloadTrack=(track:PlaybackQueueTrackV2):void=>{
-  if(link.downloadAccess!=='free'){
-   void download(track.id,async signal=>saveDownloadV2(await fetchTrack(track,signal),track.title,signal),()=>downloadTrack(track));
-   return;
-  }
-  // The server checks the per-track rule and sends the file as an attachment.
-  const anchor=document.createElement('a');
-  anchor.href=sharedDownloadUrlV2(token,track.id);anchor.rel='noopener';
-  document.body.appendChild(anchor);anchor.click();anchor.remove();
- };
- const downloadAll=():void=>void download('all',async signal=>{
-  const allowed=tracks.filter(track=>canDownload(track.id));
-  const entries:{name:string;body:Blob}[]=[];
-  for(let index=0;index<allowed.length;index++){
-   if(signal.aborted)throw Error('Download cancelled');
-   setProgress((index+1)+' of '+allowed.length);
-   const response=await fetchTrack(allowed[index],signal);
-   const blob=await response.blob();
-   if(!blob.size)throw Error('Empty audio file');
-   const wav=/wav/i.test(response.headers.get('content-type')||'');
-   entries.push({name:String(index+1).padStart(2,'0')+' '+safeMp3NameV2(allowed[index].title).replace(/\.mp3$/i,wav?'.wav':'.mp3'),body:blob});
-  }
-  setProgress('Packing');
-  const archive=await zipArchiveV2(entries,signal);
-  const objectUrl=URL.createObjectURL(archive);
-  try{
-   const anchor=document.createElement('a');
-   anchor.href=objectUrl;anchor.download=safeMp3NameV2(manifest.title).replace(/\.mp3$/i,'')+'.zip';
-   document.body.appendChild(anchor);anchor.click();anchor.remove();
-  }finally{setTimeout(()=>URL.revokeObjectURL(objectUrl),30_000)}
- },downloadAll);
+ // One track goes as it is; a ZIP is only for more.
+ const main=allowed.length===1?allowed[0].id:null;
  const at=Math.max(0,Math.min(elapsed,duration||elapsed));
  const dockComments=link.comments&&current?{
   markers:comments.comments,focused:focusedComment,open:commentsOpen,
@@ -241,14 +217,14 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
      </div>
      <div className="v2-pack-right" role="region" aria-label={isBeat?'Beat':'Pack tracks'} tabIndex={0}>
       <header className="library-pack-info"><div className="library-pack-title-row"><div className="library-pack-title-block"><h2>{manifest.title}</h2><p className="v2-pack-metadata"><span>{tracks.length} {tracks.length===1?'track':'tracks'}</span><span aria-hidden="true"> · </span><span title={total===null?'Total duration unavailable':'Total duration'}>{total??'—:—'}</span></p></div><div className="library-pack-play-controls"><button type="button" className="library-pack-shuffle" aria-label={isBeat?'Shuffle':'Shuffle pack'} onClick={()=>{if(tracks.length){const mixed=[...tracks].sort(()=>Math.random()-.5);choose(mixed[0],mixed)}}}><Shuffle size={19}/></button><button type="button" className="library-pack-play" aria-label={(packActive&&playing?'Pause ':'Play ')+manifest.title} onClick={playPack}>{packActive&&playing?<Pause/>:<Play/>}</button></div></div>
-       {anyDownload&&<button type="button" className="library-pack-add" onClick={downloadAll} disabled={busy!==null}>
-        <span>{busy==='all'?<LoaderCircle size={16} className="onece-shared-spin" aria-hidden="true"/>:<Download size={16} aria-hidden="true"/>}</span>
-        <span>{busy==='all'?(progress?'Downloading '+progress:'Preparing'):tracks.length>1?'Download all':'Download'}</span>
+       {allowed.length>0&&<button type="button" className="library-pack-add" onClick={()=>void download(main)} disabled={busy!==null}>
+        <span>{busy===(main??'all')?<LoaderCircle size={16} className="onece-shared-spin" aria-hidden="true"/>:<Download size={16} aria-hidden="true"/>}</span>
+        <span>{busy===(main??'all')?'Preparing':main?'Download':'Download all'}</span>
        </button>}
       </header>
       <PackTrackListV2 tracks={tracks} current={current} playing={playing} reorderDisabled
        onPlay={beat=>choose(beat as PlaybackQueueTrackV2,tracks)} onOpen={()=>{}} onMenu={()=>{}}
-       renderAction={beat=>canDownload(beat.id)?<button type="button" className="onece-shared-track-download" aria-label={'Download '+beat.title} title="Download" disabled={busy!==null} onClick={()=>downloadTrack(beat as PlaybackQueueTrackV2)}>{busy===beat.id?<LoaderCircle size={16} className="onece-shared-spin" aria-hidden="true"/>:<Download size={16} aria-hidden="true"/>}</button>:null}/>
+       renderAction={beat=>canDownload(beat.id)?<button type="button" className="onece-shared-track-download" aria-label={'Download '+beat.title} title="Download" disabled={busy!==null} onClick={()=>void download(beat.id)}>{busy===beat.id?<LoaderCircle size={16} className="onece-shared-spin" aria-hidden="true"/>:<Download size={16} aria-hidden="true"/>}</button>:null}/>
       {hasContactDetailsV2(details)&&<button type="button" className="onece-shared-details" onClick={()=>setDeletingDetails(true)}>Delete my details</button>}
      </div>
     </div>
@@ -259,6 +235,7 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
   </div>}
   {playerError&&!current&&<p className="v2-player-error v2-player-notice" role="alert">{playerError}</p>}
   {gate&&<DownloadGateDialogV2 gate={gate} onClose={()=>setGate(null)}/>}
+  {outside&&<OpenInBrowserDialogV2 browser={outside.browser} page={page} onClose={()=>setOutside(null)} onHere={outside.here}/>}
   {deletingDetails&&<DeleteDetailsDialogV2 project={details} onClose={()=>setDeletingDetails(false)}/>}
   <audio ref={audioRef} preload="metadata" src={audioSrc??undefined} aria-label={isBeat?'Beat player':'Pack player'}
    onTimeUpdate={event=>{

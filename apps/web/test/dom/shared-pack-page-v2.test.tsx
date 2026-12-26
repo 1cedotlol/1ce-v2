@@ -44,6 +44,81 @@ describe('Shared pack page: listening report',()=>{
  });
 });
 
+describe('Shared pack page: downloads',()=>{
+ const [ONE,TWO]=manifest.tracks.map(track=>track.id),PAGE='https://app.test/shared/'+TOKEN;
+ const INSTAGRAM='Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22F76 Instagram 390.0.0.28.85';
+ const WEBVIEW='Mozilla/5.0 (Linux; Android 15; Pixel 9; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36';
+ const button=(name:string)=>screen.getByRole('button',{name});
+ /** Renders the page in the given browser; returns the requests and the addresses that were opened. */
+ function open(agent:string|null,answer=()=>new Response('{"ok":true,"files":2,"bytes":16}'),downloadable?:ReadonlySet<string>){
+  vi.stubGlobal('location',new URL(PAGE));
+  if(agent)vi.spyOn(navigator,'userAgent','get').mockReturnValue(agent);
+  const opened:string[]=[],checks:string[]=[];
+  vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(function(this:HTMLAnchorElement){opened.push(new URL(this.href).pathname);});
+  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo)=>{
+   const url=new URL(String(input));
+   if(!url.pathname.includes('/download'))return new Response('{}',{status:404});
+   checks.push(url.pathname+' '+url.searchParams.get('check'));
+   return answer();
+  }));
+  render(<SharedPackPageV2 token={TOKEN} manifest={manifest} downloadable={downloadable}/>);
+  return {opened,checks};
+ }
+ const shared='/api/public/shared/'+TOKEN+'/download';
+
+ it('opens the address of the server for one track and for the pack',async()=>{
+  const {opened,checks}=open(null);
+  fireEvent.click(button('Download Track Two'));
+  await waitFor(()=>expect(opened).toEqual([shared+'/'+TWO]));
+  await waitFor(()=>expect(button('Download all').hasAttribute('disabled')).toBe(false));
+  fireEvent.click(button('Download all'));
+  await waitFor(()=>expect(opened).toEqual([shared+'/'+TWO,shared]));
+  expect(checks).toEqual([shared+'/'+TWO+' 1',shared+' 1']);
+ });
+
+ it('sends the only track that is allowed as it is, not in a ZIP',async()=>{
+  const {opened}=open(null,undefined,new Set([ONE]));
+  expect(screen.queryByRole('button',{name:'Download Track Two'})).toBeNull();
+  fireEvent.click(button('Download'));
+  await waitFor(()=>expect(opened).toEqual([shared+'/'+ONE]));
+ });
+
+ it('shows what the server says and does not leave the page',async()=>{
+  const {opened}=open(null,()=>new Response('{"error":"Too many downloads. Try again later."}',{status:429}));
+  fireEvent.click(button('Download all'));
+  expect((await screen.findByRole('alert')).textContent).toBe('Too many downloads. Try again later.');
+  expect(opened).toEqual([]);
+  expect(button('Download all').hasAttribute('disabled')).toBe(false);
+ });
+
+ it('says to open the browser inside Instagram instead of failing in silence',async()=>{
+  const {opened,checks}=open(INSTAGRAM);
+  const writeText=vi.fn(async()=>{throw Error('blocked');});
+  vi.stubGlobal('navigator',Object.create(navigator,{clipboard:{value:{writeText}},userAgent:{value:INSTAGRAM}}));
+  fireEvent.click(button('Download all'));
+  const asked=within(screen.getByRole('dialog',{name:'Open in your browser to download'}));
+  expect(asked.getByText(/^Instagram opened this page in its own browser/)).toBeTruthy();
+  expect(asked.getByRole('link',{name:'Open in browser'}).getAttribute('href')).toBe('instagram://extbrowser/?url='+encodeURIComponent(PAGE));
+  expect(asked.queryByRole('button',{name:'Download here anyway'})).toBeNull();
+  fireEvent.click(asked.getByRole('button',{name:'Copy link'}));
+  expect(((await asked.findByLabelText('Copy this link')) as HTMLInputElement).value).toBe(PAGE);
+  expect(writeText).toHaveBeenCalledWith(PAGE);
+  fireEvent.click(asked.getByRole('button',{name:'Not now'}));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect([opened,checks]).toEqual([[],[]]);
+ });
+
+ it('still lets an app it does not know try the download',async()=>{
+  const {opened}=open(WEBVIEW);
+  fireEvent.click(button('Download Track One'));
+  const asked=within(screen.getByRole('dialog',{name:'Open in your browser to download'}));
+  expect(asked.queryByRole('link')).toBeNull();
+  fireEvent.click(asked.getByRole('button',{name:'Download here anyway'}));
+  await waitFor(()=>expect(opened).toEqual([shared+'/'+ONE]));
+  expect(screen.queryByRole('dialog')).toBeNull();
+ });
+});
+
 describe('Shared pack page: next track preload',()=>{
  it('downloads the next track near the end of the current one and plays it from memory',async()=>{
   const fetch=vi.fn(async(input:RequestInfo)=>String(input)===sharedAudio(202)

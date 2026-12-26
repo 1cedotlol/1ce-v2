@@ -7,21 +7,25 @@
 //                 GET /api/sharing/:kind/:id/listens  (owner: who listened, share-listens.ts)
 //                 GET|DELETE /api/sharing/:kind/:id/contacts[/:id]  (owner: who left a name, share-download-access.ts)
 // Link routes:    /api/public/shared/:token/(unlock|download|contact|play|listens|comments)
+//                 /download/:beatId is one MP3, /download the whole pack as a ZIP (T207)
 import {randomBytes,createHash,scrypt as scryptCallback,timingSafeEqual} from 'node:crypto';
+import {pipeline} from 'node:stream/promises';
 import {promisify} from 'node:util';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {S3Client,GetObjectCommand} from '@aws-sdk/client-s3';
 import type {ProjectKindV2,QueryableV2} from '../../../packages/shared/contracts.js';
 import {betaRequestNotificationsV2} from './beta-invites.js';
-import {rateLimitExceeded} from './api-rate-limits.js';
+import {rateLimitExceeded,rateLimitWouldExceed} from './api-rate-limits.js';
 import {resolveAuthorizedMediaFile} from './project-media.js';
-import {isR2ReadableBody} from './r2-body.js';
+import {isR2ReadableBody,type R2ReadableBody} from './r2-body.js';
 import {sendJson as send,readJsonObject} from './http.js';
 import {r2Storage} from './storage.js';
 import {publicMp3,sendMp3Unavailable} from './public-audio.js';
 import {authorizeShareDownloadV2,createShareContactV2,deleteShareContactsV2,downloadAccessOptionsV2,isDownloadAccessV2,readShareContactsV2,type DownloadAccessV2} from './share-download-access.js';
 import {portalClientIpV2} from './upload-portal.js';
+import {redactSensitiveLogText} from './safe-logs.js';
 import {isRobotRequestV2,readShareListensV2,recordAccountListensV2,recordLinkListensV2,visitIdOfV2} from './share-listens.js';
+import {ZIP_MAX_BYTES,zipSize,zipStream} from './zip-stream.js';
 
 type TxClientV2=QueryableV2&{release():void};
 type TxPoolV2=QueryableV2&{connect():Promise<TxClientV2>};
@@ -275,31 +279,105 @@ async function addCollaborator(pool:TxPoolV2,owner:number,kind:ProjectKindV2,id:
  });
 }
 
-const safeFileName=(title:string,extension:string)=>(title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g,' ').replace(/\s+/g,' ').trim().slice(0,120)||'beat')+'.'+extension;
-/** Streams an authorized track as an MP3 attachment, never the owner's WAV (T206). */
-async function sendAttachment(res:ServerResponse,storage:NonNullable<ReturnType<StorageFactoryV2>>,file:{object_key:string;content_type:string;byte_size:number|string},title:string){
- const object=await storage.s3.send(new GetObjectCommand({Bucket:storage.bucket,Key:file.object_key}));
- const body=(object as {Body?:unknown}).Body;
- if(!isR2ReadableBody(body)){send(res,503,{error:'Storage unavailable'});return;}
- const name=safeFileName(title,'mp3');
- res.writeHead(200,{'Content-Type':file.content_type,'Content-Length':String(file.byte_size),
-  'Content-Disposition':"attachment; filename=\""+name.replace(/[^\x20-\x7e]/g,'_')+"\"; filename*=UTF-8''"+encodeURIComponent(name),
-  'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
- for await(const chunk of body)res.write(chunk);
- res.end();
+type LinkStorageV2=NonNullable<ReturnType<StorageFactoryV2>>;
+type AudioFileV2={object_key:string;content_type:string;byte_size:number|string};
+const safeFileName=(title:string,extension:string)=>([...title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g,' ').replace(/\s+/g,' ').trim()].slice(0,120).join('')||'beat')+'.'+extension;
+const logFailure=(what:string,error:unknown)=>console.error(what,redactSensitiveLogText(error instanceof Error?error.message:String(error)));
+async function readObject(storage:LinkStorageV2,key:string):Promise<R2ReadableBody|null>{
+ const body=(await storage.s3.send(new GetObjectCommand({Bucket:storage.bucket,Key:key})) as {Body?:unknown}).Body;
+ return isR2ReadableBody(body)?body:null;
 }
+/** Sends a file the browser saves by itself. After the headers an error can only end the download: it is logged, never thrown. */
+async function sendAttachment(res:ServerResponse,file:{name:string;type:string;size:number|string},body:AsyncIterable<Uint8Array>):Promise<void>{
+ res.writeHead(200,{'Content-Type':file.type,'Content-Length':String(file.size),
+  'Content-Disposition':"attachment; filename=\""+file.name.replace(/[^\x20-\x7e]/g,'_')+"\"; filename*=UTF-8''"+encodeURIComponent(file.name),
+  'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
+ try{await pipeline(body,res);}
+ catch(error){if((error as {code?:unknown}|null)?.code!=='ERR_STREAM_PREMATURE_CLOSE')logFailure('Download stopped:',error);}
+}
+/** Streams an authorized track as an MP3 attachment, never the owner's WAV (T206). */
+async function sendTrack(res:ServerResponse,storage:LinkStorageV2,file:AudioFileV2,title:string):Promise<void>{
+ const body=await readObject(storage,file.object_key);
+ if(!body){send(res,503,{error:'Storage unavailable'});return;}
+ await sendAttachment(res,{name:safeFileName(title,'mp3'),type:file.content_type,size:file.byte_size},body);
+}
+type SharedBeatV2={id:string;title:string;audio_file_id:number};
+const beatOf=(row:Record<string,unknown>):SharedBeatV2=>({id:String(row.id),title:String(row.title),audio_file_id:Number(row.audio_file_id)});
 /** The beat must be the shared beat, or a live member of the shared pack. */
-async function sharedBeat(db:QueryableV2,access:Pick<ShareAccessV2,'ownerId'|'kind'|'projectId'>,beatId:string):Promise<{id:string;title:string;audio_file_id:number}|null>{
+async function sharedBeat(db:QueryableV2,access:Pick<ShareAccessV2,'ownerId'|'kind'|'projectId'>,beatId:string):Promise<SharedBeatV2|null>{
  if(!uuid.test(beatId))return null;
  const row=(await db.query(`SELECT b.id,b.title,b.audio_file_id FROM library_beats b
   WHERE b.id=$1 AND b.user_id=$2 AND b.deleted_at IS NULL AND (
    ($3='beat' AND b.id=$4::uuid) OR
    ($3='pack' AND EXISTS(SELECT 1 FROM library_pack_beats pb JOIN library_packs p ON p.id=pb.pack_id AND p.user_id=$2 AND p.deleted_at IS NULL WHERE pb.pack_id=$4::uuid AND pb.beat_id=b.id))
   )`,[beatId,access.ownerId,access.kind,access.projectId])).rows[0];
- return row?{id:String(row.id),title:String(row.title),audio_file_id:Number(row.audio_file_id)}:null;
+ return row?beatOf(row):null;
+}
+/** Every track of the link, in the order of the pack. */
+async function sharedBeats(db:QueryableV2,access:Pick<ShareAccessV2,'ownerId'|'kind'|'projectId'>):Promise<SharedBeatV2[]>{
+ if(access.kind==='beat'){const beat=await sharedBeat(db,access,access.projectId);return beat?[beat]:[];}
+ return (await db.query(`SELECT b.id,b.title,b.audio_file_id FROM library_packs p
+  JOIN library_pack_beats pb ON pb.pack_id=p.id JOIN library_beats b ON b.id=pb.beat_id AND b.user_id=p.user_id AND b.deleted_at IS NULL
+  WHERE p.id=$1 AND p.user_id=$2 AND p.deleted_at IS NULL ORDER BY pb.position`,[access.projectId,access.ownerId])).rows.map(beatOf);
 }
 const validOwner=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0&&value<=2147483647;
 const querySearch=(req:IncomingMessage)=>new URL(req.url||'/','http://localhost').searchParams;
+
+const DOWNLOADS_PER_HOUR=200;
+/**
+ * T207: one track as MP3, or without a track the whole pack as a ZIP. Both go
+ * out as a file the browser saves by itself, because the browsers of a phone
+ * and of its apps do not save files made inside the page. With ?check=1 the
+ * same rules answer and the MP3s are prepared, but nothing is sent or counted:
+ * the page asks first, so a refusal shows there and not on an empty page.
+ */
+async function linkDownload(req:IncomingMessage,res:ServerResponse,pool:TxPoolV2,access:ShareAccessV2,viewer:AccountV2|null,storage:StorageFactoryV2,beatId?:string):Promise<void>{
+ const query=querySearch(req),viewerId=viewer?.id??null;
+ const one=beatId===undefined?null:await sharedBeat(pool,access,beatId);
+ const asked=beatId===undefined?await sharedBeats(pool,access):one?[one]:[];
+ if(!asked.length)return send(res,404,{error:'Track not found'});
+ const allowed=await downloadableTracksV2(pool,access,asked.map(beat=>beat.id));
+ const beats=asked.filter(beat=>allowed[beat.id]);
+ if(!beats.length)return send(res,403,{error:'Downloads are off for this '+(one?'track':'link')});
+ const decision=await authorizeShareDownloadV2(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,access:access.settings.downloadAccess},viewerId,query.get('d'));
+ if(!decision.ok)return send(res,decision.refusal.status,decision.refusal.data);
+ const files:AudioFileV2[]=[];
+ for(const beat of beats){
+  const file=await resolveAuthorizedMediaFile(pool,{ownerId:access.ownerId,viewerId,fileId:beat.audio_file_id,kind:'audio',shareTokenHash:access.tokenHash});
+  if(!file)return send(res,404,{error:'Track not found'});
+  files.push(file);
+ }
+ // A ZIP counts one download per track, as when the page fetched them one by one.
+ const check=query.get('check')==='1',hits=Math.min(beats.length,DOWNLOADS_PER_HOUR);
+ if(await (check?rateLimitWouldExceed:rateLimitExceeded)(pool,'share-download',access.tokenHash,DOWNLOADS_PER_HOUR,60,hits))return send(res,429,{error:'Too many downloads. Try again later.'});
+ const r2=storage();
+ if(!r2)return send(res,503,{error:'Storage unavailable'});
+ const mp3s:AudioFileV2[]=[];
+ for(const mp3 of await Promise.all(beats.map((beat,index)=>publicMp3(pool,r2,access.ownerId,beat.audio_file_id,files[index])))){
+  if(!mp3)return sendMp3Unavailable(res);
+  mp3s.push(mp3);
+ }
+ const record=async(beat:SharedBeatV2)=>{
+  if(viewer||!isRobotRequestV2(req.headers))await recordEvent(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId,event:'download',beatId:beat.id,tokenHash:access.tokenHash,visitId:visitIdOfV2(req),contactId:decision.contactId});
+ };
+ if(one){
+  if(check)return send(res,200,{ok:true,files:1,bytes:Number(mp3s[0].byte_size)});
+  await record(one);
+  return sendTrack(res,r2,mp3s[0],one.title);
+ }
+ const digits=Math.max(2,String(beats.length).length);
+ const entries=beats.map((beat,index)=>({
+  name:String(index+1).padStart(digits,'0')+' '+safeFileName(beat.title,'mp3'),size:Number(mp3s[index].byte_size),
+  open:async()=>{const body=await readObject(r2,mp3s[index].object_key);if(!body)throw Error('Storage unavailable');return body;},
+  // Only the tracks that went out count when the download stops halfway.
+  sent:()=>record(beat).catch(error=>logFailure('Download was not recorded:',error))
+ }));
+ const size=zipSize(entries);
+ if(size>ZIP_MAX_BYTES)return send(res,413,{error:'This pack is too big for one file. Download the tracks one by one.'});
+ if(check)return send(res,200,{ok:true,files:entries.length,bytes:size});
+ const title=access.kind==='beat'?beats[0].title:(await ownedProject(pool,access.ownerId,access.kind,access.projectId))?.title;
+ await sendAttachment(res,{name:safeFileName(title||'pack','zip'),type:'application/zip',size},zipStream(entries));
+}
 
 async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:string[],pool:TxPoolV2,currentUser:CurrentUserV2,storage:StorageFactoryV2):Promise<boolean>{
  // parts: api public shared :token action [:beatId]
@@ -327,23 +405,7 @@ async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:stri
  const share=await resolveShareTokenV2(pool,token,key);
  if(share.status!=='ok'){send(res,share.status==='locked'?401:404,share.status==='locked'?{error:'Password required',passwordRequired:true}:{error:'Shared project not found'});return true;}
  const access=share.access;
- if(action==='download'&&parts.length===6&&req.method==='GET'){
-  const beat=await sharedBeat(pool,access,parts[5]);
-  if(!beat){send(res,404,{error:'Track not found'});return true;}
-  const allowed=(await downloadableTracksV2(pool,access,[beat.id]))[beat.id];
-  if(!allowed){send(res,403,{error:'Downloads are off for this track'});return true;}
-  const decision=await authorizeShareDownloadV2(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,access:access.settings.downloadAccess},viewer?.id??null,querySearch(req).get('d'));
-  if(!decision.ok){send(res,decision.refusal.status,decision.refusal.data);return true;}
-  const file=await resolveAuthorizedMediaFile(pool,{ownerId:access.ownerId,viewerId:viewer?.id??null,fileId:beat.audio_file_id,kind:'audio',shareTokenHash:access.tokenHash});
-  if(!file){send(res,404,{error:'Track not found'});return true;}
-  if(await rateLimitExceeded(pool,'share-download',access.tokenHash,200,60)){send(res,429,{error:'Too many downloads. Try again later.'});return true;}
-  const r2=storage();
-  if(!r2){send(res,503,{error:'Storage unavailable'});return true;}
-  const mp3=await publicMp3(pool,r2,access.ownerId,beat.audio_file_id,file);
-  if(!mp3){sendMp3Unavailable(res);return true;}
-  if(viewer||!isRobotRequestV2(req.headers))await recordEvent(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId:viewer?.id??null,event:'download',beatId:beat.id,tokenHash:access.tokenHash,visitId:visitIdOfV2(req),contactId:decision.contactId});
-  await sendAttachment(res,r2,mp3,beat.title);return true;
- }
+ if(action==='download'&&(parts.length===5||parts.length===6)&&req.method==='GET'){await linkDownload(req,res,pool,access,viewer,storage,parts[5]);return true;}
  // T200: the name and e-mail some links ask for before a download.
  if(action==='contact'&&parts.length===5&&req.method==='POST'){
   const ip=portalClientIpV2(req as IncomingMessage&{socket?:{remoteAddress?:string}});
@@ -502,7 +564,7 @@ export async function handleProjectSharing(req:IncomingMessage,res:ServerRespons
    const mp3=await publicMp3(pool,r2,project.ownerId,beat.audio_file_id,file);
    if(!mp3){sendMp3Unavailable(res);return true;}
    await recordEvent(pool,{...project,viewerId:owner,event:'download',beatId:beat.id,tokenHash:rule.tokenHash,visitId:visitIdOfV2(req),contactId:decision.contactId});
-   await sendAttachment(res,r2,mp3,beat.title);return true;
+   await sendTrack(res,r2,mp3,beat.title);return true;
   }
   // The same form as the guest page, for a signed-in person who came through a link.
   if(parts.length===3&&parts[2]==='contact'&&req.method==='POST'){
