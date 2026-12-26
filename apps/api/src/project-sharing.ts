@@ -7,8 +7,11 @@
 //                 GET /api/sharing/:kind/:id/listens  (owner: who listened, share-listens.ts)
 //                 GET|DELETE /api/sharing/:kind/:id/contacts[/:id]  (owner: who left a name, share-download-access.ts)
 // Link routes:    /api/public/shared/:token/(unlock|download|contact|play|listens|comments)
+//                 GET /api/public/shared/:token/download: the whole project in one MP3 or ZIP (T205, https://1ce.lol/d/:token)
 import {randomBytes,createHash,scrypt as scryptCallback,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {S3Client,GetObjectCommand} from '@aws-sdk/client-s3';
 import type {ProjectKindV2,QueryableV2} from '../../../packages/shared/contracts.js';
@@ -20,6 +23,7 @@ import {sendJson as send,readJsonObject} from './http.js';
 import {r2Storage} from './storage.js';
 import {authorizeShareDownloadV2,createShareContactV2,deleteShareContactsV2,downloadAccessOptionsV2,isDownloadAccessV2,readShareContactsV2,type DownloadAccessV2} from './share-download-access.js';
 import {portalClientIpV2} from './upload-portal.js';
+import {exactBytesV2,zipSizeV2,zipStreamV2,type ZipFileV2} from './share-zip.js';
 import {isRobotRequestV2,readShareListensV2,recordAccountListensV2,recordLinkListensV2,visitIdOfV2} from './share-listens.js';
 
 type TxClientV2=QueryableV2&{release():void};
@@ -275,6 +279,9 @@ async function addCollaborator(pool:TxPoolV2,owner:number,kind:ProjectKindV2,id:
 }
 
 const safeFileName=(title:string,extension:string)=>(title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g,' ').replace(/\s+/g,' ').trim().slice(0,120)||'beat')+'.'+extension;
+const attachmentHeaders=(name:string,type:string,size:number|string)=>({'Content-Type':type,'Content-Length':String(size),
+ 'Content-Disposition':"attachment; filename=\""+name.replace(/[^\x20-\x7e]/g,'_')+"\"; filename*=UTF-8''"+encodeURIComponent(name),
+ 'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
 /** Streams an authorized original as an attachment. */
 async function sendAttachment(res:ServerResponse,storage:ReturnType<StorageFactoryV2>,file:{object_key:string;content_type:string;byte_size:number|string},title:string){
  if(!storage){send(res,503,{error:'Storage unavailable'});return;}
@@ -282,10 +289,7 @@ async function sendAttachment(res:ServerResponse,storage:ReturnType<StorageFacto
  const body=(object as {Body?:unknown}).Body;
  if(!isR2ReadableBody(body)){send(res,503,{error:'Storage unavailable'});return;}
  const extension=/wav/i.test(file.content_type)?'wav':'mp3';
- const name=safeFileName(title,extension);
- res.writeHead(200,{'Content-Type':file.content_type,'Content-Length':String(file.byte_size),
-  'Content-Disposition':"attachment; filename=\""+name.replace(/[^\x20-\x7e]/g,'_')+"\"; filename*=UTF-8''"+encodeURIComponent(name),
-  'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
+ res.writeHead(200,attachmentHeaders(safeFileName(title,extension),file.content_type,file.byte_size));
  for await(const chunk of body)res.write(chunk);
  res.end();
 }
@@ -301,6 +305,57 @@ async function sharedBeat(db:QueryableV2,access:Pick<ShareAccessV2,'ownerId'|'ki
 }
 const validOwner=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0&&value<=2147483647;
 const querySearch=(req:IncomingMessage)=>new URL(req.url||'/','http://localhost').searchParams;
+
+type MediaFileV2=NonNullable<Awaited<ReturnType<typeof resolveAuthorizedMediaFile>>>;
+type RefuseV2=(status:number,data:Record<string,unknown>)=>void;
+/**
+ * T205: everything a link gives, in one file and without a page: the MP3 of a
+ * beat, or a ZIP with the MP3s of a pack. A beat that only has a WAV is never
+ * in it. `?check=1` answers what the file would be and sends or counts nothing.
+ */
+async function downloadWholeLink(req:IncomingMessage,res:ServerResponse,pool:TxPoolV2,access:ShareAccessV2,viewerId:number|null,storage:ReturnType<StorageFactoryV2>,refuse:RefuseV2):Promise<void>{
+ const project=await ownedProject(pool,access.ownerId,access.kind,access.projectId);
+ if(!project)return refuse(404,{error:'Shared project not found',code:'share_not_found'});
+ const ids=await sharedTrackIds(pool,access),allowed=await downloadableTracksV2(pool,access,ids);
+ const tracks:{id:string;title:string;file:MediaFileV2}[]=[];
+ let off=0,wavOnly=0;
+ for(const id of ids){
+  if(!allowed[id]){off++;continue;}
+  const beat=await sharedBeat(pool,access,id);
+  const file=beat&&await resolveAuthorizedMediaFile(pool,{ownerId:access.ownerId,viewerId,fileId:beat.audio_file_id,kind:'audio',shareTokenHash:access.tokenHash});
+  if(!beat||!file)continue;
+  if(/wav/i.test(file.content_type)){wavOnly++;continue;}
+  tracks.push({id:beat.id,title:beat.title,file});
+ }
+ if(!tracks.length)return off?refuse(403,{error:'Downloads are off for this link',code:'share_downloads_off'}):refuse(409,{error:'There is no MP3 to download',code:'share_no_mp3'});
+ const query=querySearch(req);
+ const decision=await authorizeShareDownloadV2(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,access:access.settings.downloadAccess},viewerId,query.get('d'));
+ if(!decision.ok)return refuse(decision.refusal.status,{...decision.refusal.data as Record<string,unknown>,code:'share_download_access'});
+ const digits=Math.max(2,String(tracks.length).length);
+ const files:ZipFileV2[]=tracks.map(({title,file},index)=>({name:String(index+1).padStart(digits,'0')+' '+safeFileName([...title].slice(0,60).join(''),'mp3'),size:Number(file.byte_size),
+  open:async()=>{
+   const body=storage?(await storage.s3.send(new GetObjectCommand({Bucket:storage.bucket,Key:file.object_key})) as {Body?:unknown}).Body:null;
+   if(!isR2ReadableBody(body))throw Error('Storage unavailable');
+   return body;
+  }}));
+ // One MP3 needs no ZIP: phones play it right away.
+ const single=tracks.length===1?tracks[0]:null;
+ const size=single?Number(single.file.byte_size):zipSizeV2(files);
+ if(size===null)return refuse(413,{error:'This pack is too big for one file',code:'share_too_big'});
+ const name=safeFileName(single?single.title:project.title,single?'mp3':'zip');
+ if(query.get('check')==='1'){send(res,200,{kind:access.kind,fileName:name,size,tracks:tracks.length,skipped:{downloadsOff:off,wavOnly}});return;}
+ if(!storage){send(res,503,{error:'Storage unavailable'});return;}
+ if(await rateLimitExceeded(pool,'share-download-all',access.tokenHash,60,60)){send(res,429,{error:'Too many downloads. Try again later.'});return;}
+ // The first bytes come before the headers: a storage error is still an error, not a broken file.
+ const chunks=single?exactBytesV2(files[0]):zipStreamV2(files),first=await chunks.next();
+ if(viewerId!==null||!isRobotRequestV2(req.headers))for(const track of tracks)
+  await recordEvent(pool,{ownerId:access.ownerId,kind:access.kind,projectId:access.projectId,viewerId,event:'download',beatId:track.id,tokenHash:access.tokenHash,visitId:visitIdOfV2(req),contactId:decision.contactId});
+ res.writeHead(200,attachmentHeaders(name,single?single.file.content_type:'application/zip',size));
+ // An error or a closed tab cuts the connection: the browser shows a failed download, never a short file.
+ try{await pipeline(Readable.from((async function*(){if(!first.done)yield first.value;yield* chunks;})(),{objectMode:false}),res);}
+ catch{res.destroy();}
+ finally{await chunks.return(undefined);}
+}
 
 async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:string[],pool:TxPoolV2,currentUser:CurrentUserV2,storage:StorageFactoryV2):Promise<boolean>{
  // parts: api public shared :token action [:beatId]
@@ -326,6 +381,18 @@ async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:stri
  }
  const key=querySearch(req).get('k');
  const share=await resolveShareTokenV2(pool,token,key);
+ if(action==='download'&&parts.length===5&&req.method==='GET'){
+  // A person who clicked goes to the link's page: it has the password or name form, or says what happened.
+  const refuse:RefuseV2=(status,data)=>{
+   if(shareToken.test(token)&&querySearch(req).get('check')!=='1'&&/text\/html/i.test(String(req.headers.accept??''))){
+    res.writeHead(303,{Location:(process.env.WEB_ORIGIN||'http://localhost:5173')+'/shared/'+token,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});res.end();
+   }else send(res,status,data);
+  };
+  if(share.status==='locked')refuse(401,{error:'Password required',passwordRequired:true,code:'share_locked'});
+  else if(share.status!=='ok')refuse(404,{error:'Shared project not found',code:'share_not_found'});
+  else await downloadWholeLink(req,res,pool,share.access,viewer?.id??null,storage(),refuse);
+  return true;
+ }
  if(share.status!=='ok'){send(res,share.status==='locked'?401:404,share.status==='locked'?{error:'Password required',passwordRequired:true}:{error:'Shared project not found'});return true;}
  const access=share.access;
  if(action==='download'&&parts.length===6&&req.method==='GET'){

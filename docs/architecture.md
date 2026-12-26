@@ -13,7 +13,7 @@ This is the single current technical guide. It describes how the system works **
 
 | Area | Paths |
 | --- | --- |
-| Web routes and session entry | `apps/web/src/main.tsx` (`/`, `/login`, `/register`, `/app/*`, `/u/:id`, `/shared/:token`, `/send/:token`) |
+| Web routes and session entry | `apps/web/src/main.tsx` (`/`, `/login`, `/register`, `/app/*`, `/u/:id`, `/shared/:token`, `/send/:token`); `/d/:token` redirects to the file of a share link (`apps/web/vercel.json`) |
 | Workspace shell, Home, World | `workspace-v1.tsx`, `library-items-v2.tsx` (Home + persistent playback owner), `world-v2.tsx` |
 | Player | `player-dock-v2.tsx` (UI), `player-waveform-v2.ts` (owner-keyed waveform preload) |
 | Project data and actions | `library-home-api-v2.ts`, `project-read-v2.ts`, `project-context-menu-v2.tsx`, `project-cover-v2.tsx`, `data-refresh-v2.ts` |

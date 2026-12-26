@@ -123,6 +123,10 @@ jobs:
         env:
           S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci
         run: node apps/api/scripts/t203-wav-and-links.mjs
+      - name: T205 one download for a whole share link (ZIP of MP3s, refusals, counts) on a fresh disposable database
+        env:
+          S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci
+        run: node apps/api/scripts/t205-share-zip.mjs
       - name: T156 startup migrations (fresh, production baseline, failure, concurrent starts) on fresh disposable databases
         env:
           S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci

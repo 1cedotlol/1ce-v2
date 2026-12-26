@@ -34,11 +34,12 @@ export async function handlePrivateLibraryMetadataRead(
   // This single PostgreSQL snapshot avoids a check-then-read ownership race.
   const q=await pool.query(`SELECT p.id AS pack_id,
     tracks.id,tracks.title,tracks.audio_file_id,tracks.cover_file_id,tracks.stems_file_id,tracks.library_visible,
-    tracks.cover_style,tracks.version,tracks.track_type,tracks.artist_name,tracks.wav_file_id,tracks.wav_size
+    tracks.cover_style,tracks.version,tracks.track_type,tracks.artist_name,tracks.wav_file_id,tracks.wav_size,tracks.audio_size,tracks.audio_type
    FROM library_packs p
    LEFT JOIN LATERAL (
     SELECT b.id,b.title,b.audio_file_id,b.library_visible,b.cover_style,${activeVersionSql('b')} AS version,b.track_type,b.artist_name,
-      cover.id AS cover_file_id,stems.id AS stems_file_id,wav.id AS wav_file_id,wav.byte_size AS wav_size,pb.position
+      cover.id AS cover_file_id,stems.id AS stems_file_id,wav.id AS wav_file_id,wav.byte_size AS wav_size,
+      audio.byte_size AS audio_size,audio.content_type AS audio_type,pb.position
     FROM library_pack_beats pb
     JOIN library_beats b ON b.id=pb.beat_id AND b.user_id=p.user_id AND b.deleted_at IS NULL
     JOIN library_files audio ON audio.id=b.audio_file_id
@@ -58,7 +59,7 @@ export async function handlePrivateLibraryMetadataRead(
    cover_file_id:row.cover_file_id,stems_file_id:row.stems_file_id,
    library_visible:row.library_visible,cover_style:row.cover_style??null,version:row.version??null,
    track_type:row.track_type==='song'?'song':'beat',artist_name:row.artist_name??null,
-   wav_file_id:row.wav_file_id??null,wav_size:row.wav_size??null
+   wav_file_id:row.wav_file_id??null,wav_size:row.wav_size??null,audio_size:row.audio_size??null,audio_type:row.audio_type??null
   }));
   send(res,200,{beats});return true;
  }
@@ -66,7 +67,7 @@ export async function handlePrivateLibraryMetadataRead(
   const [beats,packs,folders]=await Promise.all([
    // T167: a song names its beat (title, or in Trash); a beat counts its live songs.
    pool.query(`SELECT b.id,b.title,b.created_at,b.audio_file_id,b.cover_file_id,b.stems_file_id,b.library_visible,b.cover_style,
-     a.original_name AS audio_name,a.byte_size AS audio_size,wav.id AS wav_file_id,wav.byte_size AS wav_size,
+     a.original_name AS audio_name,a.byte_size AS audio_size,a.content_type AS audio_type,wav.id AS wav_file_id,wav.byte_size AS wav_size,
      b.track_type,b.base_beat_id,b.artist_name,base.title AS base_beat_title,(base.deleted_at IS NOT NULL) AS base_beat_in_trash,
      (SELECT count(*)::int FROM library_beats s WHERE s.user_id=b.user_id AND s.base_beat_id=b.id AND s.track_type='song' AND s.deleted_at IS NULL) AS song_count,
      (SELECT count(*)::int FROM library_pack_beats pb JOIN library_packs p2 ON p2.id=pb.pack_id AND p2.deleted_at IS NULL WHERE pb.beat_id=b.id) AS pack_count,

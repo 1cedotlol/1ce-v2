@@ -21,7 +21,7 @@
       ]
     },
     {
-      "source": "/((?!shared/|send/|app/desktop-upload|app/desktop-login|app/desktop-google-drive|app/mcp-authorize).*)",
+      "source": "/((?!shared/|d/|send/|app/desktop-upload|app/desktop-login|app/desktop-google-drive|app/mcp-authorize).*)",
       "headers": [
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
       ]
@@ -58,11 +58,25 @@
       ]
     },
     {
+      "source": "/d/(.*)",
+      "headers": [
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    },
+    {
       "source": "/send/(.*)",
       "headers": [
         { "key": "Referrer-Policy", "value": "no-referrer" },
         { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
       ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/d/:token",
+      "destination": "https://1ce-v2-production.up.railway.app/api/public/shared/:token/download",
+      "permanent": false
     }
   ],
   "rewrites": [

@@ -82,6 +82,11 @@ export function sharedDownloadUrlV2(token:string,beatId:string,project?:ContactP
  const url=withShareKeyV2(base(token)+'/download/'+beatId,token);
  return apiUrl(withVisitIdV2(project?withContactKeyV2(url,project):url));
 }
+/** Everything the link gives, in one file made by the server (T205). `check` only asks what it would be. */
+export function sharedDownloadAllUrlV2(token:string,project:ContactProjectV2,check=false):string{
+ const url=withContactKeyV2(withShareKeyV2(base(token)+'/download'+(check?'?check=1':''),token),project);
+ return apiUrl(check?url:withVisitIdV2(url));
+}
 /** Where a guest sends the name and e-mail the owner asked for (T201). */
 export const sharedContactPathV2=(token:string):string=>withShareKeyV2(base(token)+'/contact',token);
 

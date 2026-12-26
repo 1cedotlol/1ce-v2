@@ -34,12 +34,17 @@ function serve(answer:(call:Call)=>Answer|undefined){
  return (method:string,path:string)=>calls.filter(call=>call.method===method&&call.path.startsWith(path));
 }
 const file={body:new Uint8Array(8)};
+/** What `?check=1` says about the whole-link download (T205). */
+const plan=(wavOnly=0):Answer=>({body:{kind:'pack',fileName:'Summer Pack.zip',size:900,tracks:2-wavOnly,skipped:{downloadsOff:0,wavOnly}}});
 /** A `contact` link: only the given key opens the downloads. */
 const contactServer=(valid:()=>string)=>serve(({method,path,query})=>
  method==='POST'&&path===SHARED+'/contact'?{status:201,body:{key:valid(),expiresAt:'2027-01-25T00:00:00Z'}}
+ :path===SHARED+'/download'?query.get('d')===valid()?plan():{status:403,body:{error:'Enter your name and e-mail to download',downloadAccess:'contact',code:'share_download_access'}}
  :path.startsWith(SHARED+'/download/')?query.get('d')===valid()?file:{status:403,body:{error:'Enter your name and e-mail to download',downloadAccess:'contact'}}
  :path==='/api/public/share-contact/delete'?{body:{ok:true}}:undefined);
 const saved=()=>vi.mocked(URL.createObjectURL).mock.calls.length;
+/** The addresses the page followed: the server sends each one as a file. */
+const followed=()=>vi.mocked(HTMLAnchorElement.prototype.click).mock.contexts.map(anchor=>new URL((anchor as HTMLAnchorElement).href));
 const button=(name:string|RegExp)=>screen.getByRole('button',{name});
 const dialog=()=>screen.queryByRole('dialog');
 const link=(downloadAccess:'free'|'contact'|'account')=>({downloads:'all' as const,downloadAccess,ownerName:'Alice',comments:false,protected:false});
@@ -80,13 +85,17 @@ describe('Guest page of a link that asks for a name and an e-mail',()=>{
   expect(JSON.stringify({...localStorage})).not.toMatch(/nina/i);
  });
 
- it('sends every track of Download all with the key',async()=>{
+ it('sends the key with Download all, and asks again for a refused key',async()=>{
+  saveContactKeyV2(project,KEY2,TOKEN);
   const calls=contactServer(()=>KEY);
   openGuest('contact');
   fireEvent.click(button('Download all'));
+  expect(await screen.findByRole('dialog',{name:'Name and e-mail to download'})).toBeTruthy();
+  expect(followed()).toHaveLength(0);
   fillForm();
-  await waitFor(()=>expect(saved()).toBe(1));
-  expect(calls('GET',SHARED+'/download/').map(call=>call.query.get('d'))).toEqual([KEY,KEY]);
+  await waitFor(()=>expect(followed()).toHaveLength(1));
+  expect([followed()[0].pathname,followed()[0].searchParams.get('d'),followed()[0].searchParams.has('check')]).toEqual([SHARED+'/download',KEY,false]);
+  expect(calls('GET',SHARED+'/download').map(call=>[call.query.get('check'),call.query.get('d')])).toEqual([['1',KEY2],['1',KEY]]);
  });
 
  it('asks again when the server refuses an old key, and shows what the server says',async()=>{
@@ -160,6 +169,39 @@ describe('Guest page of the other modes',()=>{
   expect(clicked).toHaveBeenCalledTimes(1);
   expect(dialog()).toBeNull();
   expect(screen.queryByRole('button',{name:'Delete my details'})).toBeNull();
+ });
+
+ it('lets the server make the file of Download all: nothing is built in the page (T205)',async()=>{
+  const calls=serve(({path})=>path===SHARED+'/download'?plan(1):undefined);
+  sessionStorage.setItem('onece:share-key:'+TOKEN,KEY);
+  openGuest('free');
+  fireEvent.click(button('Download all'));
+  await waitFor(()=>expect(followed()).toHaveLength(1));
+  expect(followed()[0].pathname).toBe(SHARED+'/download');
+  expect(followed()[0].searchParams.get('k')).toBe(KEY);
+  expect(followed()[0].searchParams.get('v')).toMatch(/^[0-9a-f-]{36}$/);
+  expect(calls('GET',SHARED+'/download')).toHaveLength(1);
+  expect(saved()).toBe(0);
+  expect((await screen.findByRole('alert')).textContent).toBe('1 track has no MP3 and is not in the download.');
+ });
+
+ it('says why Download all is refused and stays on the page (T205)',async()=>{
+  serve(({path})=>path===SHARED+'/download'?{status:413,body:{error:'This pack is too big for one file',code:'share_too_big'}}:undefined);
+  openGuest('free');
+  fireEvent.click(button('Download all'));
+  expect((await screen.findByRole('alert')).textContent).toBe('This pack is too big for one file');
+  expect(followed()).toHaveLength(0);
+  expect((button('Download all') as HTMLButtonElement).disabled).toBe(false);
+ });
+
+ it('tells how to leave the browser of a social app, and only there (T205)',()=>{
+  serve(()=>undefined);
+  openGuest('free');
+  expect(screen.queryByRole('note')).toBeNull();
+  cleanup();
+  vi.spyOn(navigator,'userAgent','get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22B83 Instagram 361.0.0.35.82');
+  openGuest('free');
+  expect(screen.getByRole('note').textContent).toContain('open this page in your browser');
  });
 });
 
