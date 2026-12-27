@@ -61,6 +61,7 @@ export async function tikTokPublishingSmoke(db) {
   return {};
  }}};
  const worker=()=>runTikTokOnce(db,{config,storage,http,render:({output})=>writeFile(output,'fixture-render'),
+  prepareVideo:({output,destination})=>writeFile(output,'fixture-own-video-'+destination),
   validateDuration:async(_,limit)=>assert.equal(limit,600)});
  const response=()=>({headers:{},writeHead(status,headers){this.status=status;this.headers=headers;},end(body){this.body=body;}});
  try {
@@ -96,10 +97,10 @@ export async function tikTokPublishingSmoke(db) {
   await db.query("UPDATE v2_tiktok_connections SET access_expires_at=now() WHERE user_id=$1",[owner]);
   const [auth]=await Promise.all([tikTokAccess(db,owner,config,http),tikTokAccess(db,owner,config,http)]);
   assert.equal(refreshes,1);
-  const file=async kind=>{
+  const file=async(kind,type='application/octet-stream')=>{
    const key='qa/'+randomUUID();objects.set(key,Buffer.from('x'));
    return Number((await db.query(`INSERT INTO library_files(user_id,kind,object_key,original_name,content_type,byte_size,status)
-    VALUES($1,$2,$3,'fixture','application/octet-stream',1,'ready') RETURNING id`,[owner,kind,key])).rows[0].id);
+    VALUES($1,$2,$3,'fixture',$4,1,'ready') RETURNING id`,[owner,kind,key,type])).rows[0].id);
   };
   const input={requestId:randomUUID(),title:'fixture',audioFileId:await file('audio'),coverFileId:await file('cover'),privacy:'private',
    targets:[{platform:'tiktok',variant:'default'}],tiktok:{connectionId:auth.generation,consent:true}};
@@ -133,22 +134,27 @@ export async function tikTokPublishingSmoke(db) {
   assert.equal((await result(job.id)).state,'succeeded');assert.equal(initializations,2);assert.equal(await head(),404);
   const completed=await submit();status='PUBLISH_COMPLETE';await worker();
   assert.equal((await result(completed)).state,'succeeded');assert.equal(initializations,3);
+  // T211: the user's own video, without an image or a separate audio.
+  const {audioFileId:_audio,coverFileId:_cover,...noMedia}=input,ownVideo=await file('stems','video/mp4');
+  const own=(await enqueue(owner,{...noMedia,requestId:randomUUID(),videoFileId:ownVideo,videoAudio:'original'})).id;
+  await worker();assert.equal((await result(own)).state,'succeeded');assert.equal(initializations,4);
+  assert.ok([...objects.values()].some(bytes=>bytes.toString()==='fixture-own-video-tiktok'));
   const legacy=await submit();
   await db.query("UPDATE v2_publication_jobs SET tiktok_preferences=tiktok_preferences || $2::jsonb WHERE id=$1",
    [legacy,JSON.stringify({privacyLevel:'SELF_ONLY'})]);
-  await worker();assert.equal((await result(legacy)).state,'failed');assert.equal(initializations,3);
+  await worker();assert.equal((await result(legacy)).state,'failed');assert.equal(initializations,4);
   assert.equal(await retryPublication(db,owner,(await result(legacy)).id),false);
   const ambiguous=await submit();lost=true;await worker();
   await recoverTikTokClaims(db);
   assert.equal((await result(ambiguous)).state,'needs_review');
   assert.equal(await retryPublication(db,owner,(await result(ambiguous)).id),false);
-  assert.equal(initializations,4);lost=false;
+  assert.equal(initializations,5);lost=false;
   await db.query("INSERT INTO v2_youtube_connections VALUES ($1,'fixture','channel','title',$2,now())",[owner,randomUUID()]);
   await db.query("INSERT INTO v2_instagram_connections(user_id,instagram_user_id,username,access_cipher,expires_at,generation) VALUES ($1,'123','qa','fixture',now()+interval '1 day',$2)",[owner,randomUUID()]);
   const mixed=await enqueue(owner,{...input,requestId:randomUUID(),instagramPublicConsent:true,
    targets:[...input.targets,{platform:'instagram',variant:'default'},{platform:'youtube',variant:'shorts'},{platform:'youtube',variant:'standard'}]});
   unlinkOnUpload=true;await worker();
-  assert.equal(initializations,4);
+  assert.equal(initializations,5);
   const targets=(await listPublications(db,owner)).find(j=>j.id===mixed.id).targets;
   assert.equal(targets.filter(t=>t.platform!=='tiktok'&&t.state==='queued').length,3);
   assert.notEqual((await result(mixed.id)).state,'succeeded');assert.equal(await head(),404);

@@ -178,3 +178,14 @@ test('R2 verification rejects a missing or malformed stream body before reading 
   await assert.rejects(()=>verifyUploadedObject({s3,bucket:'mock',key:'invalid',file:file(bytes)}),VerificationUnavailable);
  }
 });
+
+test('T211: videos are accepted by their real signature, never as a ZIP',async()=>{
+ const check=(bytes,type)=>verifyUploadedObject({s3:storage(bytes),bucket:'mock',key:'object',file:file(bytes,'stems',type)});
+ const box=name=>Buffer.concat([Buffer.from([0,0,0,0x14]),Buffer.from(name),Buffer.alloc(64)]);
+ const ebml=type=>Buffer.concat([Buffer.from([0x1a,0x45,0xdf,0xa3,0x9f,0x42,0x82,0x84]),Buffer.from(type),Buffer.alloc(64)]);
+ for(const [bytes,type] of [[box('ftypisom'),'video/mp4'],[box('ftypqt  '),'video/quicktime'],[box('moov'),'video/quicktime'],
+  [box('wide'),'video/quicktime'],[ebml('webm'),'video/webm']])await assert.doesNotReject(()=>check(bytes,type),type);
+ for(const [bytes,type] of [[box('moov'),'video/mp4'],[ebml('webm'),'video/mp4'],[box('junk'),'video/quicktime'],
+  [ebml('matroska'),'video/webm'],[box('ftypisom'),'video/webm'],[zip(),'video/mp4'],[box('ftypisom'),'application/zip'],
+  [box('ftypisom'),'video/x-msvideo']])await assert.rejects(()=>check(bytes,type),InvalidMedia,type);
+});

@@ -16,9 +16,11 @@ import {InstagramReelError,createInstagramReel,instagramReelStatus,publishInstag
  trustedInstagramDeliveryUrl} from './instagram-reels-api.js';
 import {type PublishingStorage,downloadPublishingAsset,hashPublishingFile} from './publishing-storage.js';
 import {renderPublication} from './publication-renderer.js';
+import {originalVideoOf,preparePublicationVideo} from './publication-video.js';
 
 const hash=(v:string)=>createHash('sha256').update(v).digest('hex');
-type Options={config:InstagramConfig;storage:PublishingStorage;http?:typeof fetch;render?:typeof renderPublication};
+type Options={config:InstagramConfig;storage:PublishingStorage;http?:typeof fetch;render?:typeof renderPublication;
+ prepareVideo?:typeof preparePublicationVideo};
 type Connection={generation:string;access_cipher:string;expires_at:string|Date;instagram_user_id:string};
 function eligible():boolean{return process.env.INSTAGRAM_REELS_ENABLED==='true';}
 export function instagramReelsServerEnabled():boolean{return eligible();}
@@ -111,7 +113,8 @@ export async function loadInstagramAccess(db:QueryableV2,owner:number,generation
   throw new PublishingError('instagram_identity_mismatch',409);
  return {accessToken:token,accountId:String(row.instagram_user_id)};
 }
-export async function runInstagramReelOnce(db:QueryableV2,{config,storage,http=fetch,render=renderPublication}:Options):Promise<boolean>{
+export async function runInstagramReelOnce(db:QueryableV2,{config,storage,http=fetch,render=renderPublication,
+ prepareVideo=preparePublicationVideo}:Options):Promise<boolean>{
  if(!eligible())return false;
  const target=await claimPublicationTarget(db,'instagram');if(!target)return false;
  const args=[target.id,target.claimToken],controller=new AbortController();
@@ -146,12 +149,13 @@ export async function runInstagramReelOnce(db:QueryableV2,{config,storage,http=f
    if(r.rowCount!==1)throw new PublishingError('publication_connection_changed',409);
   };
   await fence();
-  const files=(await db.query(`SELECT id,kind,object_key,byte_size,sha256 FROM library_files
+  const video=await originalVideoOf(db,owner,job);
+  const files=video?[]:(await db.query(`SELECT id,kind,object_key,byte_size,sha256 FROM library_files
    WHERE user_id=$1 AND status='ready' AND
     ((id=$2 AND kind='audio') OR (id=$3 AND kind='cover'))`,
   [owner,job.audio_file_id,job.cover_file_id])).rows;
   const audio=files.find(f=>f.kind==='audio'),cover=files.find(f=>f.kind==='cover');
-  if(!audio||!cover)throw new PublishingError('source_media_missing',404);
+  if(!video&&(!audio||!cover))throw new PublishingError('source_media_missing',404);
   dir=await mkdtemp(join(tmpdir(),'onece-publish-'));
   const output=join(dir,'instagram-reel.mp4');
   let checkpoint=(await db.query('SELECT * FROM v2_instagram_checkpoints WHERE target_id=$1::bigint',[target.id])).rows[0];
@@ -166,13 +170,19 @@ export async function runInstagramReelOnce(db:QueryableV2,{config,storage,http=f
    if(publishStarted)throw new PublishingError('instagram_publish_needs_review',409);
    await downloadPublishingAsset(storage,artifactKey,output,bytes,sha,controller.signal);
   }else{
-   const audioPath=join(dir,/\.wav$/i.test(String(audio.object_key))?'audio.wav':'audio.mp3'),coverPath=join(dir,'cover.image');
-   await downloadPublishingAsset(storage,String(audio.object_key),audioPath,Number(audio.byte_size),
-    typeof audio.sha256==='string'?audio.sha256:null,controller.signal);
-   await downloadPublishingAsset(storage,String(cover.object_key),coverPath,Number(cover.byte_size),
-    typeof cover.sha256==='string'?cover.sha256:null,controller.signal);
-   await render({audio:audioPath,cover:coverPath,output,variant:'shorts',signal:controller.signal,
-    audioBitrate:'128k',audioSampleRate:48000});
+   if(video){
+    const input=join(dir,'original.video');
+    await downloadPublishingAsset(storage,video.key,input,video.bytes,video.sha,controller.signal);
+    await prepareVideo({input,output,destination:'reel',signal:controller.signal});
+   }else if(audio&&cover){
+    const audioPath=join(dir,/\.wav$/i.test(String(audio.object_key))?'audio.wav':'audio.mp3'),coverPath=join(dir,'cover.image');
+    await downloadPublishingAsset(storage,String(audio.object_key),audioPath,Number(audio.byte_size),
+     typeof audio.sha256==='string'?audio.sha256:null,controller.signal);
+    await downloadPublishingAsset(storage,String(cover.object_key),coverPath,Number(cover.byte_size),
+     typeof cover.sha256==='string'?cover.sha256:null,controller.signal);
+    await render({audio:audioPath,cover:coverPath,output,variant:'shorts',signal:controller.signal,
+     audioBitrate:'128k',audioSampleRate:48000});
+   }
    await fence();bytes=(await stat(output)).size;sha=await hashPublishingFile(output);
    artifactKey=`publishing/users/${owner}/${target.jobId}/${target.id}/${sha}.mp4`;
    const registered=await db.query(`INSERT INTO v2_publication_artifacts(object_key,user_id)
@@ -185,7 +195,7 @@ export async function runInstagramReelOnce(db:QueryableV2,{config,storage,http=f
    await fence();
    const stream=createReadStream(output);
    try{await storage.s3.send(new PutObjectCommand({Bucket:storage.bucket,Key:artifactKey,Body:stream,
-    ContentLength:bytes,ContentType:'video/mp4'}),{abortSignal:AbortSignal.any([controller.signal,AbortSignal.timeout(60000)])})}finally{stream.destroy();}
+    ContentLength:bytes,ContentType:'video/mp4'}),{abortSignal:AbortSignal.any([controller.signal,AbortSignal.timeout(video?180000:60000)])})}finally{stream.destroy();}
    await fence();
    await db.query(`INSERT INTO v2_instagram_checkpoints
     (target_id,connection_generation,artifact_key,artifact_sha,artifact_bytes)

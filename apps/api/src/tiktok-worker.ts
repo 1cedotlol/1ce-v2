@@ -10,10 +10,11 @@ import {tikTokAccess,type TikTokConfig} from './tiktok-connection.js';
 import {deliveryEndpoint,draftMaxDurationSec,parseTikTokDraftConsent,TikTokDraftRejected,tikTokPost} from './tiktok-draft-upload.js';
 import {downloadPublishingAsset,hashPublishingFile,type PublishingStorage} from './publishing-storage.js';
 import {renderPublication,validateTikTokDuration} from './publication-renderer.js';
+import {originalVideoOf,preparePublicationVideo} from './publication-video.js';
 import {PublishingError} from './youtube-connection.js';
 
 type Options={config:TikTokConfig;storage:PublishingStorage;http?:typeof fetch;render?:typeof renderPublication;
- validateDuration?:typeof validateTikTokDuration};
+ validateDuration?:typeof validateTikTokDuration;prepareVideo?:typeof preparePublicationVideo};
 export async function recoverTikTokClaims(db:PublishingPool) {
  await db.query(`WITH stale AS (
   SELECT t.id,t.claim_token,t.attempts FROM v2_publication_targets t
@@ -35,7 +36,7 @@ export async function recoverTikTokClaims(db:PublishingPool) {
 }
 
 export async function runTikTokOnce(db:PublishingPool,{storage,config,http=fetch,render=renderPublication,
- validateDuration=validateTikTokDuration}:Options) {
+ validateDuration=validateTikTokDuration,prepareVideo=preparePublicationVideo}:Options) {
  const endpoint=deliveryEndpoint();
  if(!endpoint)return false;
  const target=await claimPublicationTarget(db,'tiktok');
@@ -60,17 +61,25 @@ export async function runTikTokOnce(db:PublishingPool,{storage,config,http=fetch
    if(!cp.publish_id)throw new PublishingError('tiktok_init_uncertain',409);
    publishId=String(cp.publish_id);
   }else{
-   const files=(await db.query(`SELECT kind,object_key,byte_size,sha256 FROM library_files WHERE user_id=$1 AND status='ready'
+   const video=await originalVideoOf(db,owner,job);
+   const files=video?[]:(await db.query(`SELECT kind,object_key,byte_size,sha256 FROM library_files WHERE user_id=$1 AND status='ready'
     AND ((id=$2 AND kind='audio') OR (id=$3 AND kind='cover'))`,[owner,job.audio_file_id,job.cover_file_id])).rows;
    const audio=files.find(f=>f.kind==='audio'), cover=files.find(f=>f.kind==='cover');
-   if(!audio||!cover)throw new PublishingError('source_media_missing',404);
+   if(!video&&(!audio||!cover))throw new PublishingError('source_media_missing',404);
    directory=await mkdtemp(join(tmpdir(),'onece-tiktok-'));
-   const output=join(directory,'video.mp4'), audioPath=join(directory,/\.wav$/i.test(String(audio.object_key))?'audio.wav':'audio.mp3');
-   const coverPath=join(directory,'cover.image');
-   for(const [asset,path] of [[audio,audioPath],[cover,coverPath]] as const)
-    await downloadPublishingAsset(storage,String(asset.object_key),path,Number(asset.byte_size),
-     typeof asset.sha256==='string'?asset.sha256:null,controller.signal);
-   await render({audio:audioPath,cover:coverPath,output,variant:'vertical',maxDurationSec:draftMaxDurationSec,signal:controller.signal});
+   const output=join(directory,'video.mp4');
+   if(video){
+    const input=join(directory,'original.video');
+    await downloadPublishingAsset(storage,video.key,input,video.bytes,video.sha,controller.signal);
+    await prepareVideo({input,output,destination:'tiktok',signal:controller.signal});
+   }else if(audio&&cover){
+    const audioPath=join(directory,/\.wav$/i.test(String(audio.object_key))?'audio.wav':'audio.mp3');
+    const coverPath=join(directory,'cover.image');
+    for(const [asset,path] of [[audio,audioPath],[cover,coverPath]] as const)
+     await downloadPublishingAsset(storage,String(asset.object_key),path,Number(asset.byte_size),
+      typeof asset.sha256==='string'?asset.sha256:null,controller.signal);
+    await render({audio:audioPath,cover:coverPath,output,variant:'vertical',maxDurationSec:draftMaxDurationSec,signal:controller.signal});
+   }
    await validateDuration(output,draftMaxDurationSec,controller.signal);
    const sha=await hashPublishingFile(output),bytes=(await stat(output)).size;
    if(bytes<1||bytes>256*1024*1024)throw new PublishingError('render_limit_exceeded',422);
@@ -80,7 +89,7 @@ export async function runTikTokOnce(db:PublishingPool,{storage,config,http=fetch
    const stream=createReadStream(output);
    try{
     await storage.s3.send(new PutObjectCommand({Key:key,Bucket:storage.bucket,Body:stream,ContentType:'video/mp4',ContentLength:bytes}),
-     {abortSignal:AbortSignal.any([controller.signal,AbortSignal.timeout(60000)])});
+     {abortSignal:AbortSignal.any([controller.signal,AbortSignal.timeout(video?180000:60000)])});
    }finally{stream.destroy();}
    auth=await access();
    const capability=randomBytes(32).toString('base64url');

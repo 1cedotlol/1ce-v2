@@ -42,6 +42,7 @@ const MAX_ZIP_DIRECTORY=2*MB;
 const MAX_ZIP_EXPANDED=2*1024*MB;
 const ZIP_TAIL=65557; // EOCD, maximum 65535-byte comment
 const maxTime:Record<MediaKindV2,number>={audio:120000,cover:45000,stems:180000};
+const zipTypes=['application/zip','application/x-zip-compressed'];
 const matches=(bytes:Buffer,offset:number,signature:string|number[]):boolean=>bytes.length>=offset+signature.length&&
  bytes.subarray(offset,offset+signature.length).equals(Buffer.from(signature));
 
@@ -128,8 +129,22 @@ function validateSignature(file:StoredUploadV2,prefix:Buffer,tail:Buffer):void{
    throw new InvalidMedia('Invalid WebP container');
   return;
  }
- if(kind==='stems'&&['application/zip','application/x-zip-compressed'].includes(contentType)){
+ if(kind==='stems'&&zipTypes.includes(contentType)){
   if(!matches(prefix,0,[0x50,0x4b,0x03,0x04]))throw new InvalidMedia('Invalid ZIP signature');
+  return;
+ }
+ // T211: a video to publish. FFmpeg reads the whole file later, before publishing.
+ if(kind==='stems'&&contentType==='video/mp4'){
+  if(!matches(prefix,4,'ftyp'))throw new InvalidMedia('Invalid MP4 signature');
+  return;
+ }
+ if(kind==='stems'&&contentType==='video/quicktime'){
+  // Older MOV files have no ftyp box and start directly with another one.
+  if(!['ftyp','moov','mdat','wide','free','skip'].some(box=>matches(prefix,4,box)))throw new InvalidMedia('Invalid MOV signature');
+  return;
+ }
+ if(kind==='stems'&&contentType==='video/webm'){
+  if(!matches(prefix,0,[0x1a,0x45,0xdf,0xa3])||!prefix.subarray(0,64).includes('webm'))throw new InvalidMedia('Invalid WebM signature');
   return;
  }
  throw new InvalidMedia('Unsupported media kind or MIME type');
@@ -250,5 +265,5 @@ export async function verifyUploadedObject({s3,bucket,key,file,timeoutMs}:Verify
  validateSignature(file,prefix,tail);
  if(file.kind==='audio'&&['audio/mpeg','audio/mp3'].includes(file.content_type))
   await validateMp3Frames(s3,bucket,key,file,prefix);
- if(file.kind==='stems')await validateZip(s3,bucket,key,size);
+ if(file.kind==='stems'&&zipTypes.includes(file.content_type))await validateZip(s3,bucket,key,size);
 }

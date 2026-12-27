@@ -6,7 +6,21 @@ import {parsePublicationDraft,publicationRequestHash} from './publication-queue.
 import {PublishingError} from './youtube-connection.js';
 import {rateLimitExceeded} from './api-rate-limits.js';
 import {isSongAudio} from './song-tracks.js';
+import {maxPublicationVideoBytes,videoFileSql} from './publication-video.js';
 export type PublishingPool=QueryableV2&{connect():Promise<QueryableV2&{release():void}>};
+/**
+ * T211: the id of the user's own video when the request publishes one, else null.
+ * Only the video's own sound is offered; replacing it is refused.
+ */
+function parsePublicationVideo(raw:Record<string,unknown>,targets:readonly {platform:string}[]):number|null{
+ if(raw.videoFileId==null&&raw.videoAudio==null)return null;
+ if(!Number.isSafeInteger(raw.videoFileId)||Number(raw.videoFileId)<1)throw new PublishingError('video_required');
+ if(raw.videoAudio!=='original')throw new PublishingError('video_audio_replace_unavailable');
+ if(raw.audioFileId!=null||raw.coverFileId!=null)throw new PublishingError('video_with_separate_media');
+ // Both formats would send the same file to the same channel twice.
+ if(targets.filter(t=>t.platform==='youtube').length>1)throw new PublishingError('choose_one_youtube_format');
+ return Number(raw.videoFileId);
+}
 export function parsePublicationInput(input:unknown){
  let draft:ReturnType<typeof parsePublicationDraft>;
  try{draft=parsePublicationDraft(input)}catch{throw new PublishingError('invalid_publication_request');}
@@ -18,12 +32,14 @@ export function parsePublicationInput(input:unknown){
   throw new PublishingError('destination_not_available');
  if(hasInstagram&&raw.instagramPublicConsent!==true)throw new PublishingError('instagram_public_consent_required');
  if(/[<>]/.test(draft.title))throw new PublishingError('invalid_youtube_title');
- for(const field of ['audioFileId','coverFileId'])if(!Number.isSafeInteger(raw[field])||Number(raw[field])<1)throw new PublishingError('audio_and_cover_required');
+ const videoFileId=parsePublicationVideo(raw,draft.targets);
+ if(videoFileId===null)for(const field of ['audioFileId','coverFileId'])if(!Number.isSafeInteger(raw[field])||Number(raw[field])<1)throw new PublishingError('audio_and_cover_required');
  if(!['private','unlisted','public'].includes(String(raw.privacy)))throw new PublishingError('invalid_privacy');
- const media={audioFileId:Number(raw.audioFileId),coverFileId:Number(raw.coverFileId),privacy:String(raw.privacy)};
- const fingerprint=createHash('sha256').update(publicationRequestHash(draft)+JSON.stringify(media)+
+ // A video job keeps the same id in both columns: that is how the workers know it.
+ const media={audioFileId:videoFileId??Number(raw.audioFileId),coverFileId:videoFileId??Number(raw.coverFileId),privacy:String(raw.privacy)};
+ const fingerprint=createHash('sha256').update(publicationRequestHash(draft)+JSON.stringify(media)+(videoFileId===null?'':':original-video-v1')+
   (hasInstagram?':instagram-public-confirmed-v1':'')+(tiktok?JSON.stringify(tiktok):'')).digest('hex');
- return {draft,...media,hasInstagram,tiktok,fingerprint};
+ return {draft,...media,videoFileId,hasInstagram,tiktok,fingerprint};
 }
 export async function enqueuePublication(pool:PublishingPool,owner:number,input:unknown,tiktokConfig?:TikTokConfig):Promise<{id:string;state:string}>{
  const data=parsePublicationInput(input);
@@ -61,13 +77,19 @@ export async function enqueuePublication(pool:PublishingPool,owner:number,input:
   if(data.hasInstagram&&!instagram)throw new PublishingError('instagram_reconnect_required',409);
   const pending=await db.query("SELECT count(*)::int AS total FROM v2_publication_jobs WHERE user_id=$1 AND state IN ('ready','running')",[owner]);
   if(Number(pending.rows[0]?.total)>=10)throw new PublishingError('publication_queue_full',429);
-  const assets=await db.query(`SELECT id,kind,byte_size FROM library_files WHERE user_id=$1 AND status='ready'
-   AND ((id=$2 AND kind='audio') OR (id=$3 AND kind='cover')) FOR KEY SHARE`,[owner,data.audioFileId,data.coverFileId]);
-  const audio=assets.rows.find(r=>String(r.id)===String(data.audioFileId)&&r.kind==='audio');
-  const cover=assets.rows.find(r=>String(r.id)===String(data.coverFileId)&&r.kind==='cover');
-  if(!audio||!cover||Number(audio.byte_size)>150*1024*1024||Number(cover.byte_size)>15*1024*1024)throw new PublishingError('owned_ready_media_required',404);
-  // T167: songs with vocals are share-link only in v1.
-  if(await isSongAudio(db,owner,data.audioFileId))throw new PublishingError('song_publish_unavailable',409);
+  if(data.videoFileId!==null){
+   const video=(await db.query(`SELECT byte_size FROM library_files WHERE user_id=$1 AND id=$2 AND status='ready'
+    AND ${videoFileSql} FOR KEY SHARE`,[owner,data.videoFileId])).rows[0];
+   if(!video||Number(video.byte_size)>maxPublicationVideoBytes)throw new PublishingError('owned_ready_media_required',404);
+  }else{
+   const assets=await db.query(`SELECT id,kind,byte_size FROM library_files WHERE user_id=$1 AND status='ready'
+    AND ((id=$2 AND kind='audio') OR (id=$3 AND kind='cover')) FOR KEY SHARE`,[owner,data.audioFileId,data.coverFileId]);
+   const audio=assets.rows.find(r=>String(r.id)===String(data.audioFileId)&&r.kind==='audio');
+   const cover=assets.rows.find(r=>String(r.id)===String(data.coverFileId)&&r.kind==='cover');
+   if(!audio||!cover||Number(audio.byte_size)>150*1024*1024||Number(cover.byte_size)>15*1024*1024)throw new PublishingError('owned_ready_media_required',404);
+   // T167: songs with vocals are share-link only in v1.
+   if(await isSongAudio(db,owner,data.audioFileId))throw new PublishingError('song_publish_unavailable',409);
+  }
   if(await rateLimitExceeded(db,'publication-enqueue',owner,30,60))throw new PublishingError('publication_hourly_limit',429);
   const job=(await db.query(`INSERT INTO v2_publication_jobs
    (user_id,request_id,request_hash,title,description,hashtags,state,audio_file_id,cover_file_id,

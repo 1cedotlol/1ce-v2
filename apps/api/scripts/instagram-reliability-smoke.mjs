@@ -33,12 +33,12 @@ export async function instagramReliabilitySmoke(db){
    [owner,instagramId,sealPublishing('synthetic-access','instagram-access:'+owner,config.encryptionSecret),randomUUID()]);
   await connect();
   const files=[];
-  for(const kind of ['audio','cover']){
+  for(const [kind,type] of [['audio','audio/mpeg'],['cover','image/png'],['stems','video/mp4']]){
    const bytes=Buffer.from('synthetic-'+kind),key='users/'+owner+'/assets/'+kind+'/'+randomUUID();
    objects.set(key,bytes);
    files.push(Number((await db.query(`INSERT INTO library_files(user_id,kind,object_key,original_name,content_type,byte_size,status,sha256)
     VALUES($1,$2,$3,'fixture',$4,$5,'ready',$6) RETURNING id`,
-    [owner,kind,key,kind==='audio'?'audio/mpeg':'image/png',bytes.length,hash(bytes)])).rows[0].id));
+    [owner,kind,key,type,bytes.length,hash(bytes)])).rows[0].id));
   }
   const storage={bucket:'synthetic',s3:{async send(command){
    const input=command.input;
@@ -52,10 +52,11 @@ export async function instagramReliabilitySmoke(db){
    if(command.constructor.name==='DeleteObjectCommand'){objects.delete(input.Key);return{};}
    throw Error('Unexpected synthetic storage call');
   }}};
-  for(const mode of ['success','lost-response','checkpoint-failure','expired-lease','quarantined','crash','reconnect']){
+  for(const mode of ['success','own-video','lost-response','checkpoint-failure','expired-lease','quarantined','crash','reconnect']){
    await connect();
    const input={requestId:randomUUID(),title:'Fixture '+mode,description:'',hashtags:'',privacy:'private',
-    audioFileId:files[0],coverFileId:files[1],targets:[{platform:'instagram',variant:'default'}],instagramPublicConsent:true};
+    ...(mode==='own-video'?{videoFileId:files[2],videoAudio:'original'}:{audioFileId:files[0],coverFileId:files[1]}),
+    targets:[{platform:'instagram',variant:'default'}],instagramPublicConsent:true};
    const job=await enqueuePublication(db,owner,input);
    assert.equal((await enqueuePublication(db,owner,input)).id,job.id);
    let publishes=0,requests=0,down=false,checkpointFailed=false;
@@ -83,7 +84,8 @@ export async function instagramReliabilitySmoke(db){
     if(mode==='crash')down=true;
     return Response.json({id:'333'});
    };
-   const options={config,storage,http,render:async({output})=>writeFile(output,Buffer.from('synthetic-render'))};
+   const options={config,storage,http,render:async({output})=>writeFile(output,Buffer.from('synthetic-render')),
+    prepareVideo:async({input,output,destination})=>{assert.equal(destination,'reel');await writeFile(output,await readFile(input));}};
    if(mode==='reconnect')await connect();
    if(mode==='crash'){
     await assert.rejects(runInstagramReelOnce(executorDb,options),/Synthetic/);
@@ -95,8 +97,8 @@ export async function instagramReliabilitySmoke(db){
    const history=(await listPublications(db,owner)).find(item=>item.id===job.id);
    assert.equal(history.requestId,input.requestId);
    const target=history.targets[0];
-   assert.equal(target.state,mode==='success'?'succeeded':mode==='reconnect'?'failed':'needs_review',mode);
-   if(['success','checkpoint-failure','expired-lease','quarantined'].includes(mode))
+   assert.equal(target.state,['success','own-video'].includes(mode)?'succeeded':mode==='reconnect'?'failed':'needs_review',mode);
+   if(['success','own-video','checkpoint-failure','expired-lease','quarantined'].includes(mode))
     assert.equal(target.remoteId,'333',mode+' must preserve provider confirmation');
    assert.equal(publishes,mode==='reconnect'?0:1,mode);
    if(mode==='reconnect')assert.equal(requests,0);
@@ -174,7 +176,7 @@ export async function instagramReliabilitySmoke(db){
   assert.equal((await db.query('SELECT 1 FROM v2_instagram_compliance_subjects WHERE user_id=$1',[owner])).rowCount,0);
   assert.equal((await db.query(`SELECT 1 FROM v2_publication_targets t JOIN v2_publication_jobs j ON j.id=t.job_id
    WHERE j.user_id=$1 AND t.platform='instagram'`,[owner])).rowCount,0);
-  assert.equal((await db.query('SELECT 1 FROM library_files WHERE user_id=$1',[owner])).rowCount,2);
+  assert.equal((await db.query('SELECT 1 FROM library_files WHERE user_id=$1',[owner])).rowCount,3);
   assert.equal((await db.query('SELECT 1 FROM account_users WHERE id=$1',[owner])).rowCount,1);
   assert.equal((await db.query('SELECT 1 FROM v2_youtube_connections WHERE user_id=$1',[owner])).rowCount,1);
   assert.equal((await db.query('SELECT 1 FROM v2_youtube_checkpoints WHERE target_id=$1',[youtubeTarget])).rowCount,1);
