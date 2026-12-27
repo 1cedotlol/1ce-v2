@@ -15,7 +15,7 @@ export function publishingErrorMessage(code:unknown):string{
   tiktok_rate_limited:'TikTok reached an upload limit. Try again later.',
   tiktok_init_uncertain:'TikTok did not confirm that it received the video.',
   tiktok_status_unknown:'TikTok did not confirm delivery to your inbox.',
-  tiktok_duration_invalid:'The rendered video is outside TikTok?s allowed duration.',
+  tiktok_duration_invalid:"The video is outside TikTok's allowed duration.",
   tiktok_draft_failed:'TikTok could not deliver the draft.',
   tiktok_draft_rejected:'TikTok rejected the draft. Check the video and account permissions.',
   tiktok_pending_drafts_limit:'TikTok has too many pending drafts. Open your TikTok inbox to review them.',
@@ -66,14 +66,22 @@ export function publishingErrorMessage(code:unknown):string{
   audio_must_be_under_20_minutes:'Standard video audio must be 20 minutes or less.',
   shorts_must_be_under_3_minutes:'Shorts require audio of 3 minutes or less. Use a shorter track or select Standard video.',
   cover_dimensions_too_large:'Use an image up to 32 megapixels and 8192 pixels per side.',
-  render_limit_exceeded:'The rendered video exceeds the processing or 256 MiB limit. Try a shorter track.',
+  render_limit_exceeded:'This video is too heavy. Use a smaller or shorter file and try again.',
   video_render_failed:'The server could not render this image and audio. Try another valid PNG/JPEG/WEBP and MP3/WAV.',
   publication_queue_full:'Your queue already has 10 active jobs. Wait for a job to finish.',
   publication_hourly_limit:'You can submit up to 30 new publishing jobs per hour. Retry an existing failed destination instead.',
   request_id_conflict:'This submission changed after acceptance. Resubmit the original media and details to recover the request; check the destination before creating a new one.',
-  owned_ready_media_required:'The audio and image must be verified files owned by this account.',
+  owned_ready_media_required:'The file is not ready. Upload it again.',
   song_publish_unavailable:'Publishing songs with vocals is not available yet.',
-  source_media_missing:'The original audio or image is no longer available.',
+  source_media_missing:'The file is no longer available. Upload it again.',
+  video_audio_replace_unavailable:'Replacing the audio of a video is not available yet. Use the original audio.',
+  video_with_separate_media:'Use a video, or an image with audio. Not both.',
+  video_required:'Choose the video again.',
+  choose_one_youtube_format:'Choose one YouTube format for a video.',
+  video_must_be_over_3_seconds:'Instagram needs a video of at least 3 seconds.',
+  video_must_be_under_3_minutes:'This destination takes videos up to 3 minutes.',
+  video_must_be_under_20_minutes:'The video must be up to 20 minutes long.',
+  video_unreadable:'This video could not be read. Export it as MP4 (H.264) and try again.',
   publication_connection_changed:'The connected channel changed. Review the previous upload before submitting again.',
   target_not_retryable:'This destination cannot be retried automatically. Review its current status.',
   not_authenticated:'Sign in again to continue.',
@@ -93,7 +101,9 @@ export function publishingErrorMessage(code:unknown):string{
  };
  return typeof code==='string'&&Object.hasOwn(messages,code)?messages[code]:'Publishing could not complete. Check the destination connection and permissions, then review the job status.';
 }
-export type PublishingPayload={requestId:string;title:string;description:string;hashtags:string;targets:({platform:'youtube';variant:'shorts'|'standard'}|{platform:'instagram'|'tiktok';variant:'default'})[];audioFileId:number;coverFileId:number;privacy:'private'|'unlisted'|'public';instagramPublicConsent?:boolean;tiktok?:TikTokDraftUpload};
+/** T211: an image with audio, or a video published as it is with its own sound. */
+export type PublishingMedia={audioFileId:number;coverFileId:number}|{videoFileId:number;videoAudio:'original'};
+export type PublishingPayload=PublishingMedia&{requestId:string;title:string;description:string;hashtags:string;targets:({platform:'youtube';variant:'shorts'|'standard'}|{platform:'instagram'|'tiktok';variant:'default'})[];privacy:'private'|'unlisted'|'public';instagramPublicConsent?:boolean;tiktok?:TikTokDraftUpload};
 export const canRetryPublishingTarget=(target:PublishingTarget)=>target.platform!=='tiktok'&&['failed','retryable'].includes(target.state)&&!target.remoteId;
 export function publishingAuthorizationUrl(api:string,value:unknown):string{
  if(typeof value!=='string')throw Error('Invalid authorization URL');
