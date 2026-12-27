@@ -172,6 +172,7 @@ function setup(){
  return {files,objects,queries,commands,signed,invoke,put,addReady,
   onCopy(fn){onCopy=fn;},onHead(fn){onHead=fn;},rates,planBytes,leases,
   setUniqueCollision(value){forceUniqueCollision=value},
+  setDesktopUser(value){options.desktopUser=async()=>value},
   setSigningFailure(){options.signUrl=async()=>{throw Error('signer unavailable');}}
  };
 }
@@ -616,4 +617,47 @@ test('pending upload metadata rejects corrupted or cross-owner staging fields be
   assert.deepEqual(h.commands,[],'Invalid DB metadata must never start an R2 operation');
   assert.equal(h.leases.size,0,'Invalid DB metadata must never acquire an R2 completion lease');
  }
+});
+
+// T211: the user's own video to publish.
+const mp4=Buffer.concat([Buffer.from([0,0,0,0x18]),Buffer.from('ftypisom'),Buffer.alloc(64)]);
+const video=(bytes=mp4)=>({kind:'video',name:'clip.MP4',contentType:'video/mp4',size:bytes.length,sha256:checksum(bytes)});
+
+test('T211: an MP4 goes up through the same upload steps and stays private to its owner',async()=>{
+ const h=setup(),first=await h.invoke('/api/library/files/init',video());
+ assert.equal(first.status,200);
+ const file=h.files.get(first.body.id);
+ assert.equal(file.kind,'stems');assert.equal(file.content_type,'video/mp4');
+ assert.match(file.object_key,/^staging\/users\/42\/assets\/stems\/[0-9a-f-]{36}\.mp4$/);
+ h.put(file,mp4);
+ assert.equal((await h.invoke('/api/library/files/'+file.id+'/complete',undefined,{id:99})).status,404);
+ const done=await h.invoke('/api/library/files/'+file.id+'/complete');
+ assert.equal(done.status,200);assert.equal(done.body.id,file.id);
+ assert.equal(file.status,'ready');assert.match(file.object_key,/^users\/42\/assets\/stems\/verified\/[0-9a-f-]{36}\.mp4$/);
+ // The same file again needs no second upload.
+ assert.deepEqual((await h.invoke('/api/library/files/init',video())).body,{id:file.id,reused:true});
+});
+
+test('T211: MP4, MOV and WebM up to 256 MiB are the only videos accepted',async()=>{
+ const h=setup(),init=body=>h.invoke('/api/library/files/init',body),top=256*1024*1024;
+ for(const [name,contentType] of [['a.mp4','video/mp4'],['a.mov','video/quicktime'],['a.webm','video/webm']])
+  assert.equal((await init({...video(),name,contentType,size:top})).status,200,name);
+ for(const change of [{size:top+1},{name:'a.avi',contentType:'video/x-msvideo'},{name:'a.mov'},{contentType:'application/zip'},{kind:'stems'},{kind:'audio'}])
+  assert.equal((await init({...video(),...change})).status,400,JSON.stringify(change));
+ // The other limits did not move.
+ assert.equal((await init({...uploaded(),size:150*1024*1024+1})).status,400);
+ assert.equal((await init({...uploaded(),kind:'stems',name:'a.zip',contentType:'application/zip',size:250*1024*1024+1})).status,400);
+});
+
+test('T211: another file named .mp4 is refused, and an upload-only Desktop token cannot send videos',async()=>{
+ const h=setup(),fake=Buffer.from('not a video at all, only text in a file'),init='/api/library/files/init';
+ const id=(await h.invoke(init,video(fake))).body.id;
+ h.put(h.files.get(id),fake);
+ assert.equal((await h.invoke('/api/library/files/'+id+'/complete')).status,422);
+ assert.equal(h.files.get(id).status,'failed');
+ const mine=(await h.invoke(init,video())).body.id;h.put(h.files.get(mine),mp4);
+ const token={authorization:'Bearer fixture-upload-token'};h.setDesktopUser({id:42});
+ assert.equal((await h.invoke(init,video(),null,token)).status,403);
+ assert.equal((await h.invoke('/api/library/files/'+mine+'/complete',undefined,null,token)).status,404);
+ assert.equal((await h.invoke(init,uploaded(),null,token)).status,200,'Its audio uploads go on');
 });

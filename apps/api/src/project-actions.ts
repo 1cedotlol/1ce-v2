@@ -29,7 +29,7 @@ async function transaction(pool:TxPoolV2,owner:number,work:(db:TxClientV2)=>Prom
 }
 const result=(status:number,data:unknown):ActionResultV2=>({status,data});
 async function readyOwnedStems(db:QueryableV2,fileId:number,owner:number){
- const checked=await db.query("SELECT id FROM library_files WHERE id=$1 AND user_id=$2 AND kind='stems' AND status='ready'",[fileId,owner]);
+ const checked=await db.query("SELECT id FROM library_files WHERE id=$1 AND user_id=$2 AND kind='stems' AND status='ready' AND content_type NOT LIKE 'video/%'",[fileId,owner]);
  return checked.rowCount===1;
 }
 async function readStemsBinding(db:QueryableV2,owner:number,beatId:string,lock=false){
@@ -74,7 +74,7 @@ async function attachStemsBinding(pool:TxPoolV2,owner:number,beatId:string,body:
     return result(200,{...current,reused:true});
    return result(409,{error:'This beat already has stems; existing stems were kept'});
   }
-  const zip=await db.query("SELECT id FROM library_files WHERE id=$1 AND user_id=$2 AND kind='stems' AND status='ready' AND sha256=$3",
+  const zip=await db.query("SELECT id FROM library_files WHERE id=$1 AND user_id=$2 AND kind='stems' AND status='ready' AND content_type NOT LIKE 'video/%' AND sha256=$3",
    [stemsFileId,owner,stemsSha256]);
   if(zip.rowCount!==1)return result(400,{error:'Stems must be a ready ZIP owned by you with the approved SHA-256'});
   const update=await db.query('UPDATE library_beats SET stems_file_id=$1 WHERE id=$2 AND user_id=$3 AND stems_file_id IS NULL RETURNING id',

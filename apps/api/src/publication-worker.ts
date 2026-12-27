@@ -11,6 +11,7 @@ import {publishingConfig,openPublishing,sealPublishing,type PublishingConfig} fr
 import {r2Storage} from './storage.js';
 import {downloadPublishingAsset,hashPublishingFile,type PublishingStorage} from './publishing-storage.js';
 import {renderPublication,publicationRendererAvailable} from './publication-renderer.js';
+import {originalVideoOf,preparePublicationVideo} from './publication-video.js';
 import {tiktokConfig} from './tiktok-connection.js';
 import {deliveryEndpoint} from './tiktok-draft-upload.js';
 import {runTikTokOnce,recoverTikTokClaims} from './tiktok-worker.js';
@@ -18,7 +19,8 @@ import {instagramConfig} from './instagram-connection.js';
 import {runInstagramReelOnce,quarantineExpiredInstagramClaims,instagramReelsServerEnabled} from './instagram-reels-worker.js';
 import {processInstagramDataDeletionOnce} from './instagram-data-deletion.js';
 import type {PublishingPool} from './publishing-jobs.js';
-type WorkerOptions={storage:PublishingStorage;config:PublishingConfig;http?:typeof fetch;render?:typeof renderPublication};
+type WorkerOptions={storage:PublishingStorage;config:PublishingConfig;http?:typeof fetch;render?:typeof renderPublication;
+ prepareVideo?:typeof preparePublicationVideo};
 export async function recoverYouTubeClaims(db:QueryableV2):Promise<void>{
  // Only this pipeline's YouTube jobs: no bytes can be sent until the session
  // capability has been persisted. Recovery always PROBES that same session.
@@ -51,7 +53,8 @@ async function cleanupArtifacts(db:QueryableV2,storage:PublishingStorage):Promis
  }
  return deleted;
 }
-export async function runPublicationOnce(db:QueryableV2,{storage,config,http=fetch,render=renderPublication}:WorkerOptions):Promise<boolean>{
+export async function runPublicationOnce(db:QueryableV2,{storage,config,http=fetch,render=renderPublication,
+ prepareVideo=preparePublicationVideo}:WorkerOptions):Promise<boolean>{
  const target=await claimPublicationTarget(db,'youtube');if(!target)return false;
  const controller=new AbortController();let heartbeatBusy=false,dir='',sessionKnown=false,artifactKey:string|null=null;
  const args=[target.id,target.claimToken];
@@ -79,10 +82,11 @@ export async function runPublicationOnce(db:QueryableV2,{storage,config,http=fet
    if(check.rowCount!==1)throw new PublishingError('publication_connection_changed',409);
   };
   await fence();
-  const assets=(await db.query(`SELECT id,kind,object_key,byte_size,sha256 FROM library_files WHERE user_id=$1 AND status='ready'
+  const original=await originalVideoOf(db,owner,job);
+  const assets=original?[]:(await db.query(`SELECT id,kind,object_key,byte_size,sha256 FROM library_files WHERE user_id=$1 AND status='ready'
    AND ((id=$2 AND kind='audio') OR (id=$3 AND kind='cover'))`,[owner,job.audio_file_id,job.cover_file_id])).rows;
   const audio=assets.find(f=>f.kind==='audio'),cover=assets.find(f=>f.kind==='cover');
-  if(!audio||!cover)throw new PublishingError('source_media_missing',404);
+  if(!original&&(!audio||!cover))throw new PublishingError('source_media_missing',404);
   dir=await mkdtemp(join(tmpdir(),'onece-publish-'));
   const output=join(dir,'video.mp4');
   let bytes:number,sha:string;
@@ -93,11 +97,17 @@ export async function runPublicationOnce(db:QueryableV2,{storage,config,http=fet
    sessionKnown=!!checkpoint.session_cipher;
    await downloadPublishingAsset(storage,artifactKey,output,bytes,sha,controller.signal);
   }else{
-   const audioPath=join(dir,/\.wav$/i.test(String(audio.object_key))?'audio.wav':'audio.mp3');
-   const coverPath=join(dir,'cover.image');
-   await downloadPublishingAsset(storage,String(audio.object_key),audioPath,Number(audio.byte_size),typeof audio.sha256==='string'?audio.sha256:null,controller.signal);
-   await downloadPublishingAsset(storage,String(cover.object_key),coverPath,Number(cover.byte_size),typeof cover.sha256==='string'?cover.sha256:null,controller.signal);
-   await render({audio:audioPath,cover:coverPath,output,variant:target.variant==='shorts'?'shorts':'standard',signal:controller.signal});
+   if(original){
+    const input=join(dir,'original.video');
+    await downloadPublishingAsset(storage,original.key,input,original.bytes,original.sha,controller.signal);
+    await prepareVideo({input,output,destination:target.variant==='shorts'?'shorts':'standard',signal:controller.signal});
+   }else if(audio&&cover){
+    const audioPath=join(dir,/\.wav$/i.test(String(audio.object_key))?'audio.wav':'audio.mp3');
+    const coverPath=join(dir,'cover.image');
+    await downloadPublishingAsset(storage,String(audio.object_key),audioPath,Number(audio.byte_size),typeof audio.sha256==='string'?audio.sha256:null,controller.signal);
+    await downloadPublishingAsset(storage,String(cover.object_key),coverPath,Number(cover.byte_size),typeof cover.sha256==='string'?cover.sha256:null,controller.signal);
+    await render({audio:audioPath,cover:coverPath,output,variant:target.variant==='shorts'?'shorts':'standard',signal:controller.signal});
+   }
    await fence();bytes=(await stat(output)).size;sha=await hashPublishingFile(output);
    artifactKey=`publishing/users/${owner}/${target.jobId}/${target.id}/${sha}.mp4`;
    await db.query(`INSERT INTO v2_publication_artifacts(object_key,user_id) VALUES($1,$2)

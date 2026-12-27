@@ -10,12 +10,12 @@ const young=new Date('2026-11-03T11:00:00Z');
 const obj=(Key,LastModified=old,Size=123)=>({Key,LastModified,Size});
 
 test('only S2 verified path is considered, excluding staging, old media and kind/extension mismatches',()=>{
- for(const x of [key(7,'audio','mp3'),key(7,'cover','png'),key(7,'stems','zip')])
+ for(const x of [key(7,'audio','mp3'),key(7,'cover','png'),key(7,'stems','zip'),key(7,'stems','mp4'),key(7,'stems','mov'),key(7,'stems','webm')])
   assert.equal(isS2VerifiedKey(x),true);
  for(const x of [
   'staging/'+key(7,'audio','mp3'),
   'users/7/assets/audio/ready/'+uuid+'.mp3',
-  key(7,'audio','zip'),key(7,'cover','mp3'),
+  key(7,'audio','zip'),key(7,'cover','mp3'),key(7,'audio','mp4'),
   key(0,'audio','mp3'),'users/7/assets/audio/verified/not-uuid.mp3'
  ])assert.equal(isS2VerifiedKey(x),false,x);
  assert.equal(validAuditPrefix('users/'),true);

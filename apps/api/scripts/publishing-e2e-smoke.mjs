@@ -58,12 +58,16 @@ const http=async(raw,init={})=>{
  if(loseNext){loseNext=false;throw Error('Fixture: provider accepted bytes, acknowledgement lost');}
  return Response.json({id:session.videoId},{status:201});
 };
-const options={config,storage,http,render:async({output,variant})=>{renderCalls++;await writeFile(output,Buffer.from('synthetic-render-'+variant));}};
-async function file(kind){
- const bytes=Buffer.from('synthetic-'+kind),key=`users/${owner}/assets/${kind}/verified/${randomUUID()}.${kind==='audio'?'mp3':'png'}`;
+const prepared=[];
+const options={config,storage,http,prepareVideo:async({input,output,destination})=>{prepared.push(destination);await writeFile(output,await readFile(input));},render:async({output,variant})=>{renderCalls++;await writeFile(output,Buffer.from('synthetic-render-'+variant));}};
+const fileTypes={audio:['mp3','audio/mpeg'],cover:['png','image/png'],stems:['zip','application/zip'],video:['mp4','video/mp4']};
+async function file(name){
+ // T211: a video is stored under the stems kind.
+ const kind=name==='video'?'stems':name,[extension,type]=fileTypes[name];
+ const bytes=Buffer.from('synthetic-'+name),key=`users/${owner}/assets/${kind}/verified/${randomUUID()}.${extension}`;
  objects.set(key,bytes);
  return Number((await db.query(`INSERT INTO library_files(user_id,kind,object_key,original_name,content_type,byte_size,status,sha256)
-  VALUES($1,$2,$3,$4,$5,$6,'ready',$7) RETURNING id`,[owner,kind,key,'synthetic',kind==='audio'?'audio/mpeg':'image/png',bytes.length,hash(bytes)])).rows[0].id);
+  VALUES($1,$2,$3,$4,$5,$6,'ready',$7) RETURNING id`,[owner,kind,key,'synthetic',type,bytes.length,hash(bytes)])).rows[0].id);
 }
 try{
  // The publishing migrations, applied twice: every file is re-runnable.
@@ -118,6 +122,19 @@ try{
  await recoverYouTubeClaims(db);assert.equal(await runPublicationOnce(db,options),true);
  const audit=(await db.query('SELECT outcome FROM v2_publication_attempts WHERE target_id=$1 ORDER BY attempt',[abandoned.id])).rows;
  assert.deepEqual(audit.map(a=>a.outcome),['retryable','succeeded'],'Expired process claim resumes and retains attempt ledger');
+ // T211: the user's own video is published as it is, without an image or a separate audio.
+ const videoId=await file('video'),{audioFileId:_audio,coverFileId:_cover,...noMedia}=input;
+ const own={...noMedia,requestId:randomUUID(),videoFileId:videoId,videoAudio:'original',targets:[input.targets[0]]};
+ for(const [change,code] of [[{videoAudio:'replace'},/video_audio_replace_unavailable/],[{videoFileId:await file('stems')},/owned_ready_media_required/],
+  [{videoFileId:input.audioFileId},/owned_ready_media_required/],[{targets:input.targets},/choose_one_youtube_format/]])
+  await assert.rejects(enqueuePublication(db,owner,{...own,...change}),code);
+ await assert.rejects(enqueuePublication(db,other,own),/owned_ready_media_required/);
+ const rendersBefore=renderCalls,ownJob=await enqueuePublication(db,owner,own);
+ assert.equal((await enqueuePublication(db,owner,own)).id,ownJob.id);
+ assert.equal(await runPublicationOnce(db,options),true);
+ assert.equal((await listPublications(db,owner)).find(j=>j.id===ownJob.id).targets[0].state,'succeeded');
+ assert.equal([...sessions.values()].at(-1).bytes,Buffer.from('synthetic-video').length,'The video file itself is sent');
+ assert.deepEqual(prepared,['shorts']);assert.equal(renderCalls,rendersBefore,'No image and audio render for a video');
  privacyOverride='private';
  const restricted=await enqueuePublication(db,owner,{...input,requestId:randomUUID(),privacy:'public',targets:[input.targets[0]]});
  await runPublicationOnce(db,options);
@@ -136,7 +153,7 @@ try{
  await recoverYouTubeClaims(db);await runPublicationOnce(db,options);
  assert.equal((await listPublications(db,owner)).find(j=>j.id===missing.id).targets[0].state,'failed','A removed original cannot leave an expired target running forever');
  assert.equal(sessionRequests,beforeChange);
- console.log('Publishing E2E PASS: owner isolation, durable acceptance, idempotency, two formats, partial failure, lost final acknowledgement, same-session recovery, expired claim recovery, privacy restriction, artifact cleanup. PostgreSQL/filesystem real; R2/Google simulated; zero external publishing.');
+ console.log('Publishing E2E PASS: owner isolation, durable acceptance, idempotency, two formats, partial failure, lost final acknowledgement, same-session recovery, expired claim recovery, original video, privacy restriction, artifact cleanup. PostgreSQL/filesystem real; R2/Google simulated; zero external publishing.');
 }finally{
  if(owner){await db.query('DELETE FROM v2_publication_artifacts WHERE user_id=$1',[owner]);await db.query('DELETE FROM account_users WHERE id=$1',[owner]);}
  if(other)await db.query('DELETE FROM account_users WHERE id=$1',[other]);

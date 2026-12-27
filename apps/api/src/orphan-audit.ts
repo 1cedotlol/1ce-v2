@@ -3,11 +3,12 @@
 import {createHash} from 'node:crypto';
 
 export const ORPHAN_AUDIT_GRACE_HOURS=72;
-const pattern=/^users\/[1-9]\d*\/assets\/(audio|cover|stems)\/verified\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(mp3|wav|jpg|jpeg|png|webp|zip)$/i;
+const pattern=/^users\/[1-9]\d*\/assets\/(audio|cover|stems)\/verified\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(mp3|wav|jpg|jpeg|png|webp|zip|mp4|mov|webm)$/i;
 const extensions:Record<'audio'|'cover'|'stems',ReadonlySet<string>>={
  audio:new Set(['mp3','wav']),
  cover:new Set(['jpg','jpeg','png','webp']),
- stems:new Set(['zip'])
+ // T211: videos to publish are stored under stems.
+ stems:new Set(['zip','mp4','mov','webm'])
 };
 export function isS2VerifiedKey(key:unknown):boolean{
  const match=typeof key==='string'?pattern.exec(key):null;

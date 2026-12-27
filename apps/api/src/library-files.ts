@@ -56,11 +56,17 @@ function decodePendingUploadRow(value:unknown,ownerId:number):StoredPendingFileV
   content_type:row.content_type,byte_size:row.byte_size,status:'pending'};
 }
 
-const limits:Record<MediaKindV2,number>={audio:150*1024*1024,cover:15*1024*1024,stems:250*1024*1024};
-const types:Record<MediaKindV2,Record<string,readonly string[]>>={
+// T211: a video to publish has its own upload kind. The table only knows audio,
+// cover and stems, so it is stored as 'stems' and told apart by its video/* type.
+type UploadKindV2=MediaKindV2|'video';
+const isUploadKindV2=(value:unknown):value is UploadKindV2=>value==='video'||isMediaKindV2(value);
+const isVideoType=(value:unknown):boolean=>typeof value==='string'&&value.startsWith('video/');
+const limits:Record<UploadKindV2,number>={audio:150*1024*1024,cover:15*1024*1024,stems:250*1024*1024,video:256*1024*1024};
+const types:Record<UploadKindV2,Record<string,readonly string[]>>={
  audio:{'audio/mpeg':['mp3'],'audio/mp3':['mp3'],'audio/wav':['wav'],'audio/x-wav':['wav'],'audio/wave':['wav']},
  cover:{'image/jpeg':['jpg','jpeg'],'image/png':['png'],'image/webp':['webp']},
- stems:{'application/zip':['zip'],'application/x-zip-compressed':['zip']}
+ stems:{'application/zip':['zip'],'application/x-zip-compressed':['zip']},
+ video:{'video/mp4':['mp4'],'video/quicktime':['mov'],'video/webm':['webm']}
 };
 /** The private R2 bucket used for library media (null client when unconfigured). */
 export const libraryStorageV2=():StorageV2=>r2Storage()??{s3:null,bucket:process.env.R2_BUCKET_NAME as string};
@@ -109,7 +115,7 @@ export async function handleLibraryFiles(
   try{
    await db.query('BEGIN');
    await db.query('SELECT pg_advisory_xact_lock($1::bigint)',[user.id]);
-   const q=await db.query("SELECT id,kind FROM library_files WHERE user_id=$1 AND status='ready' AND id=ANY($2::bigint[])",[user.id,ids]);
+   const q=await db.query("SELECT id,kind FROM library_files WHERE user_id=$1 AND status='ready' AND id=ANY($2::bigint[]) AND content_type NOT LIKE 'video/%'",[user.id,ids]);
    const valid=new Map(q.rows.map(x=>[Number(x.id),x.kind]));
    if(valid.get(data.audioFileId)!=='audio'||data.coverFileId!=null&&valid.get(data.coverFileId as number)!=='cover'||data.stemsFileId!=null&&valid.get(data.stemsFileId as number)!=='stems'){
     await db.query('ROLLBACK');send(res,400,{error:'Assets must be owned by you and ready'});return true;
@@ -246,14 +252,16 @@ async function attachWavV2(pool:TransactionPoolV2,ownerId:number,audioFileId:num
  */
 export async function initLibraryUploadV2({pool,s3,bucket,signUrl=getSignedUrl}:UploadDepsV2,ownerId:number,data:Record<string,unknown>|null,
  {desktop=false,resume=false,initScope='upload-init',allowReuse=true}:UploadOptionsV2={}):Promise<UploadResultV2>{
- const {kind,name,contentType,size,sha256}=data||{};
+ const {kind:uploadKind,name,contentType,size,sha256}=data||{};
  const ext=typeof name==='string'?name.toLowerCase().split('.').pop()||'':'';
- if(!isMediaKindV2(kind)||typeof name!=='string'||name.length>240||name.length<1||/[\\/\x00-\x1f]/.test(name)||
-  typeof contentType!=='string'||!types[kind]?.[contentType]?.includes(ext)||
-  typeof size!=='number'||!Number.isSafeInteger(size)||size<=0||size>limits[kind]||typeof sha256!=='string'||!/^[a-f0-9]{64}$/.test(sha256)){
+ if(!isUploadKindV2(uploadKind)||typeof name!=='string'||name.length>240||name.length<1||/[\\/\x00-\x1f]/.test(name)||
+  typeof contentType!=='string'||!types[uploadKind]?.[contentType]?.includes(ext)||
+  typeof size!=='number'||!Number.isSafeInteger(size)||size<=0||size>limits[uploadKind]||typeof sha256!=='string'||!/^[a-f0-9]{64}$/.test(sha256)){
   return uploadResult(400,{error:'Unsupported file type or size'});
  }
- if(desktop&&kind==='cover')return uploadResult(403,{error:'Desktop uploads cannot upload covers'});
+ if(desktop&&uploadKind==='cover')return uploadResult(403,{error:'Desktop uploads cannot upload covers'});
+ if(desktop&&uploadKind==='video')return uploadResult(403,{error:'Desktop uploads cannot upload videos'});
+ const kind:MediaKindV2=uploadKind==='video'?'stems':uploadKind;
  // Serialize per-owner reservations across replicas. Only pending keys
  // receive signed PUT URLs; verified keys are never writable by clients.
  if(await rateLimitExceeded(pool,initScope,ownerId,uploadLimits.initPerHour,60)){
@@ -314,7 +322,7 @@ export async function completeLibraryUploadV2({pool,s3,bucket}:UploadDepsV2,owne
  const q=await pool.query('SELECT id,kind,sha256,object_key,content_type,byte_size,status FROM library_files WHERE id=$1 AND user_id=$2',[id,ownerId]);
  const rawFile=q.rows[0];
  if(!rawFile)return send(404,{error:'File not found'});
- if(desktop&&rawFile.kind!=='audio'&&rawFile.kind!=='stems')return send(404,{error:'File not found'});
+ if(desktop&&(rawFile.kind!=='audio'&&rawFile.kind!=='stems'||isVideoType(rawFile.content_type)))return send(404,{error:'File not found'});
  if(rawFile.status==='ready'){
   if(!validStoredFileId(rawFile.id))throw Error('Invalid ready upload metadata');
   return send(200,{ok:true,id:rawFile.id});
