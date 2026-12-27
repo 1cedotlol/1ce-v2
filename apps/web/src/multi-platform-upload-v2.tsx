@@ -634,7 +634,7 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
       onDurationChange={event=>setDurationByFile({file:originalVideo,seconds:event.currentTarget.duration})}
       onError={()=>setDurationByFile({file:originalVideo,seconds:NaN})}/>}
      {video&&<p className="onece-multi-hint">Open Edit video to place the text over the clip, pick the segment and download the MP4.</p>}
-     {!video&&<p className="onece-multi-preview-note">YouTube image + audio is rendered by the server. Other combinations remain previews.</p>}
+     {!video&&<p className="onece-multi-preview-note">An image with an MP3 or WAV is turned into a video on the server. An original MP4, MOV or WebM is the file that gets published.</p>}
     </aside>
 
     <aside id={editorPanelId} className="onece-multi-video-column" aria-label="Video editor"

@@ -147,6 +147,22 @@ describe('original video',()=>{
  });
 });
 
+it('says what is published before a video is chosen, and only then (T212)',async()=>{
+ await start('YouTube');
+ const note=()=>document.querySelector('.onece-multi-preview-note')?.textContent;
+ const text='An image with an MP3 or WAV is turned into a video on the server. An original MP4, MOV or WebM is the file that gets published.';
+ expect(note()).toBe(text);
+ pick('audio',file('Beat.mp3','audio/mpeg'));pick('video',file('cover.png','image/png'));
+ expect(note()).toBe(text);
+ pick('video',file('clip.mp4','video/mp4'));measured(30);
+ expect(note()).toBeUndefined();
+ expect(notes()).toContain(original);
+ // Replacing the audio of a video stays off.
+ press('Replace audio');
+ expect(publish().disabled).toBe(true);
+ expect(document.body.textContent).not.toMatch(/remain previews|publishing is unavailable/);
+});
+
 it('an image with audio still sends the audio and the drawn cover, to both formats',async()=>{
  await start('YouTube');
  press('YouTube formats');press('Standard 16:9');

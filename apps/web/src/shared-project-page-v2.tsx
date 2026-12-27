@@ -1,9 +1,9 @@
 import {useEffect,useState} from 'react';
 import {Link,Navigate,useParams} from 'react-router-dom';
 import {notifyV2DataChanged} from './data-refresh-v2';
-import {validShareTokenV2,sharedProjectDestinationV2,rememberSharedReturnV2} from './shared-project-navigation-v2';
+import {validShareTokenV2,sharedProjectDestinationV2} from './shared-project-navigation-v2';
 import SharedPackPageV2 from './shared-pack-page-v2';
-import {fetchSharedLinkV2,withShareKeyV2,SharedLinkLockedErrorV2,type SharedLinkV2} from './shared-link-v2';
+import {fetchSharedLinkV2,withShareKeyV2,SharedLinkGoneErrorV2,SharedLinkLockedErrorV2,type SharedLinkV2} from './shared-link-v2';
 import SharedUnlockV2 from './shared-unlock-v2';
 import {apiBase,apiRequest} from './api-client-v2';
 import {contactProjectOfLinkV2} from './share-contact-v2';
@@ -11,7 +11,8 @@ import {DeleteDetailsDialogV2} from './share-download-gate-v2';
 import {withVisitIdV2} from './listen-report-v2';
 
 // The /shared/:token route: a signed-in viewer redeems the link and moves to the
-// shared project; a guest gets the public pack page (or the password form).
+// shared project; a guest gets the public pack page (or the password form). When the
+// link cannot be opened, both stay here and read why: an account would not help (T212).
 export default function SharedProjectPageV2(){
  const {token}=useParams();
  const [result,setResult]=useState<{token:string;destination?:string;error?:string}|null>(null);
@@ -39,20 +40,17 @@ export default function SharedProjectPageV2(){
      }catch(error){
       if(controller.signal.aborted)return;
       if(error instanceof SharedLinkLockedErrorV2){setLocked(token);return;}
-      // Someone who gave a name here stays on this page to delete it, instead of going to sign in.
-      if(contactProjectOfLinkV2(token)){setResult({token,error:error instanceof Error?error.message:'Unable to open shared project.'});return;}
+      throw error;
      }
-     if(rememberSharedReturnV2(token))setResult({token,destination:'/login'});
-     else setResult({token,error:'Sign in, then open the original link again.'});
-     return;
     }
-    if(!response.ok)throw Error(response.status===404?'This shared project is no longer available.':'Unable to access this shared project.');
+    if(response.status===404)throw new SharedLinkGoneErrorV2();
+    if(!response.ok)throw Error('Unable to access this shared project.');
     const destination=sharedProjectDestinationV2(data);
     if(!destination)throw Error('Invalid shared project response.');
     notifyV2DataChanged(['shares']);
     setResult({token,destination});
    }catch(error){
-    if(!controller.signal.aborted)setResult({token,error:error instanceof Error?error.message:'Unable to open shared project.'});
+    if(!controller.signal.aborted)setResult({token,error:error instanceof SharedLinkGoneErrorV2?error.message:'Unable to open this link right now. Try again later.'});
    }
   })();
   return()=>controller.abort();
@@ -62,7 +60,7 @@ export default function SharedProjectPageV2(){
  if(token&&locked===token)return <SharedUnlockV2 token={token} onUnlocked={()=>setAttempt(value=>value+1)}/>;
  if(sharedPack&&token)return <SharedPackPageV2 token={token} manifest={sharedPack.project} link={sharedPack.link} downloadable={sharedPack.downloadable}/>;
  if(current?.destination)return <Navigate to={current.destination} replace/>;
- const error=!validShareTokenV2(token)?'Invalid share link.':!apiBase?'Shared projects are unavailable.':current?.error;
+ const error=!validShareTokenV2(token)?new SharedLinkGoneErrorV2().message:!apiBase?'Shared projects are unavailable.':current?.error;
  // A visitor who gave a name and an e-mail can delete them after the link is gone.
  const details=error&&token?contactProjectOfLinkV2(token):null;
  return <div style={{minHeight:'100vh',background:'#0b0911',color:'#f6f4fa',padding:'100px 24px',textAlign:'center'}}>

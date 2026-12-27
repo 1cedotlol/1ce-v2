@@ -138,14 +138,15 @@ describe('Guest page of a link that asks for a name and an e-mail',()=>{
 
  it('can still delete the details when the link is gone',async()=>{
   const open=()=>render(<MemoryRouter initialEntries={['/shared/'+TOKEN]}><Routes>
-   <Route path="/shared/:token" element={<SharedProjectPageV2/>}/><Route path="/login" element={<p>Login page</p>}/></Routes></MemoryRouter>);
+   <Route path="/shared/:token" element={<SharedProjectPageV2/>}/></Routes></MemoryRouter>);
   serve(({path})=>path.startsWith('/api/public/redeem/')?{status:401,body:{}}:undefined);
   open();
-  expect(await screen.findByText('Login page')).toBeTruthy();
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Delete my details'})).toBeNull();
   cleanup();
   saveContactKeyV2(project,KEY,TOKEN);
   open();
-  expect((await screen.findByRole('alert')).textContent).toBe('This shared project is no longer available.');
+  expect((await screen.findByRole('alert')).textContent).toBe('This link does not exist or is no longer available.');
   expect(button('Delete my details')).toBeTruthy();
  });
 });
