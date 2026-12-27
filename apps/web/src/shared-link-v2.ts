@@ -15,6 +15,8 @@ export type SharedLinkInfoV2={downloads:'all'|'none'|'custom';downloadAccess:Dow
 export type SharedLinkV2={project:PlayableProjectV2;link:SharedLinkInfoV2;downloadable:ReadonlySet<string>};
 export type SharedCommentV2={id:string;name:string;at:number;body:string;createdAt:string};
 export class SharedLinkLockedErrorV2 extends Error{constructor(){super('Password required');this.name='SharedLinkLockedErrorV2';}}
+/** Turned off, deleted or never existed: the server gives the same 404 for all of them. */
+export class SharedLinkGoneErrorV2 extends Error{constructor(){super('This link does not exist or is no longer available.');this.name='SharedLinkGoneErrorV2';}}
 
 /** The unlock key lives for this browser tab only. */
 export function readShareKeyV2(token:string):string|null{
@@ -56,7 +58,8 @@ export function parseSharedLinkV2(payload:unknown):SharedLinkV2{
 export async function fetchSharedLinkV2(token:string,signal?:AbortSignal):Promise<SharedLinkV2>{
  const response=await apiRequest(withVisitIdV2(withShareKeyV2(base(token),token)),{cache:'no-store',signal});
  if(response.status===401){saveShareKeyV2(token,null);throw new SharedLinkLockedErrorV2();}
- if(!response.ok)throw Error(response.status===404?'This shared project is no longer available.':'Unable to open this shared project');
+ if(response.status===404)throw new SharedLinkGoneErrorV2();
+ if(!response.ok)throw Error('Unable to open this shared project');
  return parseSharedLinkV2(await response.json().catch(()=>null));
 }
 
