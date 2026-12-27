@@ -2,10 +2,11 @@ import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type CSSProperti
 import {createPortal} from 'react-dom';
 import {ArrowLeft,Check,ChevronDown,ChevronUp,Globe2,ImagePlus,Instagram,MessageCircle,MoreHorizontal,Music2,Send,SlidersHorizontal,UploadCloud,Video,Youtube} from 'lucide-react';
 import './multi-platform-upload-v2.css';
-import {publishingRequest,publishingAuthorizationUrl,canRetryPublishingTarget,publishingErrorMessage,instagramInboxStatus,type PublishingStatus,type PublishingPayload} from './publishing-api-v2';
+import {publishingRequest,publishingAuthorizationUrl,canRetryPublishingTarget,publishingErrorMessage,instagramInboxStatus,type PublishingStatus,type PublishingMedia,type PublishingPayload} from './publishing-api-v2';
 import {apiBase} from './api-client-v2';
 import {tiktokDraftForSubmission,tikTokMinDuration,tikTokMaxDuration} from './tiktok-draft-v2';
 import {uploadPublishingFile} from './upload-file-v2';
+import {originalVideoProblems,replaceAudioUnavailable} from './original-video-v2';
 import {beginAnotherPublishingRequest,reconcilePublishingRequestIds,requestIdForPublishingIntent} from './publishing-idempotency-v2';
 import {VideoEditorPanel,VideoTemplatePreview,isVideoFile,isVideoFrameEmpty,parseBeatFileName,renderTemplatePng,defaultSegmentLength,defaultLayout,beatVideoLook,emptyVideoLook,UnreadableMedia,type VideoEditorState,type VideoElementId} from './video-editor-v2';
 import {deleteUploadDraftsV2} from './upload-draft-v2';
@@ -22,6 +23,8 @@ type DestinationPickerProps={
  disabled:boolean;
  status:PublishingStatus|null;
  selectedYouTubeFormats:Format[];
+ /** T211: a video goes to YouTube once, so its formats are a single choice. */
+ singleYouTubeFormat:boolean;
  onToggleYouTubeFormat:(format:Format)=>void;
  onToggle:(platform:Platform)=>void;
  onConnection:(platform:'YouTube'|'Instagram'|'TikTok',messages?:boolean)=>void;
@@ -35,7 +38,7 @@ function DestinationSymbol({platform}:{platform:Platform}){
  if(platform==='Telegram')return <Send size={17}/>;
  return <MessageCircle size={17}/>;
 }
-function DestinationPicker({selected,disabled,status,selectedYouTubeFormats,onToggleYouTubeFormat,onToggle,onConnection}:DestinationPickerProps){
+function DestinationPicker({selected,disabled,status,selectedYouTubeFormats,singleYouTubeFormat,onToggleYouTubeFormat,onToggle,onConnection}:DestinationPickerProps){
  const [open,setOpen]=useState(false);
  const [youtubeFormatsOpen,setYoutubeFormatsOpen]=useState(false);
  // T197: null until Connect finds out that this account may also share its DMs with 1CE Desktop.
@@ -167,6 +170,7 @@ function DestinationPicker({selected,disabled,status,selectedYouTubeFormats,onTo
          <span className="onece-multi-checkbox">{selectedYouTubeFormats.includes(format.id)&&<Check size={12}/>}</span>
          <span>{format.id==='vertical'?'Shorts 9:16':'Standard 16:9'}</span>
         </button>)}
+        {singleYouTubeFormat&&<p>One format per video. YouTube decides if it is a Short from its shape and length.</p>}
        </div>}
       </div>;
      })}
@@ -271,8 +275,17 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
  const tiktokConnectionId=tiktokStatus?.available&&tiktokStatus.connected&&tiktokStatus.publishingEnabled?
   tiktokStatus.connectionId:null;
  const [durationByFile,setDurationByFile]=useState<{file:File;seconds:number}|null>(null);
- const duration=durationByFile&&durationByFile.file===audioFile?durationByFile.seconds:null;
- const consentScope=useMemo(()=>({userId,tiktokConnectionId,audioFile,image}),[userId,tiktokConnectionId,audioFile,image]);
+ // T211: with its own sound, the chosen video is published as it is and is also the file that is measured.
+ const originalVideo=videoAudioMode==='original'?video:null;
+ const measuredFile=originalVideo||audioFile;
+ const duration=durationByFile&&durationByFile.file===measuredFile?durationByFile.seconds:null;
+ useEffect(()=>{
+  if(!originalVideo||duration!==null)return;
+  // A browser that never answers must not hold the button: the server reads the length again.
+  const timer=setTimeout(()=>setDurationByFile({file:originalVideo,seconds:NaN}),8000);
+  return()=>clearTimeout(timer);
+ },[originalVideo,duration]);
+ const consentScope=useMemo(()=>({userId,tiktokConnectionId,audioFile,image,originalVideo}),[userId,tiktokConnectionId,audioFile,image,originalVideo]);
  const [consentedScope,setConsentedScope]=useState<typeof consentScope|null>(null);
  const tiktokConsent=consentedScope===consentScope;
  const tiktokDraft=tiktokDraftForSubmission(tiktokConnectionId,duration,tiktokConsent);
@@ -321,6 +334,10 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
  const youtubeReady=!youtubeSelected||!!(currentStatus?.available&&currentStatus.connected);
  const instagramReady=!instagramSelected||!!(currentStatus?.instagram?.connected&&currentStatus.instagram.publishingEnabled);
  const destinationsValid=selectedPlatforms.length>0&&selectedPlatforms.every(p=>p==='YouTube'||p==='Instagram'||p==='TikTok');
+ const videoProblems=originalVideo?originalVideoProblems(originalVideo,duration,{
+  shorts:youtubeSelected&&selectedYouTubeFormats.includes('vertical'),
+  standard:youtubeSelected&&selectedYouTubeFormats.includes('horizontal'),instagram:instagramSelected}):[];
+ const mediaReady=video?!!originalVideo&&duration!==null&&!videoProblems.length:!!audioFile&&!emptyFrame;
  const act=async(task:(signal:AbortSignal)=>Promise<void>)=>{
   if(operation.current||!userId||!active)return;
   const controller=new AbortController(),account=userId;operation.current=controller;setBusy(true);setFailure('');setNotice('');
@@ -329,22 +346,29 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
   finally{if(operation.current===controller){operation.current=null;setBusy(false);}}
  };
  const submit=()=>void act(async signal=>{
-  if(!userId||accepted||video||!audioFile||!(image||blackTemplate)||emptyFrame||!title.trim()||
+  if(!userId||accepted||!mediaReady||!title.trim()||
    !destinationsValid||!youtubeReady||!instagramReady||!tiktokReady)return;
   if(pending.current?.tiktok?.connectionId!==tiktokDraft?.connectionId)pending.current=null;
   if(!pending.current){
-   setNotice('Uploading audio…');const audioFileId=await uploadPublishingFile(apiBase,audioFile,'audio',signal,setNotice);
-   signal.throwIfAborted();setNotice('Uploading image…');
-   const cover=blackTemplate?await renderTemplatePng(editor,image,segmentPeaks,0,backgroundFile):image;
-   if(!cover)throw Error('Choose an image');
-   const coverFileId=await uploadPublishingFile(apiBase,cover,'cover',signal,setNotice);
+   let media:PublishingMedia;
+   if(originalVideo){
+    setNotice('Uploading video…');
+    media={videoFileId:await uploadPublishingFile(apiBase,originalVideo,'video',signal,setNotice),videoAudio:'original'};
+   }else{
+    if(!audioFile)throw Error('Choose audio');
+    setNotice('Uploading audio…');const audioFileId=await uploadPublishingFile(apiBase,audioFile,'audio',signal,setNotice);
+    signal.throwIfAborted();setNotice('Uploading image…');
+    const cover=blackTemplate?await renderTemplatePng(editor,image,segmentPeaks,0,backgroundFile):image;
+    if(!cover)throw Error('Choose an image');
+    media={audioFileId,coverFileId:await uploadPublishingFile(apiBase,cover,'cover',signal,setNotice)};
+   }
    signal.throwIfAborted();
    const targets:PublishingPayload['targets']=[];
    if(youtubeSelected)for(const format of selectedYouTubeFormats)
     targets.push({platform:'youtube',variant:format==='vertical'?'shorts':'standard'});
    if(instagramSelected)targets.push({platform:'instagram',variant:'default'});
    if(tiktokSelected&&tiktokDraft)targets.push({platform:'tiktok',variant:'default'});
-   const intent={title:title.trim(),description,hashtags,privacy,audioFileId,coverFileId,targets,
+   const intent={title:title.trim(),description,hashtags,privacy,...media,targets,
     ...(instagramSelected?{instagramPublicConsent:true}:{}),...(tiktokSelected&&tiktokDraft?{tiktok:tiktokDraft}:{})};
    const requestId=await requestIdForPublishingIntent(userId,intent);
    signal.throwIfAborted();
@@ -373,6 +397,7 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
    setVisual(file);setVideo(null);placed();
   }else if(file.type.startsWith('video/')||/\.(mp4|mov|webm)$/i.test(file.name)){
    setVideo(file);setVisual(null);setVideoAudioMode('original');placed();
+   setSelectedYouTubeFormats(current=>current.slice(0,1));
   }
  };
  const togglePlatform=(platform:Platform)=>{
@@ -410,6 +435,7 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
   }
  });
  const toggleYouTubeFormat=(format:Format)=>{
+  if(video){setSelectedYouTubeFormats([format]);return;}
   setSelectedYouTubeFormats(current=>current.includes(format)
    ?(current.length===1?current:current.filter(item=>item!==format))
    :[...current,format]);
@@ -502,7 +528,7 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
 
      <div className="onece-multi-panel onece-multi-destinations-panel">
       <DestinationPicker selected={selectedPlatforms} disabled={busy||!active}
-       status={currentStatus} selectedYouTubeFormats={selectedYouTubeFormats}
+       status={currentStatus} selectedYouTubeFormats={selectedYouTubeFormats} singleYouTubeFormat={!!video}
        onToggleYouTubeFormat={toggleYouTubeFormat}
        onToggle={togglePlatform} onConnection={manageDestination}/>
      </div>
@@ -510,10 +536,11 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
       <h2>TikTok draft</h2>
       {tiktokStatus?.nickname&&<p>Sending to {tiktokStatus.nickname}</p>}
       <p>Once the draft is sent, open the notification in your TikTok inbox to edit and publish the video.</p>
-      {audioFile&&duration===null&&<p role="status">Checking audio length…</p>}
-      {audioFile&&duration!==null&&!Number.isFinite(duration)&&<p>Unable to read the audio length. Choose a supported MP3 or WAV.</p>}
+      {!originalVideo&&audioFile&&duration===null&&<p role="status">Checking audio length…</p>}
+      {measuredFile&&duration!==null&&!Number.isFinite(duration)&&<p>{originalVideo?'TikTok needs a video length this browser can read. Export it as MP4 (H.264) and try again.':
+       'Unable to read the audio length. Choose a supported MP3 or WAV.'}</p>}
       {duration!==null&&Number.isFinite(duration)&&(duration<tikTokMinDuration||duration>tikTokMaxDuration)&&
-       <p>Choose audio between {tikTokMinDuration} and {tikTokMaxDuration} seconds for TikTok.</p>}
+       <p>Choose {originalVideo?'a video':'audio'} between {tikTokMinDuration} and {tikTokMaxDuration} seconds for TikTok.</p>}
       <label className="onece-multi-tiktok-consent">
        <input type="checkbox" checked={tiktokConsent} onChange={event=>setConsentedScope(event.target.checked?consentScope:null)}/>
        I agree to send this video to TikTok as a draft.
@@ -521,13 +548,16 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
      </div>}
      </fieldset>
      <div className="onece-multi-publish">
-      <button type="button" onClick={submit} disabled={accepted||busy||!active||!userId||!audioFile||!(image||blackTemplate)||emptyFrame||!!video||!title.trim()||!destinationsValid||!youtubeReady||!instagramReady||!tiktokReady}>{accepted?'Submitted':
+      <button type="button" onClick={submit} disabled={accepted||busy||!active||!userId||!mediaReady||!title.trim()||!destinationsValid||!youtubeReady||!instagramReady||!tiktokReady}>{accepted?'Submitted':
        tiktokSelected&&!youtubeSelected&&!instagramSelected?'Send TikTok draft':
        (youtubeSelected&&instagramSelected?'Publish to YouTube + public Instagram Reel':
         instagramSelected?'Publish public Instagram Reel':'Publish to YouTube')+(tiktokSelected?' + send TikTok draft':'')}</button>
       {notice&&<p role="status">{notice}</p>}{failure&&<p role="alert">{failure}</p>}
-      {video&&<p>Original video publishing is unavailable. Use Download MP4 in the video editor, or choose an image and MP3/WAV audio to publish.</p>}
-      {audioFile&&emptyFrame&&<p>The video is still empty. Choose an image, or turn on an element in Edit video, before publishing.</p>}
+      {video&&<p>{originalVideo?'The original video will be published. Edits from Edit video are only in Download MP4.':replaceAudioUnavailable}</p>}
+      {originalVideo&&duration===null&&!videoProblems.length&&<p role="status">Checking video length…</p>}
+      {originalVideo&&duration!==null&&!Number.isFinite(duration)&&!videoProblems.length&&<p>This browser cannot read the length of this video. The server checks it before publishing.</p>}
+      {videoProblems.map(problem=><p key={problem}>{problem}</p>)}
+      {!video&&audioFile&&emptyFrame&&<p>The video is still empty. Choose an image, or turn on an element in Edit video, before publishing.</p>}
       {instagramSelected&&!currentStatus?.instagram?.publishingEnabled&&<p>Instagram account connected, but public Reels publishing is not enabled on this server yet. You can submit YouTube-only jobs.</p>}
       {tiktokSelected&&!tiktokStatus?.available&&<p>TikTok connection is unavailable.</p>}
       {tiktokSelected&&tiktokStatus?.available&&!tiktokStatus.connected&&<p>Connect TikTok in Destinations before sending a draft.</p>}
@@ -599,8 +629,12 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
        onDurationChange={event=>{if(audioFile)setDurationByFile({file:audioFile,seconds:event.currentTarget.duration});}}
        onError={()=>{if(audioFile)setDurationByFile({file:audioFile,seconds:NaN});}} aria-label="Selected audio preview"/>}
      </div>}
+     {originalVideo&&<video key={visualUrl} hidden muted playsInline preload="metadata" src={visualUrl} data-video-length
+      onLoadedMetadata={event=>setDurationByFile({file:originalVideo,seconds:event.currentTarget.duration})}
+      onDurationChange={event=>setDurationByFile({file:originalVideo,seconds:event.currentTarget.duration})}
+      onError={()=>setDurationByFile({file:originalVideo,seconds:NaN})}/>}
      {video&&<p className="onece-multi-hint">Open Edit video to place the text over the clip, pick the segment and download the MP4.</p>}
-     <p className="onece-multi-preview-note">YouTube image + audio is rendered by the server. Other combinations remain previews.</p>
+     {!video&&<p className="onece-multi-preview-note">YouTube image + audio is rendered by the server. Other combinations remain previews.</p>}
     </aside>
 
     <aside id={editorPanelId} className="onece-multi-video-column" aria-label="Video editor"

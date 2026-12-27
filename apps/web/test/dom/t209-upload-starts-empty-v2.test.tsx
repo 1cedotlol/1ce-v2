@@ -76,9 +76,11 @@ describe('a chosen MP4',()=>{
   fireEvent.click(screen.getByRole('button',{name:/^Destinations/}));
   fireEvent.click(document.querySelector('.onece-multi-destination-option')!);
   fireEvent.click(screen.getByRole('button',{name:'YouTube formats'}));
-  fireEvent.click(screen.getByRole('button',{name:/Standard 16:9/}));
   pick('video',mp4());
+  // T211: one YouTube format per video, so each shape is seen in turn.
+  fireEvent.click(screen.getByRole('button',{name:/Standard 16:9/}));
   expect(document.querySelector('.onece-multi-preview-frame.horizontal > video')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:/Shorts 9:16/}));
   expect(drawn()).toEqual(['cover']);
   expect(document.querySelector<HTMLElement>('.onece-video-dim')!.style.opacity).toBe('0');
   loaded(cover().querySelector('video')!,1080,1920);

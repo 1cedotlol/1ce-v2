@@ -285,6 +285,7 @@
  background: var(--1ce-accent); color: var(--1ce-n-170e29); border-color: var(--1ce-accent);
 }
 .onece-multi-youtube-formats button:disabled { opacity: .45; cursor: not-allowed; }
+.onece-multi-youtube-formats > p { grid-column: 1 / -1; margin: 0; font-size: 10px; line-height: 1.4; color: var(--1ce-n-a99eb9); }
 @media (max-width: 390px) {
  .onece-multi-destinations-panel { padding: 12px; }
  .onece-multi-destination-summary small { display: none; }

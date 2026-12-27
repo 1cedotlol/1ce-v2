@@ -59,7 +59,7 @@ test('publishing requires connected selected destinations and supported media wi
  assert.match(multi,/Publish to YouTube \+ public Instagram Reel/);
  assert.match(css,/\.onece-multi-destination-popover/);
  assert.match(multi,/Publish public Instagram Reel/);
- assert.match(multi,/Original video publishing is unavailable/);
+ assert.doesNotMatch(multi,/Original video publishing is unavailable/);
  assert.match(multi,/requestIdForPublishingIntent\(userId,intent\)/);
  assert.match(multi,/if\(!pending.current\)/);
  assert.match(multi,/signal,submission/);
@@ -128,7 +128,7 @@ test('TikTok uses the shared destination picker, queue and current submission wi
  assert.match(multi,/!youtubeReady\|\|!instagramReady\|\|!tiktokReady/);
  assert.match(multi,/targets.push\(\{platform:'tiktok',variant:'default'\}\)/);
  assert.match(multi,/target.platform==='tiktok'&&target.state==='needs_review'/);
- assert.match(multi,/\[userId,tiktokConnectionId,audioFile,image\]/);
+ assert.match(multi,/\[userId,tiktokConnectionId,audioFile,image,originalVideo\]/);
  assert.match(multi,/Send TikTok draft/);
  assert.match(multi,/send TikTok draft/);
  assert.match(multi,/tiktok&&target.state==='succeeded'\?'Draft sent'/);

@@ -1,12 +1,24 @@
 type UploadStage='hashing'|'initializing'|'transferring'|'verifying';
-const names={audio:'audio',cover:'image'} as const;
-function networkFailure(stage:Exclude<UploadStage,'hashing'>,kind:'audio'|'cover'):Error{
+type PublishingFileKind='audio'|'cover'|'video';
+const names={audio:'audio',cover:'image',video:'video'} as const;
+const rules:Record<PublishingFileKind,{megabytes:number;types:Record<string,string>;error:string}>={
+ audio:{megabytes:150,types:{mp3:'audio/mpeg',wav:'audio/wav'},error:'Use MP3/WAV up to 150 MiB'},
+ cover:{megabytes:15,types:{png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'},error:'Use PNG/JPEG/WEBP up to 15 MiB'},
+ video:{megabytes:256,types:{mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm'},error:'Use an MP4, MOV or WebM video up to 256 MB.'}
+};
+/** The content type to send, from the file name because some browsers leave file.type empty. Throws when the file is not accepted. */
+export function publishingFileType(file:File,kind:PublishingFileKind):string{
+ const {megabytes,types,error}=rules[kind],extension=/\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase()||'';
+ if(!Object.hasOwn(types,extension)||file.size<=0||file.size>megabytes*1024*1024)throw Error(error);
+ return types[extension];
+}
+function networkFailure(stage:Exclude<UploadStage,'hashing'>,kind:PublishingFileKind):Error{
  const item=names[kind];
  if(stage==='initializing')return Error('Could not contact the 1CE upload API while starting the '+item+' upload. Check your connection and browser Network tab for a blocked POST or CORS preflight. No publication job was submitted.');
  if(stage==='transferring')return Error('The browser could not send the '+item+' to Cloudflare R2. Check the bucket CORS rules: https://1ce.lol must allow PUT and Content-Type. No publication job was submitted.');
  return Error('Could not confirm the '+item+' upload with the 1CE API. The file may already be stored; retry with the same files and details to recover the existing request.');
 }
-async function request(stage:Exclude<UploadStage,'hashing'>,kind:'audio'|'cover',
+async function request(stage:Exclude<UploadStage,'hashing'>,kind:PublishingFileKind,
  signal:AbortSignal,perform:()=>Promise<Response>):Promise<Response>{
  try{return await perform();}
  catch(error){
@@ -15,12 +27,9 @@ async function request(stage:Exclude<UploadStage,'hashing'>,kind:'audio'|'cover'
   throw error;
  }
 }
-export async function uploadPublishingFile(api:string,file:File,kind:'audio'|'cover',signal:AbortSignal,
+export async function uploadPublishingFile(api:string,file:File,kind:PublishingFileKind,signal:AbortSignal,
  onStage?:(message:string)=>void):Promise<number>{
- const limit=(kind==='audio'?150:15)*1024*1024;
- const mime=kind==='audio'?(/\.mp3$/i.test(file.name)?'audio/mpeg':/\.wav$/i.test(file.name)?'audio/wav':''):
-  (/\.png$/i.test(file.name)?'image/png':/\.jpe?g$/i.test(file.name)?'image/jpeg':/\.webp$/i.test(file.name)?'image/webp':'');
- if(!mime||file.size<=0||file.size>limit)throw Error(kind==='audio'?'Use MP3/WAV up to 150 MiB':'Use PNG/JPEG/WEBP up to 15 MiB');
+ const mime=publishingFileType(file,kind);
  if(!api)throw Error('Upload API is not configured');
  signal.throwIfAborted();
  const item=names[kind];
@@ -55,6 +64,6 @@ export async function uploadPublishingFile(api:string,file:File,kind:'audio'|'co
  if(!result||typeof result!=='object'||Array.isArray(result))throw Error('1CE upload verification returned an invalid response. Review the current file state before retrying.');
  if(!done.ok)throw Error(typeof result.error==='string'?result.error:'Unable to finalize upload');
  if(Number(result.id)!==id)throw Error('Invalid completion response');
- onStage?.(item==='audio'?'Audio ready.':'Image ready.');
+ onStage?.(item[0].toUpperCase()+item.slice(1)+' ready.');
  return id;
 }
