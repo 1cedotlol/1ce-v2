@@ -113,10 +113,13 @@ export function mcpRequestedScopeV2(raw:unknown):McpScopeV2{
  return 'read_write';
 }
 
-/** Only the official Claude/ChatGPT callbacks and loopback /callback URIs are accepted. */
+// Meta names no callback in its connector guide. Muse is reported to register the
+// first address, which redirects to the second one (T215, seen on 2026-12-28).
+const MUSE_CALLBACKS=['https://agent.meta.ai/api/hatch/oauth/callback','https://muse.ai/api/hatch/oauth/callback'];
+/** Only the official Claude/ChatGPT/Muse callbacks and loopback /callback URIs are accepted. */
 export function mcpRedirectAllowedV2(value:unknown):value is string{
  if(typeof value!=='string'||value.length>2048||value!==value.trim()||/[\u0000-\u001f\u007f\s]/.test(value))return false;
- if(value==='https://claude.ai/api/mcp/auth_callback'||value==='https://claude.com/api/mcp/auth_callback'||value==='https://chatgpt.com/connector_platform_oauth_redirect')return true;
+ if(value==='https://claude.ai/api/mcp/auth_callback'||value==='https://claude.com/api/mcp/auth_callback'||value==='https://chatgpt.com/connector_platform_oauth_redirect'||MUSE_CALLBACKS.includes(value))return true;
  if(/^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]{1,128}$/.test(value))return true;
  const loopback=/^http:\/\/(127\.0\.0\.1|localhost):(\d{1,5})\/callback$/.exec(value);
  if(!loopback)return false;
@@ -129,6 +132,7 @@ export function mcpRedirectDisplayV2(redirectUri:string):{host:string;label:stri
   const url=new URL(redirectUri);
   if(url.hostname==='claude.ai'||url.hostname==='claude.com')return {host:url.hostname,label:'Claude'};
   if(url.hostname==='chatgpt.com')return {host:'chatgpt.com',label:'ChatGPT'};
+  if(MUSE_CALLBACKS.includes(redirectUri))return {host:url.hostname,label:'Muse'};
   return {host:url.host,label:url.host};
  }catch{return {host:'unknown',label:'Unknown app'};}
 }
@@ -272,7 +276,7 @@ async function registerClient(req:IncomingMessage,res:ServerResponse,pool:Querya
  if(!data){oauthError(res,400,'invalid_client_metadata','Expected a JSON object.');return;}
  const redirects=data.redirect_uris;
  if(!Array.isArray(redirects)||redirects.length<1||redirects.length>10||!redirects.every(mcpRedirectAllowedV2)||new Set(redirects).size!==redirects.length){
-  oauthError(res,400,'invalid_redirect_uri','Register an official Claude/ChatGPT callback or a localhost/127.0.0.1 callback.');return;
+  oauthError(res,400,'invalid_redirect_uri','Register an official Claude/ChatGPT/Muse callback or a localhost/127.0.0.1 callback.');return;
  }
  const rawName=data.client_name;
  let clientName='MCP client';

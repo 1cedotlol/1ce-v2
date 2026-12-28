@@ -8,16 +8,21 @@ import {
 } from '../dist/mcp-oauth.js';
 import {mcpToolNamesV2} from '../dist/mcp-server.js';
 
-test('only official Claude/ChatGPT callbacks and loopback /callback are accepted',()=>{
+test('only official Claude/ChatGPT/Muse callbacks and loopback /callback are accepted',()=>{
  for(const ok of ['https://claude.ai/api/mcp/auth_callback','https://claude.com/api/mcp/auth_callback',
   'https://chatgpt.com/connector_platform_oauth_redirect','https://chatgpt.com/connector/oauth/abc_123',
+  'https://agent.meta.ai/api/hatch/oauth/callback','https://muse.ai/api/hatch/oauth/callback',
   'http://localhost:6274/callback','http://127.0.0.1:33418/callback'])assert.equal(mcpRedirectAllowedV2(ok),true,ok);
  for(const bad of ['https://claude.ai/api/mcp/auth_callback?x=1','https://claude.ai.evil.example/api/mcp/auth_callback',
   'http://claude.ai/api/mcp/auth_callback','https://chatgpt.com/connector/oauth/../x','https://evil.example/callback',
+  'https://agent.meta.ai/api/hatch/oauth/callback?x=1','https://muse.ai.evil.example/api/hatch/oauth/callback','https://meta.ai/api/hatch/oauth/callback',
+  'http://muse.ai/api/hatch/oauth/callback','https://muse.ai/callback',
   'http://localhost:0/callback','http://localhost:70000/callback','http://localhost:8080/other','http://localhost.evil:80/callback',
   'http://user@localhost:80/callback',' https://claude.ai/api/mcp/auth_callback','',null,42])assert.equal(mcpRedirectAllowedV2(bad),false,String(bad));
  assert.equal(mcpRedirectDisplayV2('https://claude.com/api/mcp/auth_callback').label,'Claude');
  assert.equal(mcpRedirectDisplayV2('https://chatgpt.com/connector_platform_oauth_redirect').label,'ChatGPT');
+ assert.deepEqual(mcpRedirectDisplayV2('https://agent.meta.ai/api/hatch/oauth/callback'),{host:'agent.meta.ai',label:'Muse'});
+ assert.equal(mcpRedirectDisplayV2('https://muse.ai/api/hatch/oauth/callback').label,'Muse');
  assert.equal(mcpRedirectDisplayV2('http://127.0.0.1:9/callback').label,'127.0.0.1:9');
 });
 
@@ -50,9 +55,11 @@ test('Read only shows 9 read tools; connectors never publish, delete or touch Tr
  const read=mcpToolNamesV2('read'),all=mcpToolNamesV2('read_write');
  assert.deepEqual(read,['search','fetch','list_library','list_songs_on_beat','list_pack_tracks','list_shared_with_me','list_link_comments',
   'list_desktop_projects','get_desktop_job']);
- assert.equal(all.length,19);
+ assert.equal(all.length,20);
  assert.deepEqual(all.slice(0,9),read);
  for(const name of all)assert.doesNotMatch(name,/publish|delete|trash|empty/);
+ // T215: files for an e-mail need Read and organize, like share links.
+ assert.ok(all.includes('create_share_link')&&all.includes('get_mp3_files'));
  // T169: the only upload goes through the 1CE Desktop hidden export, on Read and organize.
  assert.deepEqual(all.filter(name=>/upload|export/.test(name)),['export_and_upload']);
 });

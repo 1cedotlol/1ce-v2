@@ -117,11 +117,9 @@ function suggestion(items:readonly ItemV2[],names:ReadonlyMap<string,string>,tra
   message:`Hey, here ${title?'is':'are'} ${what}. Let me know what you think.${fromName?'\n\n'+fromName:''}`};
 }
 
-/** The whole review, or how many MP3s are ready while the missing ones are being made. */
-export async function reviewEmail(pool:TxPoolV2,storage:R2Storage|null,config:GmailConfigV2|null,owner:number,items:readonly ItemV2[],to:string[],waitMs=REVIEW_WAIT_MS):Promise<EmailReviewV2|{ready:number;total:number}>{
- if(!gmailOpenFor(config,owner))throw new EmailFailure(503,EMAIL_NOT_READY);
- const account=await gmailAccountV2(pool,owner);
- if(!account)throw new EmailFailure(409,EMAIL_CONNECT_REQUIRED);
+type EmailMp3sV2={names:Map<string,string>;tracks:EmailTrackV2[];leftOut:string[];attachable:boolean};
+/** The MP3 of each chosen beat and whether they fit in one e-mail, or how many are ready while the missing ones are being made. */
+export async function emailMp3s(pool:TxPoolV2,storage:R2Storage|null,owner:number,items:readonly ItemV2[],waitMs=REVIEW_WAIT_MS):Promise<EmailMp3sV2|{ready:number;total:number}>{
  const {names,found}=await chosenTracks(pool,owner,items);
  const usable=found.filter((track):track is FoundV2&{file:NonNullable<FoundV2['file']>}=>track.file!==null);
  if(!usable.length)throw fail(409,'email_no_tracks','There is no MP3 to send in this selection.');
@@ -143,10 +141,21 @@ export async function reviewEmail(pool:TxPoolV2,storage:R2Storage|null,config:Gm
   used.add(fileName.toLowerCase());
   return {beatId,title,fileName,bytes:Number(file.byte_size),objectKey:file.object_key,audioFileId,kind,projectId};
  });
- const mode:EmailModeV2=tracks.reduce((total,track)=>total+attachmentSize(track.bytes),TEXT_BYTES)<=MAX_EMAIL_BYTES?'attachments':'links';
+ return {names,tracks,leftOut:found.filter(track=>!track.file).map(track=>track.title),
+  attachable:tracks.reduce((total,track)=>total+attachmentSize(track.bytes),TEXT_BYTES)<=MAX_EMAIL_BYTES};
+}
+
+/** The whole review, or how many MP3s are ready while the missing ones are being made. */
+export async function reviewEmail(pool:TxPoolV2,storage:R2Storage|null,config:GmailConfigV2|null,owner:number,items:readonly ItemV2[],to:string[],waitMs=REVIEW_WAIT_MS):Promise<EmailReviewV2|{ready:number;total:number}>{
+ if(!gmailOpenFor(config,owner))throw new EmailFailure(503,EMAIL_NOT_READY);
+ const account=await gmailAccountV2(pool,owner);
+ if(!account)throw new EmailFailure(409,EMAIL_CONNECT_REQUIRED);
+ const mp3s=await emailMp3s(pool,storage,owner,items,waitMs);
+ if(!('tracks' in mp3s))return mp3s;
+ const {names,tracks,leftOut}=mp3s,mode:EmailModeV2=mp3s.attachable?'attachments':'links';
  if(mode==='links')await checkLinks(pool,owner,tracks,track=>names.get(track.kind+track.projectId)??track.title);
  const fromName=oneLine((await pool.query('SELECT name FROM account_users WHERE id=$1',[owner])).rows[0]?.name,80);
- return {account,fromName,to,mode,tracks,leftOut:found.filter(track=>!track.file).map(track=>track.title),...suggestion(items,names,tracks,fromName),
+ return {account,fromName,to,mode,tracks,leftOut,...suggestion(items,names,tracks,fromName),
   revision:sha256([account,fromName,to,mode,tracks])};
 }
 
