@@ -7,7 +7,7 @@ import './register-v2.css';
 import './desktop-login-consent.css';
 import './mcp-authorize-consent.css';
 
-// T168: connecting an AI app (Claude, ChatGPT) to 1CE over MCP. The API checks the
+// T168: connecting an AI app (Claude, ChatGPT, Muse) to 1CE over MCP. The API checks the
 // OAuth request and sends the browser here; the person picks Read only or Read and
 // organize, and the API answers with the app's registered callback (a one-use code,
 // or access_denied on Cancel). No token is shown on this page.
@@ -86,7 +86,7 @@ export default function McpAuthorizeConsent(){
 
  const usable=valid&&!!apiBase;
  const ready=typeof context==='object'&&context!==null?context:null;
- const app=ready?(ready.client.redirectLabel==='Claude'||ready.client.redirectLabel==='ChatGPT'?ready.client.redirectLabel:'an app on this computer'):'the app';
+ const app=ready?(['Claude','ChatGPT','Muse'].includes(ready.client.redirectLabel)?ready.client.redirectLabel:'an app on this computer'):'the app';
  const canOrganize=!!ready&&ready.scope.options.includes('read_write');
  return <div className="lp rg dl mc">
   <header className="lp-header">
@@ -119,7 +119,7 @@ export default function McpAuthorizeConsent(){
        </label>
        {canOrganize&&<label className={grant==='read_write'?'is-picked':''}>
         <input type="radio" name="grant" value="read_write" checked={grant==='read_write'} disabled={sending} onChange={()=>setGrant('read_write')}/>
-        <span><strong>Read and organize</strong><small>Also rename, create packs and folders, set song details, make share links and ask 1CE Desktop to export and upload your projects.</small></span>
+        <span><strong>Read and organize</strong><small>Also rename, create packs and folders, set song details, make share links, get the MP3 of your beats and ask 1CE Desktop to export and upload your projects.</small></span>
        </label>}
       </fieldset>
      </>}

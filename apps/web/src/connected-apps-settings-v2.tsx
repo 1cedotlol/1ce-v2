@@ -4,7 +4,7 @@ import {ApiError,apiBase,apiFetch} from './api-client-v2';
 // The list, row and confirm styles are shared with Settings > API keys.
 import './api-keys-settings-v2.css';
 
-// Settings > Connected apps (T168): AI apps (Claude, ChatGPT) connected to this
+// Settings > Connected apps (T168): AI apps (Claude, ChatGPT, Muse) connected to this
 // library over MCP, what they changed recently, and how to connect one.
 // Disconnecting ends the app's access at once. Managed here only, with the web session.
 export type ConnectedAppV2={id:string;appName:string;scope:'read'|'read_write';createdAt:string;lastUsedAt:string};
@@ -55,7 +55,7 @@ export default function ConnectedAppsSettingsV2({onBack}:{onBack:()=>void}){
  return <section className="onece-account-card onece-api-keys" aria-label="Connected apps">
   <header className="onece-trash-heading">
    <button type="button" onClick={onBack} className="onece-trash-back" aria-label="Back to Settings"><ArrowLeft size={17}/></button>
-   <div><h2><Plug size={16} aria-hidden="true"/> Connected apps</h2><p>AI apps like Claude and ChatGPT that can use your library.</p></div>
+   <div><h2><Plug size={16} aria-hidden="true"/> Connected apps</h2><p>AI apps like Claude, ChatGPT and Muse that can use your library.</p></div>
   </header>
   {error&&<p className="onece-account-error onece-api-keys-error" role="alert">{error}</p>}
   {!apps&&!error&&<p className="onece-api-keys-muted" role="status">Loading your connected apps…</p>}
@@ -84,6 +84,7 @@ export default function ConnectedAppsSettingsV2({onBack}:{onBack:()=>void}){
   <ul className="onece-api-keys-muted onece-connected-apps-steps">
    <li><strong>Claude:</strong> Settings › Connectors › Add custom connector.</li>
    <li><strong>ChatGPT:</strong> Settings › Apps &amp; Connectors › Create (needs Developer mode).</li>
+   <li><strong>Muse:</strong> Ask in the chat for a custom connector with this address, then press Connect.</li>
    <li>Apps can't publish, delete or empty Trash.</li>
   </ul>
   {apps&&<>

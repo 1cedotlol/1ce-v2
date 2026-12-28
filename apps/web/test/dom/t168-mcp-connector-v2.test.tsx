@@ -1,4 +1,4 @@
-// T168: the page where a person connects Claude or ChatGPT to 1CE (MCP OAuth consent)
+// T168: the page where a person connects Claude, ChatGPT or Muse to 1CE (MCP OAuth consent)
 // and Settings > Connected apps, in happy-dom; a fetch stub answers the API.
 import React from 'react';
 import {afterEach,describe,expect,it,vi} from 'vitest';
@@ -65,6 +65,13 @@ describe('Connect an app (MCP consent)',()=>{
   expect(await screen.findByText('owner@example.test')).toBeTruthy();
   expect(screen.queryByRole('radio',{name:/Read and organize/})).toBeNull();
   expect(screen.getByText('Totally Claude',{exact:false})).toBeTruthy();
+ });
+
+ it('names Muse, and says that Read and organize gives the MP3s',async()=>{
+  consentApi({ctx:()=>reply({...context(undefined,'Muse'),client:{name:'Muse',redirectHost:'agent.meta.ai',redirectLabel:'Muse'}})});
+  openConsent();
+  expect(await screen.findByRole('heading',{name:'Connect Muse'})).toBeTruthy();
+  expect(screen.getByRole('radio',{name:/get the MP3 of your beats/})).toBeTruthy();
  });
 
  it('Cancel sends no permission, works signed out, and Sign in shows until the session is back',async()=>{

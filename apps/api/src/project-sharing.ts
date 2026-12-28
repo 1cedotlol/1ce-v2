@@ -298,7 +298,7 @@ async function sendAttachment(res:ServerResponse,file:{name:string;type:string;s
  catch(error){if((error as {code?:unknown}|null)?.code!=='ERR_STREAM_PREMATURE_CLOSE')logFailure('Download stopped:',error);}
 }
 /** Streams an authorized track as an MP3 attachment, never the owner's WAV (T206). */
-async function sendTrack(res:ServerResponse,storage:LinkStorageV2,file:AudioFileV2,title:string):Promise<void>{
+export async function sendTrack(res:ServerResponse,storage:LinkStorageV2,file:AudioFileV2,title:string):Promise<void>{
  const body=await readObject(storage,file.object_key);
  if(!body){send(res,503,{error:'Storage unavailable'});return;}
  await sendAttachment(res,{name:safeFileName(title,'mp3'),type:file.content_type,size:file.byte_size},body);

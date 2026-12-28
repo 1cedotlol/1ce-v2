@@ -1,4 +1,4 @@
-// T168 1CE MCP connector (Claude, ChatGPT): OAuth discovery, dynamic client
+// T168 1CE MCP connector (Claude, ChatGPT, Muse): OAuth discovery, dynamic client
 // registration, the consent decision, PKCE code exchange, rotating refresh
 // tokens, revoke, the MCP tools and Settings > Connected apps. The real compiled
 // API over HTTP on a disposable PostgreSQL.
@@ -7,8 +7,10 @@
 import assert from 'node:assert/strict';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {readFileSync,readdirSync} from 'node:fs';
+import {Readable} from 'node:stream';
 import {fileURLToPath} from 'node:url';
 import {dirname,resolve} from 'node:path';
+import {S3Client} from '@aws-sdk/client-s3';
 import pg from 'pg';
 
 const local=process.env.T168_LOCAL_DATABASE_URL;
@@ -305,7 +307,7 @@ eq((await call('GET','/auth/me',{bearer:reader.access})).status,401);
 // ---------- MCP server: Read and organize ----------
 const organizer=await connect(alice,{client:gpt,redirect:CHATGPT,scope:'read_write',secret:gptSecret});
 const allTools=(await rpc(organizer.access,'tools/list')).json.result.tools.map(item=>item.name);
-eq(allTools.length,19);ok(allTools.every(name=>!/publish|delete|trash/.test(name)),'connectors never publish, delete or touch Trash');
+eq(allTools.length,20);ok(allTools.every(name=>!/publish|delete|trash/.test(name)),'connectors never publish, delete or touch Trash');
 ok(allTools.includes('export_and_upload')&&allTools.includes('cancel_desktop_job'));
 const renamed=await tool(organizer.access,'rename_item',{kind:'beat',id:nightDrive,title:'Night Drive v2'});
 eq(renamed.isError,undefined);
@@ -332,6 +334,10 @@ eq((await db.query('SELECT artist_name FROM library_beats WHERE id=$1',[vocals])
 eq((await tool(organizer.access,'set_song_details',{id:vocals})).isError,true);
 const link=data(await tool(organizer.access,'create_share_link',{kind:'beat',id:nightDrive}));
 ok(new RegExp('^'+WEB+'/shared/[A-Za-z0-9_-]{43}$').test(link.url));
+same([link.created,link.passwordProtected,link.downloads,link.downloadAccess],[true,false,'all','free']);
+// T215: asking again returns the link the app already made, not one more.
+const sameLink=data(await tool(organizer.access,'create_share_link',{kind:'beat',id:nightDrive}));
+eq(sameLink.url,link.url);eq(sameLink.created,false);
 eq((await db.query('SELECT count(*)::int AS n FROM v2_project_share_links WHERE owner_id=$1 AND project_id=$2',[alice.id,nightDrive])).rows[0].n,1);
 eq((await tool(organizer.access,'create_share_link',{kind:'beat',id:bobBeat})).isError,true);
 
@@ -356,6 +362,101 @@ same((await call('DELETE','/api/account/mcp-connections/'+organizerId,web(alice)
 eq((await rpc(organizer.access,'tools/list')).status,401);
 eq((await call('POST','/oauth/token',{form:{grant_type:'refresh_token',refresh_token:organizer.refresh,client_id:gpt,client_secret:gptSecret}})).json.error,'invalid_grant');
 ok((await call('GET','/api/account/mcp-connections',web(alice))).json.activity.some(item=>item.tool==='disconnect'&&item.appName==='ChatGPT'));
+
+// ---------- T215: Muse sends beats by e-mail ----------
+const MUSE='https://agent.meta.ai/api/hatch/oauth/callback';
+eq((await call('POST','/register',{body:{client_name:'Muse',redirect_uris:['https://agent.meta.ai.evil.example/api/hatch/oauth/callback']}})).json.error,'invalid_redirect_uri');
+const museReg=await call('POST','/register',{body:{client_name:'Muse',redirect_uris:[MUSE],token_endpoint_auth_method:'none'}});
+eq(museReg.status,201);
+const muse=museReg.json.client_id,mail=await connect(alice,{client:muse,redirect:MUSE,scope:'read_write'});
+// It lists what the owner has; nothing gets a link until the owner names it.
+const links=async(owner=alice.id)=>(await db.query('SELECT count(*)::int AS n FROM v2_project_share_links WHERE owner_id=$1',[owner])).rows[0].n;
+const linksBefore=await links();
+ok(data(await tool(mail.access,'list_library',{kind:'packs'})).packs.some(item=>item.id===summerPack));
+eq(data(await tool(mail.access,'list_pack_tracks',{packId:summerPack})).tracks.length,2);
+eq(await links(),linksBefore);
+// The pack link carries the access the owner set in 1CE, and is the same for every app.
+await db.query(`INSERT INTO v2_project_share_settings(owner_id,kind,project_id,link_active,password_hash,downloads,download_access) VALUES($1,'pack',$2,true,$3,'none','free')`,[alice.id,summerPack,'not-a-real-hash']);
+const packLink=data(await tool(mail.access,'create_share_link',{kind:'pack',id:summerPack}));
+same([packLink.created,packLink.passwordProtected,packLink.downloads],[true,true,'none']);
+eq(data(await tool(mail.access,'create_share_link',{kind:'pack',id:summerPack})).url,packLink.url);
+eq(await links(),linksBefore+1,'only the pack that was named has a new link');
+eq(data(await tool(mail.access,'create_share_link',{kind:'beat',id:nightDrive})).url,link.url);
+const opened=await call('GET','/api/public/shared/'+packLink.token);
+eq(opened.status,401);eq(opened.json.passwordRequired,true,'the password of the pack still holds');
+// A link the owner turned off stays off.
+await db.query("UPDATE v2_project_share_settings SET link_active=false WHERE owner_id=$1 AND project_id=$2",[alice.id,summerPack]);
+const off=await tool(mail.access,'create_share_link',{kind:'pack',id:summerPack});
+eq(off.isError,true);ok(/turned off in 1CE/.test(off.content[0].text));ok(!JSON.stringify(off).includes(packLink.token));
+eq((await db.query('SELECT link_active FROM v2_project_share_settings WHERE owner_id=$1 AND project_id=$2',[alice.id,summerPack])).rows[0].link_active,false);
+
+// The MP3 of each beat, as a file. R2 is in memory.
+const store=new Map(),held=new Map();
+S3Client.prototype.send=async command=>{
+ const {Key,Range}=command.input;
+ if(held.has(Key))await held.get(Key);
+ if(command.constructor.name!=='GetObjectCommand'||!store.has(Key))throw Error('NoSuchKey');
+ const range=/^bytes=(\d+)-(\d+)$/.exec(Range||'');
+ return {Body:Readable.from([range?store.get(Key).subarray(Number(range[1]),Number(range[2])+1):store.get(Key)])};
+};
+async function stocked(owner,title,{ext='mp3',size,copy}={}){
+ const id=await beat(owner,title),key=`users/${owner}/t215/${randomUUID()}.${ext}`,bytes=Buffer.from(ext+' of '+title);
+ store.set(key,bytes);
+ const fileId=(await db.query(`UPDATE library_files SET object_key=$2,content_type=$3,byte_size=$4 WHERE id=(SELECT audio_file_id FROM library_beats WHERE id=$1) RETURNING id`,
+  [id,key,ext==='mp3'?'audio/mpeg':'audio/wav',size??bytes.length])).rows[0].id;
+ if(copy){
+  store.set(key+'.mp3',Buffer.from(copy));
+  await db.query('INSERT INTO library_public_mp3s(audio_file_id,user_id,object_key,byte_size) VALUES($1,$2,$3,$4)',[fileId,owner,key+'.mp3',copy.length]);
+ }
+ return {id,key};
+}
+const smoke=await stocked(alice.id,'Smoke'),wave=await stocked(alice.id,'Wave',{ext:'wav',copy:'mp3 copy of Wave'});
+const heavy=await stocked(alice.id,'Heavy',{size:9_000_000}),heavier=await stocked(alice.id,'Heavier',{size:9_000_000});
+const slow=await stocked(alice.id,'Slow',{ext:'wav'}),bobMp3=await stocked(bob.id,'Bob Only');
+const mailPack=await pack(alice.id,'Mail Pack',[smoke.id,wave.id]);
+const mp3s=(projects,access=mail.access)=>tool(access,'get_mp3_files',{projects});
+const noStorage=await mp3s([{kind:'beat',id:smoke.id}]);
+eq(noStorage.isError,true);ok(/not available now/.test(noStorage.content[0].text));
+Object.assign(process.env,{R2_ACCOUNT_ID:'t168-fake-account',R2_ACCESS_KEY_ID:'t168-fake-key',R2_SECRET_ACCESS_KEY:'t168-fake-secret',R2_BUCKET_NAME:'t168-in-memory'});
+const linksNow=await links(),got=data(await mp3s([{kind:'pack',id:mailPack},{kind:'beat',id:smoke.id}]));
+eq(got.status,'ready');same(got.files.map(item=>[item.beatId,item.fileName,item.contentType,item.bytes]),
+ [[smoke.id,'Smoke.mp3','audio/mpeg',12],[wave.id,'Wave.mp3','audio/mpeg',16]]);
+eq(got.totalBytes,28);same(got.withoutAudio,[]);ok(Date.parse(got.expiresAt)-Date.now()<=3_600_000);
+ok(!/users\/|\.wav|drive\.google/i.test(JSON.stringify(got)),'no storage key, WAV or Drive address');
+const pathOf=file=>{ok(file.downloadUrl.startsWith(base+'/mcp/mp3/'));return file.downloadUrl.slice(base.length);};
+const smokeUrl=pathOf(got.files[0]),waveUrl=pathOf(got.files[1]);
+const smokeFile=await call('GET',smokeUrl);
+eq(smokeFile.status,200);eq(smokeFile.text,'mp3 of Smoke');eq(smokeFile.headers.get('content-type'),'audio/mpeg');ok(/Smoke\.mp3/.test(smokeFile.headers.get('content-disposition')));
+eq((await call('GET',waveUrl)).text,'mp3 copy of Wave','a WAV beat gives its MP3 copy, never the WAV');
+eq(await links(),linksNow,'getting files shares nothing');
+// Only what fits in one e-mail, so Gmail never moves it to Drive.
+const tooBig=await mp3s([{kind:'beat',id:heavy.id},{kind:'beat',id:heavier.id}]);
+eq(tooBig.isError,true);ok(/Too big for one e-mail.*"Heavy" 9\.0 MB, "Heavier" 9\.0 MB/.test(tooBig.content[0].text));
+eq(data(await mp3s([{kind:'beat',id:heavy.id}])).files.length,1);
+// The MP3 of a WAV beat still being made: the app asks again.
+let release;held.set(slow.key,new Promise(done=>{release=done;}));
+const preparing=data(await mp3s([{kind:'beat',id:smoke.id},{kind:'beat',id:slow.id}]));
+same([preparing.status,preparing.ready,preparing.total],['preparing',1,2]);eq(preparing.files,undefined);
+store.delete(slow.key);release();held.clear();
+const failed=await mp3s([{kind:'beat',id:slow.id}]);
+eq(failed.isError,true);ok(/could not become an MP3 now/.test(failed.content[0].text));
+// Another account's beat, a Read only app, a wrong list and a broken address give nothing.
+eq((await mp3s([{kind:'beat',id:bobMp3.id}])).isError,true);
+eq((await mp3s([])).isError,true);
+eq((await mp3s(Array.from({length:21},()=>({kind:'beat',id:randomUUID()})))).isError,true);
+ok(/read-only/.test((await mp3s([{kind:'beat',id:smoke.id}],reader.access)).content[0].text));
+eq((await call('GET','/mcp/mp3/not-an-address')).status,404);
+eq((await call('GET',smokeUrl.slice(0,-4)+(smokeUrl.endsWith('AAAA')?'BBBB':'AAAA'))).status,404);
+eq((await call('POST',smokeUrl,{body:{}})).status,405);
+const museSettings=(await call('GET','/api/account/mcp-connections',web(alice))).json;
+ok(museSettings.activity.some(item=>item.appName==='Muse'&&item.tool==='get_mp3_files'&&item.itemCount===2));
+eq(museSettings.activity.filter(item=>item.appName==='Muse'&&item.tool==='create_share_link').length,1);
+// A beat in Trash, then a disconnected app: the address stops at once.
+await db.query('UPDATE library_beats SET deleted_at=now() WHERE id=$1',[wave.id]);
+eq((await call('GET',waveUrl)).status,404);
+eq((await call('DELETE','/api/account/mcp-connections/'+museSettings.connections.find(item=>item.appName==='Muse').id,web(alice))).status,200);
+eq((await call('GET',smokeUrl)).status,404);
+for(const name of ['R2_ACCOUNT_ID','R2_ACCESS_KEY_ID','R2_SECRET_ACCESS_KEY','R2_BUCKET_NAME'])delete process.env[name];
 
 // ---------- T169: 1CE Desktop hidden export and upload ----------
 async function desktop(user,device){
@@ -543,4 +644,4 @@ ok(!seen.join('\n').includes(alice.token),'the web session never appears in a re
 
 apiServer.close();apiServer.closeAllConnections();await apiPool.end();await db.end();
 console.log('T168 MCP connector ok: '+checks+' checks (discovery, registration, consent, PKCE exchange, read and organize tools, '+
- 'published guard, activity, Connected apps, 1CE Desktop export requests, Pitch share links and opens, refresh rotation and reuse, revoke, expiry, beta access, hashed storage)');
+ 'published guard, activity, Connected apps, MP3 files for e-mail, 1CE Desktop export requests, Pitch share links and opens, refresh rotation and reuse, revoke, expiry, beta access, hashed storage)');
