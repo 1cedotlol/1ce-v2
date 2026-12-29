@@ -3,7 +3,7 @@
 // function. Do not move those security gates into this module or expose these
 // routes publicly.
 import {GetObjectCommand} from '@aws-sdk/client-s3';
-import {isR2ReadableBody} from './r2-body.js';
+import {isR2ReadableBody,sendR2Body} from './r2-body.js';
 import {resolveAuthorizedMediaFile} from './project-media.js';
 import {streamAuthorizedAudio} from './audio-stream.js';
 import type {IncomingMessage,ServerResponse} from 'node:http';
@@ -36,8 +36,7 @@ export async function handlePrivateLibraryStream(
   const object=await s3.send(new GetObjectCommand({Bucket:bucket,Key:file.object_key}));
   if(!isR2ReadableBody(object.Body)){send(res,503,{error:'Storage unavailable'});return true;}
   res.writeHead(200,{'Content-Type':file.content_type,'Cache-Control':'private, max-age=300','X-Content-Type-Options':'nosniff'});
-  for await(const chunk of object.Body)res.write(chunk);
-  res.end();return true;
+  await sendR2Body(res,object.Body);return true;
  }
  return false;
 }

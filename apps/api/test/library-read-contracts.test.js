@@ -3,7 +3,7 @@
 // uploads, mutations, signed URLs or production users are involved.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Readable} from 'node:stream';
+import {Readable,Writable} from 'node:stream';
 import {handleLibraryFiles} from '../dist/library-files.js';
 
 const ownerA=42,ownerB=99;
@@ -84,12 +84,10 @@ function fixture(){
   const request=Readable.from([]);
   request.method=method;
   request.headers=range?{range}:{};
-  const response={
+  const response=Object.assign(new Writable({write(chunk,_encoding,done){this.parts.push(Buffer.from(chunk));done();}}),{
    status:0,headers:{},parts:[],
-   writeHead(code,headers={}){this.status=code;this.headers=headers;},
-   write(chunk){this.parts.push(Buffer.from(chunk));},
-   end(chunk){if(chunk)this.parts.push(Buffer.from(chunk));}
-  };
+   writeHead(code,headers={}){this.status=code;this.headers=headers;}
+  });
   const handled=await handleLibraryFiles(request,response,path,db,async()=>viewer===null?null:{id:viewer},{
    storageFactory:()=>({s3,bucket:'unit-test-only'})
   });

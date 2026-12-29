@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Readable} from 'node:stream';
+import {Readable,Writable} from 'node:stream';
 import {audioRange,streamAuthorizedAudio} from '../dist/audio-stream.js';
 
 test('byte ranges preserve full, partial, suffix and open-ended audio streams',()=>{
@@ -17,7 +17,7 @@ test('R2 receives only the authorized object key and requested range',async()=>{
  const calls=[];
  const s3={async send(command){calls.push(command.input);return {Body:Readable.from([Buffer.from('12345')])};}};
  const headers={};let status,body='';
- const res={writeHead(s,h){status=s;Object.assign(headers,h)},write(chunk){body+=chunk.toString()},end(){}};
+ const res=Object.assign(new Writable({write(chunk,_encoding,done){body+=chunk.toString();done();}}),{writeHead(s,h){status=s;Object.assign(headers,h)}});
  await streamAuthorizedAudio({headers:{range:'bytes=3-7'}},res,{
   s3,bucket:'private-v2-test',file:{object_key:'users/1/assets/audio/fake',byte_size:100,content_type:'audio/mpeg'}
  });

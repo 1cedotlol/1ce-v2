@@ -1,4 +1,5 @@
 // 1CE v2 profile identity. Private R2 avatar objects; never reuse v1 account tokens or storage.
+import {isR2ReadableBody,sendR2Body} from './r2-body.js';
 import {randomUUID} from 'node:crypto';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {QueryableV2} from '../../../packages/shared/contracts.js';
@@ -65,9 +66,9 @@ export async function handleProfileIdentity(req:IncomingMessage,res:ServerRespon
   let object;
   try{object=await store.s3.send(new GetObjectCommand({Bucket:store.bucket,Key:key as string}));}
   catch(error){const failure=error as {name?:string;$metadata?:{httpStatusCode?:number}}|null;if(failure?.name==='NoSuchKey'||failure?.name==='NotFound'||failure?.$metadata?.httpStatusCode===404){send(res,404,{error:'Avatar not found'});return true;}throw error;}
+  if(!isR2ReadableBody(object.Body)){send(res,503,{error:'Storage unavailable'});return true;}
   res.writeHead(200,{'Content-Type':type,'Cache-Control':'public, no-store','X-Content-Type-Options':'nosniff'});
-  for await(const chunk of (object.Body as AsyncIterable<Uint8Array>))res.write(chunk);
-  res.end();return true;
+  await sendR2Body(res,object.Body);return true;
  }
  if(pathname==='/auth/me'&&req.method==='PATCH'){
   const user=await currentUser(req);

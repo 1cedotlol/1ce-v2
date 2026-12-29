@@ -44,6 +44,11 @@ type AccountV2={id:number;email:string;name:string|null;picture:string|null;user
 type GoogleConfigV2={clientId:string|undefined;clientSecret:string|undefined;redirectUri:string|undefined};
 const scrypt=promisify(scryptCallback) as (password:string,salt:Buffer,size:number,options:{N:number;r:number;p:number})=>Promise<Buffer>;
 const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==='true'?{rejectUnauthorized:true}:undefined});
+// Postgres can close a connection at any time (restart, maintenance). Without a
+// listener that event would stop the process. The query that was using the
+// connection still fails, and the pool opens a new connection for the next one.
+pool.on('connect',client=>{client.on('error',err=>console.error('v2 database connection lost',redactSensitiveLogText(String(err?.message||''))));});
+pool.on('error',()=>{}); // An idle connection: logged by the listener above.
 const origin=process.env.WEB_ORIGIN || 'http://localhost:5173';
 const cookieName='onece_v2_session';
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
@@ -119,6 +124,8 @@ async function linkGoogleUser(client:PoolClient,profile:VerifiedGoogleV2):Promis
 }
 
 const server=createServer(async(req,res)=>{
+ try{
+ if(!URL.canParse(req.url||'','http://localhost'))return json(res,400,{error:'Invalid request'});
  const pathname=new URL(req.url!,'http://localhost').pathname;
  // The admin panel (its own site, ADMIN_ORIGIN) may call /api/admin/* only; every
  // other route keeps answering the web app alone.
@@ -138,7 +145,6 @@ const server=createServer(async(req,res)=>{
  // Meta/TikTok server calls (no cookie) and the public /send portal (web Origin).
  if(!allowed&&!['GET','HEAD','OPTIONS'].includes(req.method||'GET')&&parseCookies(req.headers.cookie)[cookieName])
   return json(res,403,{error:'Origin not allowed'});
- try{
   // T168: MCP connector (Claude, ChatGPT). OAuth discovery/consent/token routes
   // and POST /mcp authenticate with their own mcp_ tokens (mcp-oauth.ts, mcp-server.ts).
   if(await handleMcpOAuthV2(req,res,pathname,pool,origin,sessionUser))return;
@@ -299,7 +305,10 @@ const server=createServer(async(req,res)=>{
    return json(res,200,{user:{id:user.id,email:user.email,name:user.name,picture:user.picture}},{'Set-Cookie':cookie(token,604800)});
   }
   return json(res,404,{error:'Not found'});
- }catch(err){console.error('v2 api error',redactSensitiveLogText(String((err as Error)?.message||'')));return json(res,500,{error:'Service unavailable'});}
+ }catch(err){console.error('v2 api error',redactSensitiveLogText(String((err as Error)?.message||'')));
+  // A reply that already started cannot become an error: only its connection ends.
+  if(res.headersSent){res.destroy();return;}
+  return json(res,500,{error:'Service unavailable'});}
 });
 // Importing the router in isolated tests must not bind a live port. Direct
 // "node src/server.js" / Railway starts exactly as before.
