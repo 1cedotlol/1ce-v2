@@ -33,6 +33,8 @@ test('T131 images are local WebP, sized and lazy below the fold',()=>{
  assert.doesNotMatch(landing,/dangerouslySetInnerHTML|<script/);
  assert.match(landing,/srcSet=\{screen\.sizes/);
  assert.match(landing,/loading="lazy" decoding="async"/);
+ // Captures and discs carry a version, so a new picture never shows the cached old one (T187).
+ assert.equal(landing.split('.webp${ART}').length-1,3);
  const small=[...pairs(landing,'heroDiscs').map(([file])=>`disc-${file}`),...pairs(landing,'stripCovers').map(([file])=>`cover-${file}`)];
  assert.equal(small.length,18);
  for(const name of small){const file=publicFile(`/landing/${name}.webp`);assert.ok(existsSync(file),name);assert.ok(statSync(file).size<40_000,name)}
