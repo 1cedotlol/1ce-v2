@@ -11,7 +11,6 @@
 //                 https://1ce.lol/d/:token/:beatId in an e-mail opens the first one (T205)
 // App and public profile:  /api/public/download/:ownerId/:kind/:projectId/:beatId  (session or nobody: one MP3, T208)
 import {randomBytes,createHash,scrypt as scryptCallback,timingSafeEqual} from 'node:crypto';
-import {pipeline} from 'node:stream/promises';
 import {promisify} from 'node:util';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {S3Client,GetObjectCommand} from '@aws-sdk/client-s3';
@@ -19,7 +18,7 @@ import type {ProjectKindV2,QueryableV2} from '../../../packages/shared/contracts
 import {betaRequestNotificationsV2} from './beta-invites.js';
 import {rateLimitExceeded,rateLimitWouldExceed} from './api-rate-limits.js';
 import {resolveAuthorizedMediaFile,resolvePlayableProject} from './project-media.js';
-import {isR2ReadableBody,type R2ReadableBody} from './r2-body.js';
+import {isR2ReadableBody,sendR2Body,type R2ReadableBody} from './r2-body.js';
 import {sendJson as send,readJsonObject} from './http.js';
 import {r2Storage} from './storage.js';
 import {publicMp3,sendMp3Unavailable} from './public-audio.js';
@@ -294,8 +293,8 @@ async function sendAttachment(res:ServerResponse,file:{name:string;type:string;s
  res.writeHead(200,{'Content-Type':file.type,'Content-Length':String(file.size),
   'Content-Disposition':"attachment; filename=\""+file.name.replace(/[^\x20-\x7e]/g,'_')+"\"; filename*=UTF-8''"+encodeURIComponent(file.name),
   'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
- try{await pipeline(body,res);}
- catch(error){if((error as {code?:unknown}|null)?.code!=='ERR_STREAM_PREMATURE_CLOSE')logFailure('Download stopped:',error);}
+ try{await sendR2Body(res,body);}
+ catch(error){logFailure('Download stopped:',error);}
 }
 /** Streams an authorized track as an MP3 attachment, never the owner's WAV (T206). */
 export async function sendTrack(res:ServerResponse,storage:LinkStorageV2,file:AudioFileV2,title:string):Promise<void>{
@@ -405,10 +404,20 @@ async function linkDownload(req:IncomingMessage,res:ServerResponse,pool:TxPoolV2
   await record(one);
   return sendTrack(res,r2,mp3s[0],one.title);
  }
+ // The first read of each track sends nothing (zip-stream.ts), so leaving has to close it here.
+ let reading:R2ReadableBody|null=null;
+ const stopReading=()=>{reading?.destroy?.();};
+ res.once('close',stopReading);
  const digits=Math.max(2,String(beats.length).length);
  const entries=beats.map((beat,index)=>({
   name:String(index+1).padStart(digits,'0')+' '+safeFileName(beat.title,'mp3'),size:Number(mp3s[index].byte_size),
-  open:async()=>{const body=await readObject(r2,mp3s[index].object_key);if(!body)throw Error('Storage unavailable');return body;},
+  open:async()=>{
+   const body=await readObject(r2,mp3s[index].object_key);
+   if(!body)throw Error('Storage unavailable');
+   reading=body;
+   if(res.destroyed)stopReading();
+   return body;
+  },
   // Only the tracks that went out count when the download stops halfway.
   sent:()=>record(beat).catch(error=>logFailure('Download was not recorded:',error))
  }));
