@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Readable} from 'node:stream';
+import {Readable,Writable} from 'node:stream';
 import {normalizeUsername,detectAvatar,handleProfileIdentity} from '../dist/profile-identity.js';
 
 const png=Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0,0,0,0,0]);
@@ -9,10 +9,8 @@ function request(method,body=Buffer.alloc(0),headers={}){
  req.method=method;req.headers=headers;return req;
 }
 function response(){
- const result={status:0,headers:{},chunks:[]};
+ const result=Object.assign(new Writable({write(chunk,_encoding,done){result.chunks.push(Buffer.from(chunk));done();}}),{status:0,headers:{},chunks:[]});
  result.writeHead=(status,headers={})=>{result.status=status;result.headers=headers;};
- result.write=chunk=>{result.chunks.push(Buffer.from(chunk));};
- result.end=chunk=>{if(chunk)result.chunks.push(Buffer.from(chunk));};
  result.json=()=>JSON.parse(Buffer.concat(result.chunks).toString('utf8'));
  result.bytes=()=>Buffer.concat(result.chunks);
  return result;

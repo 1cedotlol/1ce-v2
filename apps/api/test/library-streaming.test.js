@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Readable} from 'node:stream';
+import {Readable,Writable} from 'node:stream';
 import {handleLibraryFiles} from '../dist/library-files.js';
 
 const bytes=Buffer.from('verified-media-bytes');
@@ -43,14 +43,14 @@ function fixture({user={id:7},owned=true,storageConfigured=true,bodyMode='readab
  const invoke=async(path,{requestUser=user,range,method='GET'}={})=>{
   const req=Readable.from([]);
   req.method=method;req.headers=range?{range}:{};
-  const response={status:0,headers:{},chunks:[],writeHead(status,headers){this.status=status;this.headers=headers;},write(chunk){this.chunks.push(Buffer.from(chunk));},end(payload){if(payload!==undefined)this.chunks.push(Buffer.from(payload));}};
+  const response=Object.assign(new Writable({write(chunk,_encoding,done){this.chunks.push(Buffer.from(chunk));done();}}),{status:0,headers:{},chunks:[],writeHead(status,headers){this.status=status;this.headers=headers;}});
   let handled=false,error=null;
   try{
    handled=await handleLibraryFiles(req,response,path,db,async()=>requestUser,{
     storageFactory:()=>({s3:storageConfigured?s3:null,bucket:'private-test'})
    });
   }catch(err){error=err;}
-  return {handled,error,status:response.status,headers:response.headers,body:Buffer.concat(response.chunks)};
+  return {handled,error,finished:response.writableFinished,status:response.status,headers:response.headers,body:Buffer.concat(response.chunks)};
  };
  return {invoke,dbCalls,s3Calls};
 }
@@ -155,6 +155,7 @@ test('partial R2 stream interruption keeps the partial body and never ends clean
  assert.match(out.error.message,/R2 stream interrupted/);
  assert.equal(out.status,200);
  assert.deepEqual(out.body,bytes.subarray(0,1));
+ assert.equal(out.finished,false);
 });
 
 test('non-numeric streaming IDs fall through to the generic 404 fallback',async()=>{

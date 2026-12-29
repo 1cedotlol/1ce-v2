@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Readable} from 'node:stream';
+import {Readable,Writable} from 'node:stream';
 import {handleLibraryFiles} from '../dist/library-files.js';
 const blob=Buffer.from('PK-test-zip');
 
@@ -27,7 +27,7 @@ function fixture({user={id:7},owned=true}={}){
  const invoke=async(path,requestUser=user,range)=>{
   const req=Readable.from([]);
   req.method='GET';req.headers=range?{range}:{};
-  const response={status:0,headers:{},bytes:[],writeHead(status,headers){this.status=status;this.headers=headers;},write(bytes){this.bytes.push(Buffer.from(bytes));},end(payload){if(payload)this.bytes.push(Buffer.from(payload));}};
+  const response=Object.assign(new Writable({write(chunk,_encoding,done){this.bytes.push(Buffer.from(chunk));done();}}),{status:0,headers:{},bytes:[],writeHead(status,headers){this.status=status;this.headers=headers;}});
   const handled=await handleLibraryFiles(req,response,path,db,async()=>requestUser,{storageFactory:()=>({s3,bucket:'private-test'})});
   return {handled,status:response.status,headers:response.headers,bytes:Buffer.concat(response.bytes)};
  };

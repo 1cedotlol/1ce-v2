@@ -1,6 +1,7 @@
 // Shared 1CE v2 audio byte-range delivery. R2 stays private; callers authorize
 // the original linked file BEFORE invoking this function.
 import {GetObjectCommand} from '@aws-sdk/client-s3';
+import {isR2ReadableBody,sendR2Body} from './r2-body.js';
 
 type AudioRange={status:200|206;start:number;end:number};
 type AudioFile={
@@ -9,10 +10,8 @@ type AudioFile={
  object_key:string;
 };
 type AudioRequest={headers:{range?:string}};
-type AudioResponse={
- writeHead(status:number,headers:Record<string,string|number>):void;
- write(chunk:Uint8Array):unknown;
- end():void;
+type AudioResponse=NodeJS.WritableStream&{
+ writeHead(status:number,headers:Record<string,string|number>):unknown;
 };
 type StorageReader={
  send(command:GetObjectCommand):Promise<{Body?:AsyncIterable<Uint8Array>}>;
@@ -44,6 +43,7 @@ export async function streamAuthorizedAudio(req:AudioRequest,res:AudioResponse,{
  }
  const {status,start,end}=range;
  const object=await s3.send(new GetObjectCommand({Bucket:bucket,Key:file.object_key,...(status===206?{Range:'bytes='+start+'-'+end}:{})}));
+ if(!isR2ReadableBody(object.Body))throw Error('Storage did not provide a readable body');
  res.writeHead(status,{
   'Content-Type':file.content_type,
   'Content-Length':end-start+1,
@@ -52,6 +52,5 @@ export async function streamAuthorizedAudio(req:AudioRequest,res:AudioResponse,{
   'X-Content-Type-Options':'nosniff',
   ...(status===206?{'Content-Range':'bytes '+start+'-'+end+'/'+file.byte_size}:{})
  });
- for await(const chunk of object.Body!)res.write(chunk);
- res.end();
+ await sendR2Body(res,object.Body);
 }

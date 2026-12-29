@@ -5,7 +5,7 @@ import {GetObjectCommand} from '@aws-sdk/client-s3';
 import {resolveAuthorizedMediaFile,resolvePlayableProject} from './project-media.js';
 import {streamAuthorizedAudio} from './audio-stream.js';
 import {readProfileLinksV2} from './profile-links.js';
-import {isR2ReadableBody} from './r2-body.js';
+import {isR2ReadableBody,sendR2Body} from './r2-body.js';
 import {appDownloadsV2,downloadableTracksV2,recordShareOpenV2,resolveShareTokenV2,type ShareAccessV2} from './project-sharing.js';
 import {shareRecipientV2} from './share-listens.js';
 import {deleteOwnShareContactV2} from './share-download-access.js';
@@ -115,8 +115,7 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
   const obj=await s3.send(new GetObjectCommand({Bucket:cfg.bucket,Key:file.object_key}));
   if(!isR2ReadableBody(obj.Body)){send(res,503,{error:'Storage unavailable'});return true;}
   res.writeHead(200,{'Content-Type':file.content_type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
-  for await(const chunk of obj.Body)res.write(chunk);
-  res.end();return true;
+  await sendR2Body(res,obj.Body);return true;
  }
  // T200: a visitor deletes the name and e-mail they left. No account, and the
  // link may be off or gone: the key itself is the only proof.
@@ -185,8 +184,7 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
   const obj=await s3.send(new GetObjectCommand({Bucket:cfg.bucket,Key:file.object_key}));
   if(!isR2ReadableBody(obj.Body)){send(res,503,{error:'Storage unavailable'});return true;}
   res.writeHead(200,{'Content-Type':file.content_type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
-  for await(const chunk of obj.Body)res.write(chunk);
-  res.end();return true;
+  await sendR2Body(res,obj.Body);return true;
  }
  if(parts.length===4&&parts[2]==='profile'&&req.method==='GET'){
   const slug=parts[3].toLowerCase();
