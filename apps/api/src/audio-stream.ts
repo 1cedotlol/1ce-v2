@@ -1,5 +1,6 @@
 // Shared 1CE v2 audio byte-range delivery. R2 stays private; callers authorize
 // the original linked file BEFORE invoking this function.
+import type {Writable} from 'node:stream';
 import {GetObjectCommand} from '@aws-sdk/client-s3';
 import {isR2ReadableBody,sendR2Body} from './r2-body.js';
 
@@ -10,7 +11,7 @@ type AudioFile={
  object_key:string;
 };
 type AudioRequest={headers:{range?:string}};
-type AudioResponse=NodeJS.WritableStream&{
+type AudioResponse=Writable&{
  writeHead(status:number,headers:Record<string,string|number>):unknown;
 };
 type StorageReader={
