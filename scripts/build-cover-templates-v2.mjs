@@ -50,7 +50,9 @@ const NAMES={
  'edu-cd-contour':'Contour','edu-cd-echo':'Echo','edu-cd-eclipse':'Eclipse','edu-cd-liquid':'Liquid chrome',
  'edu-cd-op-art':'Op art','edu-cd-radar':'Radar','edu-cd-shattered':'Shattered','edu-cd-waveform':'Waveform',
  'edu-pack-cartridge':'Cartridge','edu-pack-cassette':'Cassette','edu-pack-equalizer':'Equalizer','edu-pack-floppy':'Floppy',
- 'edu-pack-parcel':'Parcel','edu-pack-postage':'Postage','edu-pack-sampler':'Sampler','edu-pack-zip-bag':'Zip bag'
+ 'edu-pack-parcel':'Parcel','edu-pack-postage':'Postage','edu-pack-sampler':'Sampler','edu-pack-zip-bag':'Zip bag',
+ // T225: the artist's own artwork
+ 'edu-cd-piropo':'Piropo'
 };
 
 // Sample texts baked into the source previews become fields the component fills

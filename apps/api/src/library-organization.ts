@@ -13,6 +13,7 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {ProjectKindV2,QueryableV2} from '../../../packages/shared/contracts.js';
 import {rateLimitExceeded} from './api-rate-limits.js';
 import {parseCoverStyleV2} from './cover-style.js';
+import {coverStyleAllowedV2,TEMPLATE_NOT_AVAILABLE_V2} from './private-templates.js';
 import {libraryStorageV2} from './library-files.js';
 import {processPendingTrashJobs,publicCopiesSql,retireMedia,unpairWavs} from './trash.js';
 import {sendJson as send,readJsonObject} from './http.js';
@@ -289,6 +290,8 @@ async function collaboratorEdit(req:IncomingMessage,res:ServerResponse,parts:str
  const out=await ownerTx(pool,ownerId,async db=>{
   const allowed=await db.query("SELECT 1 FROM v2_project_collaborators WHERE owner_id=$1 AND kind=$2 AND project_id=$3 AND user_id=$4 AND permission='edit'",[ownerId,kind,id,viewer]);
   if(!allowed.rowCount)return result(404,{error:'Project not found'});
+  // The editor's own access counts, not the owner's.
+  if(!await coverStyleAllowedV2(db,{id:viewer},style,{kind,id,ownerId}))return result(403,TEMPLATE_NOT_AVAILABLE_V2);
   const changed=await db.query('UPDATE '+tableFor(kind)+' SET '+(hasTitle?'title=$1':'cover_style=$1::jsonb')+' WHERE id=$2 AND user_id=$3 AND deleted_at IS NULL RETURNING id,title,cover_style',
    [hasTitle?title:(style?JSON.stringify(style):null),id,ownerId]);
   if(!changed.rowCount)return result(404,{error:'Project not found'});

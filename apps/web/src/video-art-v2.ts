@@ -10,11 +10,18 @@ export const defaultVideoArtV2:VideoArtV2=Object.freeze({template:null,color:'au
 /** Width of the art at scale 1, in % of the 1080 px frame width. */
 export const VIDEO_ART_WIDTH_V2=52;
 
+/** Artist logos drawn in 3D: video editor only, not covers of the library (T225). */
+export type VideoLogoMetaV2={readonly id:string;readonly name:string;
+ /** Width at scale 1, in % of the frame width, and width / height of its box. */
+ readonly width:number;readonly aspect:number};
+export const VIDEO_LOGOS_V2:readonly VideoLogoMetaV2[]=[{id:'piropo-logo',name:'Piropo logo',width:86,aspect:2.4}];
+export const getVideoLogoV2=(id:unknown):VideoLogoMetaV2|null=>VIDEO_LOGOS_V2.find(entry=>entry.id===id)??null;
+
 /** Saved drafts and old states: anything unexpected falls back to "no template". */
 export function normalizeVideoArtV2(input:unknown):VideoArtV2{
  const value=input&&typeof input==='object'&&!Array.isArray(input)?input as Record<string,unknown>:{};
  return {
-  template:isCoverTemplateIdV2(value.template)?value.template:null,
+  template:isCoverTemplateIdV2(value.template)?value.template:getVideoLogoV2(value.template)?.id??null,
   color:isCoverPaletteIdV2(value.color)?value.color:'auto',
   showTitle:typeof value.showTitle==='boolean'?value.showTitle:true
  };

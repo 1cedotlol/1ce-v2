@@ -25,6 +25,7 @@ export const COVER_TEMPLATE_LOADERS_V2:Readonly<Record<string,()=>Promise<{defau
  "edu-cd-meio-tom":()=>import('./cover-templates-v2/edu-cd-meio-tom.ts'),
  "edu-cd-nanquim":()=>import('./cover-templates-v2/edu-cd-nanquim.ts'),
  "edu-cd-op-art":()=>import('./cover-templates-v2/edu-cd-op-art.ts'),
+ "edu-cd-piropo":()=>import('./cover-templates-v2/edu-cd-piropo.ts'),
  "edu-cd-ponto-vermelho":()=>import('./cover-templates-v2/edu-cd-ponto-vermelho.ts'),
  "edu-cd-radar":()=>import('./cover-templates-v2/edu-cd-radar.ts'),
  "edu-cd-shattered":()=>import('./cover-templates-v2/edu-cd-shattered.ts'),

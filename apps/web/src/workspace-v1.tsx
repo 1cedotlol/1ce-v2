@@ -19,6 +19,7 @@ import AccountSettingsV2 from './account-settings-v2';
 import DashboardV2 from './dashboard-v2';
 import {profilePictureV2} from './profile-picture-v2';
 import {isAccountUserV2,type AccountUserV2} from './account-identity-v2';
+import {PrivateTemplatesProviderV2} from './private-templates-v2';
 import {applyThemeV2,clearThemeV2,normalizeThemeV2,storeThemeV2,themeLogoV2,type ThemeIdV2} from './theme-v2';
 import {apiBase,apiFetch,apiRequest} from './api-client-v2';
 type WorkspaceView='library'|'discover'|'upload'|'account'|'dashboard'|'edit-profile'|'profile';
@@ -268,6 +269,8 @@ export default function WorkspaceV2({user,profileId,initialTheme}:{user:AccountU
  const navigate=useNavigate();const location=useLocation();
  const [account,setAccount]=useState<AccountUserV2|null>(user);
  useEffect(()=>setAccount(user),[user?.id]);
+ // Profile and photo updates answer without privateTemplates: keep the last GET /auth/me.
+ const updateAccount=(updated:AccountUserV2)=>setAccount(current=>current?.id===updated.id?{...updated,privateTemplates:updated.privateTemplates??current.privateTemplates}:updated);
  // T134: WorkspaceRoute already resolved the saved theme (server, then the
  // per-account browser copy), so the app never paints the wrong theme first.
  const [theme,setTheme]=useState<ThemeIdV2>(initialTheme);
@@ -378,7 +381,7 @@ export default function WorkspaceV2({user,profileId,initialTheme}:{user:AccountU
  };
  useEffect(()=>{document.title=({library:'Home',discover:'World',upload:'Upload',account:'Settings',dashboard:'Dashboard',profile:'Profile','edit-profile':'Edit Profile'}[view]||'Home')+' — 1CE'},[view]);
  const packDetailVisible=(view==='library'&&homePackVisible)||(view==='profile'&&profilePackVisible);
- return <ProjectCoverCacheProviderV2 viewerId={Number(account?.id)||null}><ProjectFlagsProviderV2 viewerId={Number(account?.id)||null}><ProjectMergeDragProviderV2 viewerId={account?.id}><div className={'onece-workspace-shell'+(view==='library'&&!homePackVisible?' onece-library-view':'')+(packDetailVisible?' onece-pack-scroll-contained':'')+(packDetailVisible&&playerVisible?' onece-pack-player-visible':'')}>
+ return <PrivateTemplatesProviderV2 value={account?.privateTemplates}><ProjectCoverCacheProviderV2 viewerId={Number(account?.id)||null}><ProjectFlagsProviderV2 viewerId={Number(account?.id)||null}><ProjectMergeDragProviderV2 viewerId={account?.id}><div className={'onece-workspace-shell'+(view==='library'&&!homePackVisible?' onece-library-view':'')+(packDetailVisible?' onece-pack-scroll-contained':'')+(packDetailVisible&&playerVisible?' onece-pack-player-visible':'')}>
  <style>{`.onece-library-inactive{position:static!important;padding:0!important;margin:0!important;min-height:0!important;height:0!important;overflow:visible!important}.onece-library-inactive>.beat-profile-content{display:none!important}`}</style>
  {!(view==='library'&&homePackVisible)&&<HeaderV2 view={view} user={account} onNavigate={onNavigate} showBack={showContextBack} onBack={onWorkspaceBack} onOpenNotification={openNotification} logoSrc={themeLogoV2(themePreview??theme)}/>}
  {packDetailVisible&&<div className="v2-pack-header-surface" aria-hidden="true"/>}
@@ -390,7 +393,7 @@ export default function WorkspaceV2({user,profileId,initialTheme}:{user:AccountU
   onIdentityUpdated={updated=>{
    if(!isAccountUserV2(updated))return;
     const oldHandle=String(account?.username||'').toLowerCase();
-    setAccount(updated);
+    updateAccount(updated);
     if(profileId&&oldHandle&&profileId.toLowerCase()===oldHandle&&updated?.username&&
        String(updated.username).toLowerCase()!==oldHandle){
       navigate('/u/'+encodeURIComponent(updated.username),{replace:true});
@@ -405,7 +408,7 @@ export default function WorkspaceV2({user,profileId,initialTheme}:{user:AccountU
   if(open)navigate('/app/library',{replace:true});
  }}/>}
  {view==='library'||view==='profile'||view==='discover'||view==='upload'?null:
- view==='account'&&account?<AccountSettingsV2 user={account} onUserChange={setAccount} onViewProfile={()=>onNavigate('profile')} onOpenDashboard={()=>onNavigate('dashboard')} onLogout={logout} theme={theme} themeSaving={themeSaving} themeError={themeError} onThemeChange={chooseTheme} onThemePreview={previewTheme} onThemePreviewEnd={endThemePreview}/>:
+ view==='account'&&account?<AccountSettingsV2 user={account} onUserChange={updateAccount} onViewProfile={()=>onNavigate('profile')} onOpenDashboard={()=>onNavigate('dashboard')} onLogout={logout} theme={theme} themeSaving={themeSaving} themeError={themeError} onThemeChange={chooseTheme} onThemePreview={previewTheme} onThemePreviewEnd={endThemePreview}/>:
 view==='dashboard'&&account?<DashboardV2 key={account.id} userId={account.id} eventId={new URLSearchParams(location.search).get('event')} eventKey={location.key}
   onBack={()=>previousWorkspacePath&&window.history.state?.idx>0?navigate(-1):onNavigate('account')}
   onOpenProject={(kind,id)=>navigate('/u/'+account.id+'?project='+kind+':'+id,{state:{oneceFromPath:location.pathname}})}/>:
@@ -413,5 +416,5 @@ view==='edit-profile'?<section className="onece-workspace-placeholder"><h1>Edit 
  <section className="onece-workspace-placeholder"><h1>Settings</h1><p>Sign in to manage account settings.</p></section>}
  </main>
  {view==='library'&&!playerVisible&&<div className="onece-player-dock" aria-label="Add audio"><button type="button" className="onece-global-player" style={{display:'flex',justifyContent:'center',gap:10,width:'fit-content',maxWidth:'100%',marginInline:'auto',padding:'7px 26px',color:'inherit',font:'inherit',fontSize:13,cursor:'pointer'}} onClick={()=>onNavigate('upload')}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add file</span></button></div>}
- </div></ProjectMergeDragProviderV2></ProjectFlagsProviderV2></ProjectCoverCacheProviderV2>;
+ </div></ProjectMergeDragProviderV2></ProjectFlagsProviderV2></ProjectCoverCacheProviderV2></PrivateTemplatesProviderV2>;
 }

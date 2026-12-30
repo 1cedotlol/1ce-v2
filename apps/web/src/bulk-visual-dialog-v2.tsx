@@ -8,6 +8,7 @@ import {
  COVER_PALETTE_V2,DEFAULT_COVER_STYLE_V2,coverColorCssV2,coverTemplatesForKindV2,
  coverTemplateKindForProjectV2,normalizeCoverStyleV2,resolveCoverColorV2
 } from './cover-templates-v2';
+import {canChooseTemplateV2,usePrivateTemplatesV2} from './private-templates-v2';
 import {notifyV2DataChanged} from './data-refresh-v2';
 import {GlassDialogOverlayV2,GlassDialogSurfaceV2,GlassFileInputV2} from './glass-dialog-v2';
 import {sendCover} from './project-action-dialog-v2';
@@ -40,7 +41,8 @@ export default function BulkVisualDialogV2({beats,userId,onClose,onSaved,onDone}
   return()=>URL.revokeObjectURL(url);
  },[file]);
  const color=sharedStyleValueV2(items,patch,'color'),template=sharedStyleValueV2(items,patch,'template'),showTitle=sharedStyleValueV2(items,patch,'showTitle');
- const first=beats[0],templates=coverTemplatesForKindV2(templateKind);
+ const allowed=usePrivateTemplatesV2();
+ const first=beats[0],templates=coverTemplatesForKindV2(templateKind).filter(entry=>canChooseTemplateV2(entry.id,allowed));
  const sampleColor=resolveCoverColorV2(color??'auto',first.id+':'+(userId??0),templateKind);
  const covers=items.filter(item=>item.coverFileId!==null).length;
  const changed=file!==null||items.some(item=>bulkVisualBodiesV2(item,patch,coverRemoved?null:undefined).length>0);

@@ -20,6 +20,8 @@ export type AccountUserV2={
  has_avatar?:boolean;
  avatar_updated_at?:string|null;
  web_beta?:boolean;
+ /** Artist templates this account may choose (T226), from GET /auth/me. Missing = none. */
+ privateTemplates?:string[];
 };
 export type AccountSummaryV2={
  id:AccountIdV2;

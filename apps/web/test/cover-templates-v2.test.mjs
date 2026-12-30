@@ -16,11 +16,11 @@ for(const entry of COVER_TEMPLATES_V2)
  assets.set(entry.id,(await import('../src/cover-templates-v2/'+entry.id+'.ts')).default);
 const color=COVER_PALETTE_V2[0];
 
-test('catalog offers 50 templates (T182 added 16), 20 animated, with unique ids',()=>{
- assert.equal(COVER_TEMPLATES_V2.length,50);
+test('catalog offers 51 templates (T182 added 16, T225 one), 20 animated, with unique ids',()=>{
+ assert.equal(COVER_TEMPLATES_V2.length,51);
  assert.equal(COVER_TEMPLATES_V2.filter(x=>x.animated).length,20);
- assert.equal(new Set(COVER_TEMPLATES_V2.map(x=>x.id)).size,50);
- assert.equal(coverTemplatesForKindV2('cd').length,25);
+ assert.equal(new Set(COVER_TEMPLATES_V2.map(x=>x.id)).size,51);
+ assert.equal(coverTemplatesForKindV2('cd').length,26);
  assert.equal(coverTemplatesForKindV2('pack-frame').length,25);
  for(const entry of COVER_TEMPLATES_V2){
   assert.match(entry.id,/^(boss|edu)-(cd|pack)-[a-z0-9-]+$/);

@@ -14,7 +14,7 @@ test('profile navbar replaces normal header, preserves back and own pencil to re
  assert.match(workspace,/navigate\(-1\)/);
  assert.match(workspace,/navigate\(account\?\.id\?'\/app\/library':'\/'\)/);
  assert.match(workspace,/onIdentityUpdated=\{updated=>\{/);
- assert.match(workspace,/setAccount\(updated\)/);
+ assert.match(workspace,/updateAccount\(updated\)/);
  assert.match(profile,/onClick=\{\(\)=>setEditorOpen\(true\)\}/);
  assert.match(profile,/<header className="onece-workspace-header onece-profile-navbar"/);
  assert.match(profile,/<ChevronLeft size=\{20\}\/>/);

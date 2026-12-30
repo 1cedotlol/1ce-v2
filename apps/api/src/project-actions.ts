@@ -6,6 +6,7 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {ProjectKindV2,QueryableV2} from '../../../packages/shared/contracts.js';
 import {moveProjectToTrash} from './trash.js';
 import {parseCoverStyleV2} from './cover-style.js';
+import {coverStyleAllowedV2,TEMPLATE_NOT_AVAILABLE_V2} from './private-templates.js';
 import {sendJson as send,readJsonObject} from './http.js';
 import {checkBaseBeat,checkMarkAsSong,checkPublishSongs,checkSongsIntoPack,cleanArtistName,parseTrackType,trackTypeMismatch,trackTypeOf,type TrackTypeV2} from './song-tracks.js';
 
@@ -442,6 +443,7 @@ export async function handleProjectActions(req:IncomingMessage,res:ServerRespons
    const project=await ownerProject(c,kind,id,owner);
    if(!project)return result(404,{error:'Project not found'});
    const actual=trackTypeOf(project.track_type);
+   if(!await coverStyleAllowedV2(c,user,style,{kind,id,ownerId:owner}))return result(403,TEMPLATE_NOT_AVAILABLE_V2);
    if(hasCover&&cover!==null){
     const check=await c.query("SELECT id FROM library_files WHERE id=$1 AND user_id=$2 AND kind='cover' AND status='ready'",[cover,owner]);
     if(!check.rowCount)return result(400,{error:'Cover must be a ready image owned by you'});

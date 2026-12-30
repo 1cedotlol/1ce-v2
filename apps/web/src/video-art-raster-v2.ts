@@ -91,6 +91,20 @@ export async function prepareVideoArtV2(options:CoverTemplateOptionsV2,size:numb
  };
 }
 
+/** 3D logo (T225): turned to the recording clock at the moment each frame is drawn. */
+export async function prepareVideoLogoV2(width:number):Promise<VideoArtLayerV2>{
+ const {createPiropoLogoV2}=await import('./video-logo-piropo-v2.ts');
+ // Drawn larger than shown, so its thin edges stay smooth while it turns.
+ const logo=createPiropoLogoV2(width*1.5);
+ let clock=()=>0;
+ return {
+  animated:true,
+  current:()=>{logo.render(clock());return logo.canvas;},
+  follow:next=>{clock=next;},
+  dispose:logo.dispose
+ };
+}
+
 /** Fallback when the browser cannot draw HTML into a canvas: the template's colour shape. */
 export function fallbackVideoArtV2(options:CoverTemplateOptionsV2,size:number):VideoArtLayerV2{
  const meta=getCoverTemplateV2(resolveCoverTemplateIdV2(options.kind,options.templateId))!;

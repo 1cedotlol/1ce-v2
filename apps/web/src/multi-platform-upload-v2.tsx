@@ -10,6 +10,7 @@ import {originalVideoProblems,replaceAudioUnavailable} from './original-video-v2
 import {beginAnotherPublishingRequest,reconcilePublishingRequestIds,requestIdForPublishingIntent} from './publishing-idempotency-v2';
 import {VideoEditorPanel,VideoTemplatePreview,isVideoFile,isVideoFrameEmpty,parseBeatFileName,renderTemplatePng,defaultSegmentLength,defaultLayout,beatVideoLook,emptyVideoLook,UnreadableMedia,type VideoEditorState,type VideoElementId} from './video-editor-v2';
 import {deleteUploadDraftsV2} from './upload-draft-v2';
+import {usePrivateTemplatesV2,withAllowedVideoArtV2} from './private-templates-v2';
 
 type Platform='YouTube'|'TikTok'|'Instagram'|'Telegram'|'Discord';
 type Format='vertical'|'horizontal';
@@ -220,7 +221,10 @@ export default function MultiPlatformUploadV2({userId,active,initialAudio,initia
  const audioFile=audio||initialAudio;
  // T209: the page opens empty; only "Make video" on a beat brings audio, a segment and the beat look.
  const opening=initialSegment?beatVideoLook:emptyVideoLook;
- const [editor,setEditor]=useState<VideoEditorState>({font:'script',beatName:'',bpm:'',musicalKey:'',credit:'',start:initialSegment?.start??0,length:initialSegment?.length??defaultSegmentLength,...opening});
+ const [savedEditor,setEditor]=useState<VideoEditorState>({font:'script',beatName:'',bpm:'',musicalKey:'',credit:'',start:initialSegment?.start??0,length:initialSegment?.length??defaultSegmentLength,...opening});
+ // T227: the panel, the preview, the PNG and the MP4 all read this one.
+ const allowed=usePrivateTemplatesV2();
+ const editor=useMemo(()=>withAllowedVideoArtV2(savedEditor,allowed),[savedEditor,allowed]);
  useEffect(()=>{deleteUploadDraftsV2();},[]);
  const [selectedElement,setSelectedElement]=useState<VideoElementId|null>(null);
  const [editorOpen,setEditorOpen]=useState(Boolean(initialSegment));
