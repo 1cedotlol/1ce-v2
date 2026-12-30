@@ -97,6 +97,7 @@ Every feature handler re-checks authorization on the server. File IDs and projec
 ## 10. Other documents
 
 - `docs/admin-api.md` — admin portal API: two-step sign-in, numbers, user search, audit log.
+- `docs/user-dashboard-api.md` — a user's own dashboard: numbers, activity pages, one event.
 - `docs/domain-cutover-1ce-lol.md` — domain move plan.
 - `docs/instagram-integration.md`, `docs/tiktok-integration.md`, `docs/t061-meta-receipts.md` — provider-specific notes.
 - `history/docs/architecture-2026-11.md` — archived full guide (read-only history).

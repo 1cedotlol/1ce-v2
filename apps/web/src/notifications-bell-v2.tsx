@@ -6,14 +6,16 @@ import './notifications-bell-v2.css';
 
 // The admin panel is its own site; only the owner ever gets beta-request items.
 const adminUrl=(import.meta.env?.VITE_ADMIN_URL||'https://admin.1ce.lol').replace(/\/+$/,'');
-type NotificationV2={id:string;event:string;kind:'beat'|'pack'|null;projectId:string|null;projectTitle:string|null;beatTitle:string|null;seconds:number|null;viewer:{username:string|null;name:string|null}|null;recipient?:string|null;contact?:{name:string}|null;createdAt:string};
-const iconFor=(event:string)=>event==='beta-request'?<UserPlus size={15}/>:event==='upload'?<Inbox size={15}/>:event.includes('download')?<Download size={15}/>:event.includes('comment')?<MessageCircle size={15}/>:event.includes('collabor')||event.includes('invite')?<UserPlus size={15}/>:event.includes('play')?<Play size={15}/>:<Eye size={15}/>;
-const verbFor=(event:string)=>event==='upload'?'submitted':event.includes('download')?'downloaded':event.includes('comment')?'commented on':event.includes('collabor')||event.includes('invite')?'was added to':event.includes('play')?'played':'opened';
+export type NotificationV2={id:string;event:string;kind:'beat'|'pack'|null;projectId:string|null;projectTitle:string|null;beatTitle:string|null;seconds:number|null;listenedSeconds?:number|null;viewer:{username:string|null;name:string|null}|null;recipient?:string|null;contact?:{name:string}|null;createdAt:string};
+export const iconFor=(event:string)=>event==='beta-request'?<UserPlus size={15}/>:event==='upload'?<Inbox size={15}/>:event.includes('download')?<Download size={15}/>:event.includes('comment')?<MessageCircle size={15}/>:event.includes('collabor')||event.includes('invite')?<UserPlus size={15}/>:event.includes('play')?<Play size={15}/>:<Eye size={15}/>;
+export const verbFor=(event:string)=>event==='upload'?'submitted':event.includes('download')?'downloaded':event.includes('comment')?'commented on':event.includes('collabor')||event.includes('invite')?'was added to':event.includes('play')?'played':'opened';
+export const whoFor=(item:NotificationV2)=>item.viewer?.username?'@'+item.viewer.username:item.viewer?.name||(item.recipient?'Visitor via '+item.recipient+"'s link":'Someone');
 const when=(iso:string)=>{const date=new Date(iso);if(!Number.isFinite(date.getTime()))return '';const minutes=Math.max(1,Math.round((Date.now()-date.getTime())/60000));if(minutes<60)return minutes+'m';const hours=Math.round(minutes/60);if(hours<24)return hours+'h';const days=Math.round(hours/24);return days+'d';};
 
 // Notifications surface share activity for the signed-in owner. Nothing is
-// invented: the list is exactly what /api/notifications returns.
-export default function NotificationsBellV2({userId,onNavigate}:{userId?:number;onNavigate:()=>void}){
+// invented: the list is exactly what /api/notifications returns. T222: an item
+// opens the Dashboard on that event; "View all" opens it without one.
+export default function NotificationsBellV2({userId,onNavigate}:{userId?:number;onNavigate:(eventId?:string)=>void}){
  const [open,setOpen]=useState(false);
  const [items,setItems]=useState<NotificationV2[]>([]);
  const [unread,setUnread]=useState(0);
@@ -52,7 +54,7 @@ export default function NotificationsBellV2({userId,onNavigate}:{userId?:number;
    {status==='loading'&&!items.length?<p className="v2-notifications-note" role="status">Loading…</p>:
     status==='error'?<div className="v2-notifications-note" role="alert">{error}<button type="button" onClick={load}>Retry</button></div>:
     items.length?<div className="v2-notifications-list">{items.map(item=>{
-     const who=item.viewer?.username?'@'+item.viewer.username:item.viewer?.name||(item.recipient?'Visitor via '+item.recipient+"'s link":'Someone');
+     const who=whoFor(item);
      // T133: only the admin receives these; they open the invite requests.
      if(item.event==='beta-request')return <a key={item.id} className="v2-notification" href={adminUrl+'/'} target="_blank" rel="noopener noreferrer" onClick={()=>setOpen(false)}>
       <span className="v2-notification-icon">{iconFor(item.event)}</span>
@@ -60,12 +62,13 @@ export default function NotificationsBellV2({userId,onNavigate}:{userId?:number;
       <span className="v2-notification-time">{when(item.createdAt)}</span>
      </a>;
      const target=item.projectTitle||item.beatTitle||'your project';
-     return <button type="button" key={item.id} className="v2-notification" onClick={()=>{setOpen(false);onNavigate();}}>
+     return <button type="button" key={item.id} className="v2-notification" onClick={()=>{setOpen(false);onNavigate(item.id);}}>
       <span className="v2-notification-icon">{iconFor(item.event)}</span>
       <span className="v2-notification-body"><b>{who}</b> {verbFor(item.event)} <b>{target}</b>{item.beatTitle&&item.projectTitle?<small>{item.beatTitle}</small>:null}{item.contact?<small>Gave the name {item.contact.name}</small>:null}</span>
       <span className="v2-notification-time">{when(item.createdAt)}</span>
      </button>;
     })}</div>:<div className="v2-notifications-empty"><Bell size={24} strokeWidth={1.5}/><p>No activity yet</p><small>Plays, downloads and comments on your links show up here.</small></div>}
+   <footer><button type="button" onClick={()=>{setOpen(false);onNavigate();}}>View all</button></footer>
   </div>}
  </div>;
 }
