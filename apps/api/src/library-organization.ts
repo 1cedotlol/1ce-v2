@@ -286,12 +286,12 @@ async function collaboratorEdit(req:IncomingMessage,res:ServerResponse,parts:str
  if(Number(hasTitle)+Number(hasStyle)!==1||(hasTitle&&(!title||title.length>180))||(hasStyle&&body?.coverStyle!==null&&!style)){
   send(res,400,{error:'Specify one valid title or coverStyle'});return;
  }
- // The editor's own access counts, not the owner's.
- if(!coverStyleAllowedV2({id:viewer},style)){send(res,403,TEMPLATE_NOT_AVAILABLE_V2);return;}
  // The owner's lock: collaborator edits serialize with the owner's own writes and Trash.
  const out=await ownerTx(pool,ownerId,async db=>{
   const allowed=await db.query("SELECT 1 FROM v2_project_collaborators WHERE owner_id=$1 AND kind=$2 AND project_id=$3 AND user_id=$4 AND permission='edit'",[ownerId,kind,id,viewer]);
   if(!allowed.rowCount)return result(404,{error:'Project not found'});
+  // The editor's own access counts, not the owner's.
+  if(!await coverStyleAllowedV2(db,{id:viewer},style,{kind,id,ownerId}))return result(403,TEMPLATE_NOT_AVAILABLE_V2);
   const changed=await db.query('UPDATE '+tableFor(kind)+' SET '+(hasTitle?'title=$1':'cover_style=$1::jsonb')+' WHERE id=$2 AND user_id=$3 AND deleted_at IS NULL RETURNING id,title,cover_style',
    [hasTitle?title:(style?JSON.stringify(style):null),id,ownerId]);
   if(!changed.rowCount)return result(404,{error:'Project not found'});

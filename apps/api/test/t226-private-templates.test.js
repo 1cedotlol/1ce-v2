@@ -35,6 +35,7 @@ async function query(sql,args=[]){
   if(sql.startsWith('SELECT avatar_key FROM account_users'))return [{avatar_key:null}];
   if(sql.startsWith('SELECT 1 FROM v2_project_collaborators'))return [{ok:1}];
   if(sql.includes('FOR UPDATE'))return [{id:beat,title:'Night Drive',track_type:'beat'}];
+  if(sql.startsWith("SELECT cover_style->>'template'"))return [{template:saved?.template??null}];
   if(/^UPDATE library_beats SET cover_style=\$1/.test(sql)){saved=JSON.parse(args[0]);return [{id:beat,title:'Night Drive',cover_style:saved}];}
   // The public link of a beat of the Piropo account.
   if(sql.startsWith('SELECT owner_id,kind,project_id FROM v2_project_share_links'))return [{owner_id:PIROPO,kind:'beat',project_id:beat}];
@@ -116,6 +117,30 @@ test('only a listed account saves the Piropo cover, on its projects and on share
   assert.equal(done.status,200,path);
   assert.deepEqual(done.json.project.cover_style,piropoCover);
   saved=null;
+ }
+});
+
+test('a project that already has the Piropo cover keeps it when another account edits it',async()=>{
+ for(const path of ['/api/library/projects/beat/'+beat,'/api/collab/'+PIROPO+'/beat/'+beat]){
+  for(const who of [COMMON,ADMIN]){
+   saved=piropoCover;
+   for(const change of [{color:'navy'},{showTitle:true}]){
+    const answer=await save(who,{...piropoCover,...change},path);
+    assert.equal(answer.status,200,path);
+    assert.deepEqual(saved,{...piropoCover,...change});
+   }
+   // Once the cover is another one, or none, the way back is closed.
+   for(const other of [commonCover,null]){
+    saved=piropoCover;
+    assert.equal((await save(who,other,path)).status,200);
+    queries=[];
+    const back=await save(who,piropoCover,path);
+    assert.equal(back.status,403,path);
+    assert.deepEqual(back.json,refused);
+    assert.deepEqual(writes(),[]);
+    assert.deepEqual(saved,other);
+   }
+  }
  }
 });
 

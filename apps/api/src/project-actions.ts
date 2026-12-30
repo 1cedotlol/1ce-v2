@@ -431,7 +431,6 @@ export async function handleProjectActions(req:IncomingMessage,res:ServerRespons
    (hasStyle&&body?.coverStyle!==null&&!style)){
    send(res,400,{error:'Specify one valid title, coverFileId, coverStyle or beat stemsFileId'});return true;
   }
-  if(!coverStyleAllowedV2(user,style)){send(res,403,TEMPLATE_NOT_AVAILABLE_V2);return true;}
   const expected=expectedTrackType(body),trackType=hasTrackType?parseTrackType(body?.trackType):null;
   if(!expected||hasTrackType&&!trackType){send(res,400,invalidTrackType().data);return true;}
   const baseValue=body?.baseBeatId,baseBeatId=baseValue==null?null:typeof baseValue==='string'&&uuid.test(baseValue)?baseValue.toLowerCase():false;
@@ -444,6 +443,7 @@ export async function handleProjectActions(req:IncomingMessage,res:ServerRespons
    const project=await ownerProject(c,kind,id,owner);
    if(!project)return result(404,{error:'Project not found'});
    const actual=trackTypeOf(project.track_type);
+   if(!await coverStyleAllowedV2(c,user,style,{kind,id,ownerId:owner}))return result(403,TEMPLATE_NOT_AVAILABLE_V2);
    if(hasCover&&cover!==null){
     const check=await c.query("SELECT id FROM library_files WHERE id=$1 AND user_id=$2 AND kind='cover' AND status='ready'",[cover,owner]);
     if(!check.rowCount)return result(400,{error:'Cover must be a ready image owned by you'});
