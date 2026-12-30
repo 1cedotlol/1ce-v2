@@ -1,5 +1,6 @@
 // T223 password guesses, look-ups by account number and failed sign-in alerts: the
-// real compiled API over HTTP on a disposable PostgreSQL.
+// real compiled API over HTTP on a disposable PostgreSQL. T224: the author's name on a
+// project that was shared in private.
 //  - CI: S2_TEST_DATABASE_URL (localhost, onece_s2_ci); a fresh onece_t223_ci is created.
 //  - Local: T223_LOCAL_DATABASE_URL (localhost) pointing at an EMPTY database.
 import assert from 'node:assert/strict';
@@ -180,6 +181,43 @@ eq([list.followingCount,list.followingUsers.map(u=>u.id)],[1,[withBeat.id]]);
 eq((await call('POST','/api/public/follows/'+hidden.id,{cookie:withPack.cookie})).status,404);
 eq((await call('DELETE','/api/public/follows/'+hidden.id,{cookie:withPack.cookie})).status,404);
 eq((await call('DELETE','/api/public/follows/'+hidden.id,{cookie:owner.cookie})).status,200);
+
+// ---------- 4. T224: who may open a project reads who made it, and nobody else ----------
+const song=(await db.query(`INSERT INTO library_files(user_id,kind,object_key,original_name,content_type,byte_size,status,sha256)
+ VALUES($1,'audio','t224/song','Song.mp3','audio/mpeg',9,'ready',$2) RETURNING id`,[hidden.id,sha('t224')])).rows[0].id;
+const project={beat:randomUUID(),pack:randomUUID()};
+await db.query('INSERT INTO library_beats(id,user_id,title,audio_file_id) VALUES($1,$2,$3,$4)',[project.beat,hidden.id,'Private beat',song]);
+await db.query('INSERT INTO library_packs(id,user_id,title) VALUES($1,$2,$3)',[project.pack,hidden.id,'Private pack']);
+await db.query('INSERT INTO library_pack_beats(pack_id,beat_id,position) VALUES($1,$2,0)',[project.pack,project.beat]);
+const linked=await account('linked'),invited=await account('invited','invitedbeats'),stranger=await account('stranger');
+const as=who=>({cookie:who?.cookie}),json=answer=>JSON.parse(answer.text);
+const nameOf=async name=>db.query('UPDATE account_users SET name=$1 WHERE id=$2',[name,hidden.id]);
+for(const kind of ['beat','pack']){
+ const play=who=>call('GET',['/api/public/play',hidden.id,kind,project[kind]].join('/'),as(who));
+ const refused=async(who,message)=>{const out=await play(who);eq([out.status,json(out)],[404,{error:'Project not available for playback'}],kind+': '+message);};
+ const named=async(who,message)=>{
+  const out=await play(who);
+  eq([out.status,json(out).project?.owner],[200,{name:'hidden',username:null}],kind+': '+message);
+  assert.ok(!/@t223|avatar|picture/.test(out.text),kind+': no e-mail or photo');checks++;
+ };
+ await named(hidden,'the owner');
+ for(const [who,message] of [[undefined,'a guest'],[linked,'before the link'],[invited,'before the invite'],[stranger,'another account']])await refused(who,message);
+ const {token}=json(await call('POST','/api/public/share/'+kind+'/'+project[kind],{...as(hidden),body:{}}));
+ eq((await call('POST','/api/public/redeem/'+token,as(linked))).status,200);
+ const people='/api/sharing/'+kind+'/'+project[kind]+'/people';
+ const added=await call('POST',people,{...as(hidden),body:{username:'invitedbeats',permission:'listen'}});
+ assert.ok(added.status<300,added.text);checks++;
+ await named(linked,'came through the link');await named(invited,'was invited');
+ await refused(stranger,'another account, after both');await refused(undefined,'a guest, after both');
+ eq((await call('GET','/api/public/profile/'+hidden.id,as(linked))).status,404,'the profile stays closed');
+ await nameOf('hidden@t223.invalid');
+ eq(json(await play(linked)).project.owner,{name:null,username:null},'an e-mail used as a name is not shown');
+ await nameOf('hidden');
+ eq((await call('DELETE',people+'/'+invited.id,as(hidden))).status,200);
+ await refused(invited,'the invite was taken back');
+}
+await db.query("UPDATE account_users SET username='hiddenbeats' WHERE id=$1",[hidden.id]);
+eq(json(await call('GET','/api/public/play/'+hidden.id+'/beat/'+project.beat,as(linked))).project.owner,{name:'hidden',username:'hiddenbeats'});
 
 await new Promise(ok=>apiServer.close(ok));
 await apiPool.end();await db.end();

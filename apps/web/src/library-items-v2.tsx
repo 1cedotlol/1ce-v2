@@ -44,9 +44,10 @@ import {useLibraryMultiV2} from './use-library-multi-v2';
 import LibraryPackDetailV2 from './library-pack-detail-v2';
 import LibraryHomeGridV2 from './library-home-grid-v2';
 import {useDetailHistoryV2} from './use-detail-history-v2';
+import {useMissingOwnerProfileV2} from './use-missing-owner-profile-v2';
 type BeatItem = LibraryBeatV2;
 type PackItem = LibraryPackV2;
-export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackChange,userId,viewerName,active=true,packImport,playRequest,queueRequest,openRequest,profileRouteKey=null,onProfilePackVisibility,onHomePackVisibility}:{onUpload:()=>void;onPlayerVisibility?:(visible:boolean)=>void;onPlaybackChange?:(state:{ownerId:number;kind:'beat'|'pack';id:string;playing:boolean;trackOwnerId:number;trackId:string}|null)=>void;userId?:number;viewerName?:string;active?:boolean;packImport?:PackImportV2|null;playRequest?:{ownerId:number;kind:'beat'|'pack';id:string;nonce:number}|null;queueRequest?:{ownerId:number;kind:'beat'|'pack';id:string;nonce:number}|null;openRequest?:{ownerId:number;kind:'beat'|'pack';id:string;nonce:number}|null;profileRouteKey?:string|null;onProfilePackVisibility?:(visible:boolean)=>void;onHomePackVisibility?:(visible:boolean)=>void}){
+export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackChange,userId,viewerName,active=true,packImport,playRequest,queueRequest,openRequest,profileRouteKey=null,onProfilePackVisibility,onProfileMissing,onHomePackVisibility}:{onUpload:()=>void;onPlayerVisibility?:(visible:boolean)=>void;onPlaybackChange?:(state:{ownerId:number;kind:'beat'|'pack';id:string;playing:boolean;trackOwnerId:number;trackId:string}|null)=>void;userId?:number;viewerName?:string;active?:boolean;packImport?:PackImportV2|null;playRequest?:{ownerId:number;kind:'beat'|'pack';id:string;nonce:number}|null;queueRequest?:{ownerId:number;kind:'beat'|'pack';id:string;nonce:number}|null;openRequest?:{ownerId:number;kind:'beat'|'pack';id:string;nonce:number}|null;profileRouteKey?:string|null;onProfilePackVisibility?:(visible:boolean)=>void;onProfileMissing?:(missing:boolean)=>void;onHomePackVisibility?:(visible:boolean)=>void}){
  const navigate=useNavigate();
  const [actionError,setActionError]=useState('');
  const [openedBeat,setOpenedBeat]=useState<BeatItem|null>(null);
@@ -222,7 +223,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
    await downloadProjectTrackV2(manifest,beat.id,controller.signal);
   }catch(error){
    if(controller.signal.aborted)return;
-   if(error instanceof DownloadRefusedErrorV2)setDownloadGate(appDownloadGateV2(shared,error.access,()=>void downloadContextBeat(beat,packId,true),viewerName));
+   if(error instanceof DownloadRefusedErrorV2)setDownloadGate(appDownloadGateV2(shared,error.access,()=>void downloadContextBeat(beat,packId,true),viewerName,beat.owner));
    else setActionError(error instanceof Error?error.message:'Unable to download MP3');
   }
   finally{if(downloadAbort.current===controller){downloadAbort.current=null;setDownloadBusy(false);}}
@@ -284,7 +285,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
      setOpenedBeat(tracks[0]);
     }else{
      setOpenedPack({ownerId,projectId:id,kind:'pack',id,owner_id:ownerId,title:project.title,
-      cover_file_id:project.cover_file_id,cover_style:project.cover_style,track_count:tracks.length,created_at:''});
+      cover_file_id:project.cover_file_id,cover_style:project.cover_style,track_count:tracks.length,created_at:'',owner:project.owner});
      setOpenedTracks(tracks);
      if(own)ownPackCache.current.put(userId,ownerId,id,tracks,generation);
     }
@@ -331,7 +332,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
    if(beat.owner_id!==userId)return;
    showProjectAction(action,{...withSongFields(beat),kind:'beat'});
   }}/>;
- const beatAuthor=useProjectAuthorV2(openedBeat?.owner_id,userId,viewerName);
+ const beatAuthor=useProjectAuthorV2(openedBeat?.owner_id,userId,viewerName,openedBeat?.owner);
  const playingTrack=current;
  const songsOnBeat=(beat:BeatItem)=>userId&&beat.owner_id===userId&&beat.track_type!=='song'&&(beat.song_count??0)>0
   ?<BeatSongsSectionV2 beatId={beat.id} beatTitle={beat.title} ownerId={userId}
@@ -348,7 +349,9 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
    audioRef={audioRef} loop={audioLoop} onLoop={setAudioLoop} onReplaced={audioFileId=>replaceTrackAudio(playingTrack.owner_id??userId??0,playingTrack.id,audioFileId)}
    onMakeVideo={range=>{audioRef.current?.pause();navigate('/app/upload',{state:{oneceFromPath:window.location.pathname,oneceVideo:{ownerId:playingTrack.owner_id??userId??0,audioFileId:playingTrack.audio_file_id,title:playingTrack.title,start:range.start,end:range.end}}});}}/>:null}/>;
  };
- const packDetail=openedPack?<LibraryPackDetailV2 pack={pack} player={player} multi={multi} detailOrigin={detailOrigin} userId={userId} flagsStatus={flagsStatus} saved={saved}
+ const ownerProfileMissing=useMissingOwnerProfileV2({openRequest,profileRouteKey,viewerId:userId,open:Boolean(openedBeat||openedPack||detailPending||detailError),onChange:onProfileMissing});
+ const backLabel=ownerProfileMissing?'Back to Home':'Back to Profile';
+ const packDetail=openedPack?<LibraryPackDetailV2 pack={pack} player={player} multi={multi} detailOrigin={ownerProfileMissing?'home':detailOrigin} userId={userId} flagsStatus={flagsStatus} saved={saved}
   onBack={closeProjectDetails} onEdit={project=>showProjectAction('edit',{...project,kind:'pack'})}
   onShare={project=>{if(project.owner_id===userId)setShareProject({kind:'pack',id:project.id,title:project.title});else void copyOpenedPackLink(project);}}
   onSave={project=>{setActionError('');void toggleSaved(project.owner_id,'pack',project.id).catch(error=>setActionError(error instanceof Error?error.message:'Unable to save pack'));}}
@@ -384,7 +387,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
   }catch(err){if(!controller.signal.aborted)setActionError(err instanceof Error?err.message:'Unable to update Home visibility');}
   finally{if(homeVisibilityRequest.current===controller)homeVisibilityRequest.current=null;}
  };
- const profilePackMessage=profilePackPage&&!openedPack?<div className="library-pack-detail v2-pack-detail"><button type="button" className="library-pack-back" aria-label="Back to Profile" onClick={closeProjectDetails}><ChevronLeft size={20}/></button>{detailPending?<p role="status">Loading project?</p>:<p role="alert">{detailError}</p>}</div>:null;
+ const profilePackMessage=profilePackPage&&!openedPack?<div className="library-pack-detail v2-pack-detail"><button type="button" className="library-pack-back" aria-label={backLabel} onClick={closeProjectDetails}><ChevronLeft size={20}/></button>{detailPending?<p role="status">Loading project?</p>:<p role="alert">{detailError}</p>}</div>:null;
  return <section className={"beat-profile library-page onece-v2-library"+(!active&&!profilePackPage?" onece-library-inactive":"")}><div className="beat-profile-content"><div className="library-items">
   {actionError&&!openedBeat&&<p role="alert" className="v2-library-status">{actionError}</p>}
   {flagsStatus==='loading'&&active&&<p className="v2-library-status">Loading Save and Publish actions…</p>}
@@ -403,7 +406,7 @@ export default function LibraryItemsV2({onUpload,onPlayerVisibility,onPlaybackCh
  {profileBeatPending&&createPortal(
   <div className="v2-profile-project-detail-overlay" role="dialog" aria-modal="true" aria-label="Open project">
    <div className="v2-profile-project-detail-sheet">
-    <button type="button" className="library-pack-back" aria-label="Back to Profile" onClick={closeProjectDetails}><ChevronLeft size={20}/></button>
+    <button type="button" className="library-pack-back" aria-label={backLabel} onClick={closeProjectDetails}><ChevronLeft size={20}/></button>
     {detailPending?<p role="status">Loading project…</p>:<p role="alert">{detailError}</p>}
    </div>
   </div>,document.body)}

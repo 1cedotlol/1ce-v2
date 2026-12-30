@@ -30,3 +30,10 @@ test('playable manifest rejects malformed tracks instead of manufacturing file I
  for(const invalid of [null,{}, {project:{...manifest().project,owner_id:18}}, {project:{...manifest().project,tracks:[]}}])
   assert.throws(()=>parsePlayableProjectV2(invalid,expected));
 });
+test('playable manifest reads the author and tolerates an answer without one',()=>{
+ assert.equal('owner' in parsePlayableProjectV2(manifest(),expected),false);
+ for(const [owner,read] of [[{name:'Artist',username:'artist',email:'x'},{name:'Artist',username:'artist'}],[{name:' ',username:7},{name:null,username:null}]]){
+  const named=manifest();named.project.owner=owner;
+  assert.deepEqual(parsePlayableProjectV2(named,expected).owner,read);
+ }
+});

@@ -176,8 +176,8 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
   }catch(e){setError(e instanceof Error?e.message:'Unable to copy link')}
  };
  const sharedProjectOf=(project:PublicProject):ContactProjectV2=>({ownerId:project.owner_id,kind:project.kind,projectId:project.id});
- const askBeforeDownload=(project:PublicProject,refused:DownloadRefusedErrorV2,resume:()=>void)=>
-  setDownloadGate(appDownloadGateV2(sharedProjectOf(project),refused.access,resume,user?.username?'@'+user.username:user?.name||undefined));
+ const askBeforeDownload=(project:PublicProject,refused:DownloadRefusedErrorV2,resume:()=>void,owner?:PlayableProjectV2['owner'])=>
+  setDownloadGate(appDownloadGateV2(sharedProjectOf(project),refused.access,resume,user?.username?'@'+user.username:user?.name||undefined,owner));
  const beginDownload=async(project:PublicProject,wav=false,here=false)=>{
   if(downloadBusy)return;
   if(!here&&!ownerOf(project)){
@@ -188,6 +188,7 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
   setMenu(null);setError('');setDownloadBusy(true);
   downloadRequest.current?.abort();
   const controller=new AbortController();downloadRequest.current=controller;
+  let owner:PlayableProjectV2['owner'];
   try{
    if(ownerOf(project)){
     await downloadOwnedProjectV2({kind:project.kind,id:project.id,title:project.title,wav},controller.signal);
@@ -195,6 +196,7 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
    }
    const manifest=await fetchPlayableProjectV2(project.owner_id,project.kind,project.id,controller.signal);
    if(controller.signal.aborted)return;
+   owner=manifest.owner;
    if(project.kind==='pack'){
     setDownloadPicker({project,manifest,busy:false,error:''});
    }else{
@@ -202,7 +204,7 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
    }
   }catch(e){
    if(controller.signal.aborted)return;
-   if(e instanceof DownloadRefusedErrorV2)askBeforeDownload(project,e,()=>void beginDownload(project,wav,true));
+   if(e instanceof DownloadRefusedErrorV2)askBeforeDownload(project,e,()=>void beginDownload(project,wav,true),owner);
    else setError(e instanceof Error?e.message:'Unable to download MP3');
   }
   finally{if(downloadRequest.current===controller){setDownloadBusy(false);downloadRequest.current=null;}}
@@ -216,7 +218,7 @@ export default function PublicProfileV2({user,onIdentityUpdated,onBack,onLogin,o
    await downloadProjectTrackV2(downloadPicker.manifest,track.id,controller.signal);
   }catch(e){
    if(controller.signal.aborted)return;
-   if(e instanceof DownloadRefusedErrorV2)askBeforeDownload(downloadPicker.project,e,()=>void downloadPackTrack(track));
+   if(e instanceof DownloadRefusedErrorV2)askBeforeDownload(downloadPicker.project,e,()=>void downloadPackTrack(track),downloadPicker.manifest.owner);
    else setDownloadPicker(previous=>previous?{...previous,error:e instanceof Error?e.message:'Unable to download MP3'}:previous);
   }finally{
    if(downloadRequest.current===controller){downloadRequest.current=null;setDownloadBusy(false);}

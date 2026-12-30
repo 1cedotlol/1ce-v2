@@ -2,6 +2,7 @@
 // Authorization for every byte-stream remains on the API.
 import type {ProjectKindV2} from '../../../packages/shared/contracts.js';
 import type {DownloadAccessV2} from './share-contact-v2';
+import type {ProjectOwnerV2} from './project-read-v2';
 
 export type PlayableTrackV2={
  id:string;owner_id:number;title:string;audio_file_id:number;
@@ -15,6 +16,8 @@ export type PlayableProjectV2={
  cover_file_id:number|null;cover_style?:unknown;tracks:PlayableTrackV2[];
  /** The person came through a share link: its own download rules apply. */
  link_downloads?:DownloadAccessV2;
+ /** T224: missing when the API does not name the author. */
+ owner?:ProjectOwnerV2;
 };
 type ExpectedProjectV2={ownerId:number;kind:ProjectKindV2;id:string};
 const record=(value:unknown):Record<string,unknown>|null=>
@@ -27,6 +30,8 @@ const optionalFileId=(value:unknown):value is number|null=>
  value===null||positiveId(value);
 const validTitle=(value:unknown):value is string=>
  typeof value==='string'&&value.trim().length>0;
+
+const nameOrNull=(value:unknown):string|null=>typeof value==='string'&&value.trim()?value.trim():null;
 
 export function parsePlayableProjectV2(payload:unknown,expected:ExpectedProjectV2):PlayableProjectV2{
  const root=record(payload),project=record(root?.project);
@@ -53,10 +58,10 @@ export function parsePlayableProjectV2(payload:unknown,expected:ExpectedProjectV
   });
  }
  if(!tracks.length)throw Error('No playable tracks');
- const coverStyle=record(project.cover_style);
+ const coverStyle=record(project.cover_style),owner=record(project.owner);
  return {id:expected.id,kind:expected.kind,owner_id:expected.ownerId,
   title:project.title,cover_file_id:project.cover_file_id,
-  cover_style:coverStyle??null,tracks,...(downloads?{link_downloads:downloads.access==='contact'||downloads.access==='account'?downloads.access:'free' as const}:{})};
+  cover_style:coverStyle??null,tracks,...(owner?{owner:{name:nameOrNull(owner.name),username:nameOrNull(owner.username)}}:{}),...(downloads?{link_downloads:downloads.access==='contact'||downloads.access==='account'?downloads.access:'free' as const}:{})};
 }
 
 // A share token endpoint returns its own canonical owner/kind/id, so the
