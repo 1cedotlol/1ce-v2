@@ -5,6 +5,7 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {QueryableV2} from '../../../packages/shared/contracts.js';
 import {S3Client,PutObjectCommand,GetObjectCommand,DeleteObjectCommand} from '@aws-sdk/client-s3';
 import {normalizeProfileLinksV2,storeProfileLinksV2} from './profile-links.js';
+import {visibleAccountSqlV2} from './profile-visibility.js';
 import {sendJson as send,readBodyBytes} from './http.js';
 import {r2Storage as storage} from './storage.js';
 
@@ -57,7 +58,9 @@ export async function handleProfileIdentity(req:IncomingMessage,res:ServerRespon
  if(avatarMatch){
   if(req.method!=='GET'){send(res,405,{error:'Method not allowed'});return true;}
   const id=avatarMatch[1];
-  const result=await pool.query('SELECT avatar_key FROM account_users WHERE id=$1',[id]);
+  if(Number(id)>2147483647){send(res,404,{error:'Avatar not found'});return true;}
+  const viewer=await currentUser(req);
+  const result=await pool.query('SELECT avatar_key FROM account_users WHERE id=$1 AND '+visibleAccountSqlV2('$2'),[id,viewer?.id??null]);
   const key=result.rows[0]?.avatar_key;
   const type=typeof key==='string'&&key.startsWith('users/'+id+'/avatar/')?avatarType(key):null;
   if(!type){send(res,404,{error:'Avatar not found'});return true;}
@@ -67,7 +70,7 @@ export async function handleProfileIdentity(req:IncomingMessage,res:ServerRespon
   try{object=await store.s3.send(new GetObjectCommand({Bucket:store.bucket,Key:key as string}));}
   catch(error){const failure=error as {name?:string;$metadata?:{httpStatusCode?:number}}|null;if(failure?.name==='NoSuchKey'||failure?.name==='NotFound'||failure?.$metadata?.httpStatusCode===404){send(res,404,{error:'Avatar not found'});return true;}throw error;}
   if(!isR2ReadableBody(object.Body)){send(res,503,{error:'Storage unavailable'});return true;}
-  res.writeHead(200,{'Content-Type':type,'Cache-Control':'public, no-store','X-Content-Type-Options':'nosniff'});
+  res.writeHead(200,{'Content-Type':type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
   await sendR2Body(res,object.Body);return true;
  }
  if(pathname==='/auth/me'&&req.method==='PATCH'){

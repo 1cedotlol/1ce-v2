@@ -5,6 +5,7 @@ import {GetObjectCommand} from '@aws-sdk/client-s3';
 import {resolveAuthorizedMediaFile,resolvePlayableProject} from './project-media.js';
 import {streamAuthorizedAudio} from './audio-stream.js';
 import {readProfileLinksV2} from './profile-links.js';
+import {visibleAccountSqlV2} from './profile-visibility.js';
 import {isR2ReadableBody,sendR2Body} from './r2-body.js';
 import {appDownloadsV2,downloadableTracksV2,recordShareOpenV2,resolveShareTokenV2,type ShareAccessV2} from './project-sharing.js';
 import {shareRecipientV2} from './share-listens.js';
@@ -193,8 +194,8 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
   const numericId=Number(slug);
   if(byId&&(!Number.isSafeInteger(numericId)||numericId>2147483647)){send(res,404,{error:'Profile not found'});return true;}
   const profile=await pool.query(
-   'SELECT id,name,picture,username,(avatar_key IS NOT NULL) AS has_avatar,avatar_updated_at FROM account_users WHERE '+(byId?'id=$1':'username=$1'),
-   [byId?numericId:slug]
+   'SELECT id,name,picture,username,(avatar_key IS NOT NULL) AS has_avatar,avatar_updated_at FROM account_users WHERE '+(byId?'id=$1 AND '+visibleAccountSqlV2('$2'):'username=$1'),
+   byId?[numericId,user?.id??null]:[slug]
   );
   if(!profile.rowCount){send(res,404,{error:'Profile not found'});return true;}
   const profileId=profile.rows[0].id as number;

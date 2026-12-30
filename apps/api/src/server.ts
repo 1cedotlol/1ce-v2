@@ -17,14 +17,15 @@ import {MIGRATIONS_DIR,runMigrations} from './migrations.js';
 import {sendJson as json,readBodyBytes} from './http.js';
 import {existsSync} from 'node:fs';
 import {rateLimitExceeded} from './api-rate-limits.js';
-import {passwordWorkLimiter,passwordWorkPolicy} from './login-admission.js';
+import {admitPasswordGuessV2,browserCookieNameV2,forgetPasswordGuessesV2,knownBrowserCookieV2,knownBrowserV2,LOGIN_BUSY_SECONDS_V2,startLoginLimitCleanupV2} from './login-guard.js';
+import {noteFailedLoginV2} from './login-alerts.js';
 import {handleProjectActions} from './project-actions.js';
 import {handleTrash} from './trash.js';
 import { handlePublicProfiles } from './public-profiles.js';
 import {handleProjectSharing} from './project-sharing.js';
 import {handleUserDashboardV2} from './user-dashboard.js';
 import {handleLibraryOrganization} from './library-organization.js';
-import {handleUploadPortal} from './upload-portal.js';
+import {handleUploadPortal,portalClientIpV2} from './upload-portal.js';
 import {startShareRetentionV2} from './share-listens.js';
 import {handleGmailV2} from './gmail-connection.js';
 import {handlePitchEmailsV2} from './pitch-emails.js';
@@ -57,6 +58,8 @@ const parseCookies=(s:string|undefined):Record<string,string>=>Object.fromEntrie
 let activePasswordChecks=0;
 const MAX_PARALLEL_PASSWORD_CHECKS=8;
 class LoginCapacityExceeded extends Error {}
+// Checked when there is no password to check, so a missing account costs the same time. Matches nothing.
+const noPasswordHash='scrypt$'+randomBytes(16).toString('hex')+'$'+randomBytes(64).toString('hex');
 async function verify(password:string,stored:string|undefined|null):Promise<boolean>{
  const p=(stored||'').split('$');
  if(p.length!==3||p[0]!=='scrypt'||!/^[a-f0-9]{32}$/i.test(p[1])||!/^[a-f0-9]{128}$/i.test(p[2]))return false;
@@ -268,7 +271,14 @@ const server=createServer(async(req,res)=>{
    }catch(err){try{await client.query('ROLLBACK');}catch{}throw err;}finally{client.release();}
   }
 
-  if(pathname==='/auth/me'&&req.method==='GET'){const user=await currentUser(req);return user?json(res,200,{user}):json(res,401,{error:'Not authenticated'});}
+  if(pathname==='/auth/me'&&req.method==='GET'){
+   const user=await currentUser(req);
+   if(!user)return json(res,401,{error:'Not authenticated'});
+   // T223: a browser that is signed in, however it did, is a known one for this account's password login.
+   const browser=currentUser===sessionUser?knownBrowserCookieV2(parseCookies(req.headers.cookie)[browserCookieNameV2],user.id):null;
+   if(browser)res.setHeader('Set-Cookie',browser);
+   return json(res,200,{user});
+  }
   if(pathname==='/auth/logout'&&req.method==='POST'){const token=parseCookies(req.headers.cookie)[cookieName];if(token)await pool.query('DELETE FROM account_sessions WHERE token_hash=$1',[hash(token)]);return json(res,200,{ok:true},{'Set-Cookie':cookie('',0)});}
   if(pathname==='/auth/login'&&req.method==='POST'){
    const body=await readBodyBytes(req,8192);if(!body)return json(res,413,{error:'Request too large'});
@@ -277,34 +287,31 @@ const server=createServer(async(req,res)=>{
    if(email.length>254||!email.includes('@')||typeof password!=='string'||password.length>1024||!password)return json(res,400,{error:'Invalid email or password'});
    const q=await pool.query('SELECT id,email,name,picture,password_hash,email_verified FROM account_users WHERE lower(email)=$1 LIMIT 1',[email]);
    const user=q.rows[0];
+   // T223: limited before the password is checked (login-guard.ts). An account that
+   // does not exist, or has no password, takes the same path and the same time.
+   const browser=parseCookies(req.headers.cookie)[browserCookieNameV2];
+   const guess={email,ip:portalClientIpV2(req),knownUserId:user&&knownBrowserV2(browser,user.id)?user.id as number:null};
+   const busy=(seconds:number)=>json(res,429,{error:'Login temporarily busy. Please retry.'},{'Retry-After':String(seconds)});
+   const admission=await admitPasswordGuessV2(pool,guess);
+   if(!admission.ok&&admission.reason==='busy')return busy(admission.retryAfter);
    let validPassword=false;
-   try{
-    if(user?.password_hash){
-     // Fail fast before scrypt. The process burst/refill limits local CPU work;
-     // the DB limit caps work across replicas without keying on a target email
-     // or spoofable forwarded IP. No additional database migration required.
-     if(!passwordWorkLimiter.take()||
-      await rateLimitExceeded(pool,'login-work','all-identities',passwordWorkPolicy.sharedPerMinute,1))
-      return json(res,429,{error:'Login temporarily busy. Please retry.'});
-     validPassword=await verify(password,user.password_hash);
-    }
-   }catch(err){
-    if(err instanceof LoginCapacityExceeded)return json(res,429,{error:'Login temporarily busy. Please retry.'});
-    throw err;
+   if(admission.ok){
+    try{validPassword=await verify(password,user?.password_hash||noPasswordHash)&&Boolean(user?.password_hash);}
+    catch(err){if(err instanceof LoginCapacityExceeded)return busy(LOGIN_BUSY_SECONDS_V2);throw err;}
    }
    if(!validPassword){
-    // Only failures consume the subject's window; a hostile client cannot
-    // lock out a legitimate user who knows their correct password.
-    // Unknown emails use one subject to bound entries from rotating identities.
-    const subject=user?email:'unknown-account';
-    if(await rateLimitExceeded(pool,'login-failure',subject,20,15))
-     return json(res,429,{error:'Too many attempts. Please try later.'});
-    return json(res,401,{error:'Invalid email or password'});
+    if(admission.ok)json(res,401,{error:'Invalid email or password'});
+    else json(res,429,{error:'Too many attempts. Please try later.'},{'Retry-After':String(admission.retryAfter)});
+    // After the answer, so its time does not tell whether the account exists.
+    return await noteFailedLoginV2(pool,user?.id??null);
    }
+   await forgetPasswordGuessesV2(pool,guess);
    if(!user.email_verified)return json(res,403,{error:'Please verify your email before logging in'});
    if(await betaRevokedV2(pool,user.id))return json(res,403,{error:'This account does not have web beta access.'});
    const token=randomBytes(32).toString('hex');await pool.query("INSERT INTO account_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '7 days')",[user.id,hash(token)]);
-   return json(res,200,{user:{id:user.id,email:user.email,name:user.name,picture:user.picture}},{'Set-Cookie':cookie(token,604800)});
+   const known=knownBrowserCookieV2(browser,user.id);
+   res.setHeader('Set-Cookie',known?[cookie(token,604800),known]:cookie(token,604800));
+   return json(res,200,{user:{id:user.id,email:user.email,name:user.name,picture:user.picture}});
   }
   return json(res,404,{error:'Not found'});
  }catch(err){console.error('v2 api error',redactSensitiveLogText(String((err as Error)?.message||'')));
@@ -326,6 +333,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  server.listen(Number(process.env.PORT||3001),()=>console.log('1CE v2 API listening'));
  if(process.env.DATABASE_URL){const stopPublishing=startPublicationWorker(pool);server.once('close',stopPublishing);
   server.once('close',startShareRetentionV2(pool));
+  server.once('close',startLoginLimitCleanupV2(pool));
   server.once('close',startPitchEmailWorker(pool));}
 }
 export {server as apiServer,pool as apiPool};

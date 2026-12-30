@@ -18,6 +18,7 @@ import {S3Client,GetObjectCommand} from '@aws-sdk/client-s3';
 import type {ProjectKindV2,QueryableV2} from '../../../packages/shared/contracts.js';
 import {betaRequestNotificationsV2} from './beta-invites.js';
 import {rateLimitExceeded,rateLimitWouldExceed} from './api-rate-limits.js';
+import {loginAlertsV2} from './login-alerts.js';
 import {resolveAuthorizedMediaFile,resolvePlayableProject} from './project-media.js';
 import {isR2ReadableBody,sendR2Body,type R2ReadableBody} from './r2-body.js';
 import {sendJson as send,readJsonObject} from './http.js';
@@ -568,7 +569,9 @@ export async function handleProjectSharing(req:IncomingMessage,res:ServerRespons
    const items=[...q.rows.map(decodeEvent),...await betaRequestNotificationsV2(pool,user)]
     .sort((a,b)=>new Date(String(b.createdAt)).getTime()-new Date(String(a.createdAt)).getTime()).slice(0,40);
    const unread=seen?items.filter(item=>new Date(String(item.createdAt))>new Date(String(seen))).length:items.length;
-   send(res,200,{unread,items});return true;
+   // T223: many failed sign-ins, for admins only. Apart from `items`, which the bell shows as project activity.
+   const alerts=await loginAlertsV2(pool,user,seen);
+   send(res,200,{unread,items,...(alerts?{alerts}:{})});return true;
   }
   if(parts.length===3&&parts[2]==='seen'&&req.method==='POST'){
    await pool.query('INSERT INTO v2_notification_reads(user_id,seen_at) VALUES($1,now()) ON CONFLICT(user_id) DO UPDATE SET seen_at=now()',[owner]);

@@ -26,6 +26,10 @@ function fixture(){
    const key=args[0]+':'+args[1],hits=(rates.get(key)||0)+1;
    rates.set(key,hits);return {rowCount:1,rows:[{hits}]};
   }
+  if(sql.startsWith('SELECT hits,ceil(')){
+   const hits=rates.get(args[0]+':'+args[1]);return {rowCount:hits?1:0,rows:hits?[{hits,wait:300}]:[]};
+  }
+  if(sql.startsWith('DELETE FROM v2_api_rate_limits WHERE scope=$1 AND subject_hash=$2'))return {rowCount:Number(rates.delete(args[0]+':'+args[1])),rows:[]};
   if(sql==='SELECT 1')return {rowCount:1,rows:[{'?column?':1}]};
   if(sql.includes('FROM account_sessions s JOIN account_users u')){
    const s=sessions.get(args[0]);
@@ -164,23 +168,27 @@ test('wrong password, malformed JSON, invalid identity and unverified email neve
  assert.equal(h.sessions.size,0);
 });
 
-test('unknown account login failures share a bounded rate bucket across rotating identities',async()=>{
- for(let i=0;i<20;i++){
-  const res=await send('POST','/auth/login',{email:'unknown'+i+'@example.test',password:'wrong'}, {},i%2?'192.0.2.251':'192.0.2.252');
-  assert.equal(res.status,401);
- }
- const blocked=await send('POST','/auth/login',{email:'unknown-last@example.test',password:'wrong'}, {},'192.0.2.251');
+test('one address rotating unknown identities is limited; other addresses are not',async()=>{
+ h.rates.set('login-source:'+hash('192.0.2.251'),39);
+ const attempt=(i,ip)=>send('POST','/auth/login',{email:'unknown'+i+'@example.test',password:'wrong'},{},ip);
+ assert.equal((await attempt(1,'192.0.2.251')).status,401);
+ const blocked=await attempt(2,'192.0.2.251');
  assert.equal(blocked.status,429);
  assert.equal(blocked.json.error,'Too many attempts. Please try later.');
- assert.equal(h.rates.size,1);
+ assert.equal((await attempt(3,'192.0.2.252')).status,401);
 });
 test('valid credentials work even if an attacker exhausted the known account failure window',async()=>{
  for(let i=0;i<20;i++){
   assert.equal((await send('POST','/auth/login',{email:h.user.email,password:'wrong'})).status,401);
  }
- const denied=await send('POST','/auth/login',{email:h.user.email,password:'wrong'});
- assert.equal(denied.status,429);
- const owner=await send('POST','/auth/login',{email:h.user.email,password:'correct-secret'});
+ // T223: from the guessing address nothing is checked any more, not even the right password.
+ for(const password of ['wrong','correct-secret']){
+  const denied=await send('POST','/auth/login',{email:h.user.email,password});
+  assert.equal(denied.status,429);
+  assert.equal(denied.headers['Retry-After'],'300');
+ }
+ assert.equal(h.sessions.size,0);
+ const owner=await send('POST','/auth/login',{email:h.user.email,password:'correct-secret'},{},'198.51.100.73');
  assert.equal(owner.status,200);
  assert.equal(owner.json.user.id,h.user.id);
  assert.equal(h.sessions.size,1);
@@ -195,19 +203,26 @@ test('shared password work budget rejects costly verification before scrypt with
  assert.equal(denied.json.error,'Login temporarily busy. Please retry.');
  assert.equal(h.sessions.size,0);
  assert.equal(h.rates.get(subject),passwordWorkPolicy.sharedPerMinute+1);
- assert.equal(h.rates.has('login-failure:'+hash(h.user.email)),false);
+ assert.equal(denied.headers['Retry-After'],'10');
  // Changing a supplied IP header or socket address cannot bypass the global budget.
  const another=await send('POST','/auth/login',req,{'x-forwarded-for':'203.0.113.90'},'203.0.113.57');
  assert.equal(another.status,429);
  assert.equal(h.sessions.size,0);
- assert.equal(h.rates.size,1);
+ // A refused guess uses up nothing of the account.
+ assert.deepEqual([...new Set([...h.rates.keys()].map(key=>key.split(':')[0]))].sort(),['login-source','login-work']);
 });
 
-test('unknown accounts never expend the expensive-password verification budget',async()=>{
- const unknown=await send('POST','/auth/login',{email:'missing'+Date.now()+'@example.test',password:'wrong'});
- assert.equal(unknown.status,401);
- assert.equal(h.rates.has('login-work:'+hash('all-identities')),false);
- assert.equal(h.rates.has('login-failure:'+hash('unknown-account')),true);
+test('a missing account takes the same path as an existing one, so neither answer nor budget tells them apart',async()=>{
+ const seen=[];
+ for(const email of [h.user.email,'missing@example.test']){
+  h.rates.clear();
+  const wrong=await send('POST','/auth/login',{email,password:'wrong'});
+  const work=h.rates.get('login-work:'+hash('all-identities'));
+  h.rates.set('login-origin:'+hash('198.51.100.72 '+email),20);
+  seen.push([wrong,work,await send('POST','/auth/login',{email,password:'wrong'})]);
+ }
+ assert.deepEqual([seen[0][0].status,seen[0][1],seen[0][2].status],[401,1,429]);
+ assert.deepEqual(seen[0],seen[1]);
 });
 
 test('malformed login input cannot fill hashed account rate-limit storage',async()=>{

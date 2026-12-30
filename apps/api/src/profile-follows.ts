@@ -1,6 +1,7 @@
 // 1CE v2: social follow relationships are PostgreSQL-only; no project/media grant.
 import type {QueryableV2} from '../../../packages/shared/contracts.js';
 import {sendJson as send} from './http.js';
+import {publicAccountSqlV2,visibleAccountSqlV2} from './profile-visibility.js';
 
 type FollowRequest={method?:string};
 type FollowResponse={
@@ -23,16 +24,18 @@ export async function handleProfileFollows<Request extends FollowRequest>(req:Re
  if(req.method!=='GET'&&Number(viewer!.id)===targetId){
   send(res,400,{error:'You cannot follow yourself'});return true;
  }
- const target=await pool.query('SELECT id FROM account_users WHERE id=$1',[targetId]);
+ // Someone already followed can always be unfollowed, also after leaving public view (T223).
+ const target=await pool.query('SELECT id FROM account_users WHERE id=$1 AND ('+visibleAccountSqlV2('$2')+
+  (req.method==='DELETE'?' OR EXISTS(SELECT 1 FROM v2_profile_follows f WHERE f.follower_id=$2::int AND f.followed_id=account_users.id)':'')+')',[targetId,viewer?.id??null]);
  if(!target.rowCount){send(res,404,{error:'Profile not found'});return true;}
  if(req.method==='GET'){
   const [followers,following,users,viewerRelation]=await Promise.all([
    pool.query('SELECT count(*)::int AS count FROM v2_profile_follows WHERE followed_id=$1',[targetId]),
-   pool.query('SELECT count(*)::int AS count FROM v2_profile_follows WHERE follower_id=$1',[targetId]),
+   pool.query('SELECT count(*)::int AS count FROM v2_profile_follows f JOIN account_users u ON u.id=f.followed_id WHERE f.follower_id=$1 AND '+publicAccountSqlV2('u'),[targetId]),
    pool.query(`SELECT u.id,u.username,u.name,u.picture,
     (u.avatar_key IS NOT NULL) AS has_avatar,u.avatar_updated_at
     FROM v2_profile_follows f JOIN account_users u ON u.id=f.followed_id
-    WHERE f.follower_id=$1 ORDER BY f.created_at DESC LIMIT 200`,[targetId]),
+    WHERE f.follower_id=$1 AND ${publicAccountSqlV2('u')} ORDER BY f.created_at DESC LIMIT 200`,[targetId]),
    viewer?.id?pool.query('SELECT 1 FROM v2_profile_follows WHERE follower_id=$1 AND followed_id=$2',[viewer.id,targetId]):Promise.resolve({rowCount:0})
   ]);
   send(res,200,{

@@ -106,11 +106,31 @@ Revoke, restore and the invite limit keep their current routes.
 | `two_factor.enable`, `two_factor.disable`, `two_factor.recovery_codes` | `null` | `{}` |
 | `two_factor.verify` | `null` | `{method:"app"}` or `{method:"recovery"}` |
 | `two_factor.failed` | `null` | `{}` |
+| `login.account_failures` | `account` | `{moreThan,minutes}`: more failed sign-ins on it than this |
+| `login.total_failures` | `null` | `{moreThan,minutes}`: the same, over all accounts |
+
+The two `login.*` entries are written by the system, so their `admin` is `null`.
 
 `label` is read when the list is opened and is `null` if the account or request
 is gone; the log itself stores ids, not e-mails. An action and its entry are saved
 together: if the entry cannot be written, the action does not happen. The
 database refuses changes to and deletion of entries.
+
+## Failed sign-in alerts
+
+`GET /api/notifications` has `alerts` for admins only (others do not get the field):
+
+```json
+{"unread":0,"items":[],"alerts":[{"id":"login-12","reason":"account",
+ "moreThan":50,"minutes":60,"createdAt":"…","unread":true}]}
+```
+
+- `reason`: `account` (over 50 failures in an hour on one account) or `total`
+  (over 200 in an hour, all accounts). At most one alert per reason per hour.
+- `unread` clears with `POST /api/notifications/seen`, like the rest. Alerts are
+  not in `items` and not in the top `unread` count: add them on the screen.
+- Which account it was is in the audit log (`action=login.account_failures`). No
+  alert or entry holds an e-mail, an address or a password.
 
 ## Operations
 
