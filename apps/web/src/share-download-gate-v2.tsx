@@ -4,7 +4,8 @@
 import React,{useState} from 'react';
 import {GlassDialogOverlayV2,GlassDialogSurfaceV2} from './glass-dialog-v2';
 import './share-download-gate-v2.css';
-import {useProjectAuthorV2} from './pack-detail-metadata-v2';
+import {projectOwnerLabelV2,useProjectAuthorV2} from './pack-detail-metadata-v2';
+import type {ProjectOwnerV2} from './project-read-v2';
 import {rememberSharedReturnV2} from './shared-project-navigation-v2';
 import {deleteContactDetailsV2,saveContactKeyV2,sendContactV2,type ContactProjectV2} from './share-contact-v2';
 
@@ -21,8 +22,8 @@ export type DownloadGateV2={
  resume:()=>void;
 };
 /** The gate of a signed-in person, who has the project open in the app. */
-export const appDownloadGateV2=(project:ContactProjectV2,access:'contact'|'account',resume:()=>void,name?:string):DownloadGateV2=>
- ({access,project,path:'/api/activity/contact',body:{...project},name,resume});
+export const appDownloadGateV2=(project:ContactProjectV2,access:'contact'|'account',resume:()=>void,name?:string,owner?:ProjectOwnerV2):DownloadGateV2=>
+ ({access,project,owner:owner&&projectOwnerLabelV2(owner),path:'/api/activity/contact',body:{...project},name,resume});
 
 export default function DownloadGateDialogV2({gate,onClose}:{gate:DownloadGateV2;onClose:()=>void}){
  const known=gate.owner!==undefined,author=useProjectAuthorV2(known?undefined:gate.project.ownerId);

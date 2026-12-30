@@ -24,7 +24,7 @@ test('recent profile views are bounded, target isolated, and revalidate when rev
  assert.match(workspace,/\.slice\(-3\)/);
  assert.match(workspace,/setRecentProfiles\(activeProfileKey\?\[activeProfileKey\]:\[\]\)/);
  assert.match(workspace,/key=\{String\(account\?\.id\|\|'anonymous'\)\+':'\+profileKey\}/);
- assert.match(workspace,/active=\{activeProfileKey===profileKey&&!profilePackVisible\}/);
+ assert.match(workspace,/active=\{activeProfileKey===profileKey&&!profilePackVisible&&!profileMissing\}/);
  assert.match(profile,/\[active,requestKey,refreshRevision\]/);
  assert.match(profile,/lastVerifiedProfileKey\.current===requestKey/);
  assert.match(profile,/if\(!active\)return null;/);

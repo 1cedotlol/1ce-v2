@@ -326,6 +326,7 @@ export default function WorkspaceV2({user,profileId,initialTheme}:{user:AccountU
  const logout=async()=>{if(!apiBase)throw Error('API is not configured');const response=await apiRequest('/auth/logout',{method:'POST'});if(!response.ok)throw Error('Could not log out');window.location.assign('/login');};
  const [playerVisible,setPlayerVisible]=useState(false);
  const [profilePackVisible,setProfilePackVisible]=useState(false);
+ const [profileMissing,setProfileMissing]=useState(false);
  const [homePackVisible,setHomePackVisible]=useState(false);
  const [packImport,setPackImport]=useState<PackImportV2|null>(null);
  const [playRequest,setPlayRequest]=useState<{ownerId:number;kind:'beat'|'pack';id:string;nonce:number}|null>(null);
@@ -382,9 +383,9 @@ export default function WorkspaceV2({user,profileId,initialTheme}:{user:AccountU
  {!(view==='library'&&homePackVisible)&&<HeaderV2 view={view} user={account} onNavigate={onNavigate} showBack={showContextBack} onBack={onWorkspaceBack} onOpenNotification={openNotification} logoSrc={themeLogoV2(themePreview??theme)}/>}
  {packDetailVisible&&<div className="v2-pack-header-surface" aria-hidden="true"/>}
  <main className="onece-v2-workspace-main">
- <LibraryItemsV2 active={view==='library'} packImport={ownedImport} playRequest={playRequest} queueRequest={queueRequest} openRequest={openRequest} profileRouteKey={view==='profile'?(profileId||'own'):null} onProfilePackVisibility={setProfilePackVisible} onHomePackVisibility={setHomePackVisible} userId={account?.id} viewerName={account?.username?'@'+account.username:account?.name||undefined} onUpload={()=>onNavigate('upload')} onPlayerVisibility={setPlayerVisible} onPlaybackChange={setPlayback}/>
+ <LibraryItemsV2 active={view==='library'} packImport={ownedImport} playRequest={playRequest} queueRequest={queueRequest} openRequest={openRequest} profileRouteKey={view==='profile'?(profileId||'own'):null} onProfilePackVisibility={setProfilePackVisible} onProfileMissing={setProfileMissing} onHomePackVisibility={setHomePackVisible} userId={account?.id} viewerName={account?.username?'@'+account.username:account?.name||undefined} onUpload={()=>onNavigate('upload')} onPlayerVisibility={setPlayerVisible} onPlaybackChange={setPlayback}/>
  {visibleProfileKeys.map(profileKey=><PublicProfileV2 key={String(account?.id||'anonymous')+':'+profileKey}
-  active={activeProfileKey===profileKey&&!profilePackVisible} user={account} showBack profileId={profileKey==='own'?undefined:profileKey.slice('public:'.length)}
+  active={activeProfileKey===profileKey&&!profilePackVisible&&!profileMissing} user={account} showBack profileId={profileKey==='own'?undefined:profileKey.slice('public:'.length)}
   playback={playback} onPlayProject={requestPlayback} onQueueProject={requestQueue} onOpenProject={requestOpen}
   onIdentityUpdated={updated=>{
    if(!isAccountUserV2(updated))return;

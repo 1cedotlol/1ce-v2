@@ -2,6 +2,8 @@
 // These project references never authorize media or copy underlying assets.
 import type {ProjectIdentityV2,ProjectKindV2} from './project-identity-v2';
 
+/** T224: who made a project, for anyone who may open it; an e-mail is never a name. */
+export type ProjectOwnerV2={name:string|null;username:string|null};
 export type LibraryBeatV2=ProjectIdentityV2 & {
  id:string;owner_id:number;title:string;audio_file_id:number;cover_file_id:number|null;
  stems_file_id:number|null;pack_count:number;created_at:string;library_visible:boolean;
@@ -13,10 +15,13 @@ export type LibraryBeatV2=ProjectIdentityV2 & {
  wav_file_id?:number|null;
  /** T201: a shared track that its link does not offer for download. */
  download?:false;
+ /** Set on a project read from the play route. */
+ owner?:ProjectOwnerV2;
 };
 export type LibraryPackV2=ProjectIdentityV2 & {
  id:string;owner_id:number;title:string;cover_file_id:number|null;track_count:number;created_at:string;
  cover_style?:unknown;folder_ids?:string[];submitted_by?:string|null;
+ owner?:ProjectOwnerV2;
 };
 export type LibraryFolderV2={id:string;title:string;created_at:string;item_count:number};
 export type LibraryProjectsV2={beats:LibraryBeatV2[];packs:LibraryPackV2[];folders?:LibraryFolderV2[]};

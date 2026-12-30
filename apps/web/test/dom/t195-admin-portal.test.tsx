@@ -112,6 +112,22 @@ it('audit log: empty at first, then readable actions, filter and text kept as te
  expect(calls.at(-1)!.url.searchParams.get('action')).toBe('two_factor.failed');
 });
 
+it('T225 audit log: failed sign-in alerts have a name, a filter and the system as author',async()=>{
+ const entry=(id:string,action:string,target:object|null,moreThan:number)=>({id,at:'2026-12-30T12:00:00Z',action,admin:null,target,details:{moreThan,minutes:60}});
+ open({...base,'GET /api/admin/audit':()=>({body:{next:null,entries:[entry('3','login.account_failures',{type:'account',id:'7',label:'u7@example.com'},50),
+  entry('2','login.total_failures',null,200),{...entry('1','account.revoke',null,0),details:{}}]}})},'#audit');
+ const row=async(text:string)=>(await screen.findByText(text)).closest('li')!;
+ const account=await row('u7@example.com, more than 50 in 60 minutes'),total=await row('more than 200 in 60 minutes');
+ expect(account.querySelector('b')?.textContent).toBe('Many failed sign-ins on one account');
+ expect(total.querySelector('b')?.textContent).toBe('Many failed sign-ins across all accounts');
+ for(const item of [account,total]){expect(within(item).getByText('System')).toBeTruthy();expect(within(item).queryByText('Unknown')).toBeNull();}
+ expect(within(screen.getAllByRole('listitem')[2]).getByText('Unknown')).toBeTruthy(); // not written by the system
+ for(const action of ['login.account_failures','login.total_failures']){
+  fireEvent.change(screen.getByLabelText('Show'),{target:{value:action}});
+  await waitFor(()=>expect(calls.at(-1)!.url.searchParams.get('action')).toBe(action));
+ }
+});
+
 it('two steps: QR drawn here, wrong code, recovery codes once, then the panel',async()=>{
  let state:object=off;const codes=Array.from({length:10},(_,i)=>'ABCD'+i%8+'-EFGHJ');
  open({...base,'GET /api/admin/me':()=>me(state),

@@ -6,7 +6,8 @@ import {useEffect,useLayoutEffect,useRef} from 'react';
 
 const DEPTH_KEY='oneceDetailDepth';
 
-function entryDepth(){
+/** How many open detail layers the current history entry stands for. */
+export function detailEntryDepthV2(){
  const state:unknown=window.history.state;
  const depth=state&&typeof state==='object'?(state as Record<string,unknown>)[DEPTH_KEY]:undefined;
  return typeof depth==='number'&&Number.isInteger(depth)&&depth>0?depth:0;
@@ -16,7 +17,7 @@ type Layers={enabled:boolean;depth:number;closeTo:(depth:number)=>void};
 
 function syncEntry(layers:Layers,rewinding:{current:boolean}){
  if(!layers.enabled||rewinding.current)return;
- const entry=entryDepth();
+ const entry=detailEntryDepthV2();
  try{
   if(layers.depth>entry){
    // The entries keep the router state, so the page and its route stay the same.
@@ -45,7 +46,7 @@ export function useDetailHistoryV2(enabled:boolean,depth:number,closeTo:(depth:n
    rewinding.current=false;
    const current=layers.current;
    if(!current.enabled)return;
-   const target=entryDepth();
+   const target=detailEntryDepthV2();
    if(!ours&&target<current.depth)current.closeTo(target);
    else syncEntry(current,rewinding);
   };

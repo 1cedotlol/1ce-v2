@@ -104,8 +104,8 @@ a{color:inherit;text-decoration:none}
 .ad-uses{flex-basis:100%}
 .ad-more{display:block;margin:18px auto 0;padding:10px 20px;border:0;border-radius:999px;background:#1f1d28;color:#f4f4f6;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
 .ad-more:hover{background:#2a2836}
-.ad-select{display:flex;align-items:center;gap:10px;color:#a8a6b3;font-size:14px}
-.ad-select select{padding:9px 12px;border:0;border-radius:10px;background:#1f1d28;color:#f4f4f6;font:inherit;font-size:14px}
+.ad-select{display:flex;min-width:0;max-width:100%;align-items:center;gap:10px;color:#a8a6b3;font-size:14px}
+.ad-select select{min-width:0;max-width:100%;padding:9px 12px;border:0;border-radius:10px;background:#1f1d28;color:#f4f4f6;font:inherit;font-size:14px}
 .ad-log{gap:0}
 .ad-log li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 18px;padding:13px 0;border-top:1px solid #ffffff12}
 .ad-log li:first-child{border-top:0}

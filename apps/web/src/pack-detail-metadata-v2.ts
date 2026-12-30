@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import type {LibraryBeatV2,LibraryPackV2} from './project-read-v2';
+import type {LibraryBeatV2,LibraryPackV2,ProjectOwnerV2} from './project-read-v2';
 import {apiBase,apiFetch,apiUrl} from './api-client-v2';
 
 const audioKey=(track:Pick<LibraryBeatV2,'owner_id'|'audio_file_id'>)=>track.owner_id+':'+track.audio_file_id;
@@ -43,7 +43,7 @@ export function formatPackDurationV2(seconds:number):string{
 // Read only the existing authorized public profile and media routes. Probe
 // metadata sequentially (never play or decode audio); cancel on navigation.
 export function usePackDetailMetadataV2(pack:LibraryPackV2|null,tracks:LibraryBeatV2[],loading:boolean,viewerId?:number,viewerName?:string){
- const author=useProjectAuthorV2(pack?.owner_id,viewerId,viewerName);
+ const author=useProjectAuthorV2(pack?.owner_id,viewerId,viewerName,pack?.owner);
  const [result,setResult]=useState<{key:string;total:number|null;viewerId?:number}|null>(null);
  const durationCache=useRef(new Map<string,number>());
  const trackKey=tracks.map(audioKey).sort().join(',');
@@ -79,11 +79,15 @@ export function usePackDetailMetadataV2(pack:LibraryPackV2|null,tracks:LibraryBe
  };
 }
 
+export const projectOwnerLabelV2=(owner:ProjectOwnerV2):string|null=>owner.username?'@'+owner.username:owner.name;
+
 // Resolve the original project author without using another viewer's stale name.
-export function useProjectAuthorV2(ownerId?:number,viewerId?:number,viewerName?:string){
+// T225: the project names its owner, also when that account has no public profile.
+export function useProjectAuthorV2(ownerId?:number,viewerId?:number,viewerName?:string,owner?:ProjectOwnerV2){
+ const named=owner!==undefined;
  const [author,setAuthor]=useState<{ownerId:number;viewerId?:number;name:string}|null>(null);
  useEffect(()=>{
-  if(!ownerId||ownerId===viewerId&&viewerName||!apiBase)return;
+  if(!ownerId||named||ownerId===viewerId&&viewerName||!apiBase)return;
   const controller=new AbortController();
   void apiFetch('/api/public/profile/'+ownerId,{cache:'no-store',signal:controller.signal})
    .then(data=>{
@@ -94,6 +98,8 @@ export function useProjectAuthorV2(ownerId?:number,viewerId?:number,viewerName?:
     }
    }).catch(()=>{});
   return()=>controller.abort();
- },[ownerId,viewerId,viewerName]);
- return ownerId===viewerId&&viewerName?viewerName:author&&author.ownerId===ownerId&&author.viewerId===viewerId?author.name:null;
+ },[ownerId,viewerId,viewerName,named]);
+ if(ownerId===viewerId&&viewerName)return viewerName;
+ if(owner)return projectOwnerLabelV2(owner);
+ return author&&author.ownerId===ownerId&&author.viewerId===viewerId?author.name:null;
 }
