@@ -221,6 +221,9 @@
 .onece-video-el-art { aspect-ratio: 1; line-height: normal; white-space: normal; text-align: left; }
 .onece-video-el-art::before { inset: 0; }
 .onece-video-el-art .v2-tpl { pointer-events: none; }
+.onece-video-logo { display: block; width: 100%; }
+.onece-video-logo canvas { display: block; width: 100%; height: 100%; }
+.onece-video-el-art .onece-video-logo { pointer-events: none; }
 .onece-video-el-art .onece-video-handle { right: 4px; bottom: 4px; }
 .onece-video-guide { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--1ce-accent); pointer-events: none; z-index: 2; }
 .onece-video-preview-empty { color: var(--1ce-n-938ba6); font-size: 12px; }
@@ -332,6 +335,8 @@
 .onece-video-art-grid button:hover { border-color: #ffffff30; }
 .onece-video-art-grid button[aria-checked="true"] { border-color: var(--1ce-accent-9a80d2); background: var(--1ce-n-211a30); box-shadow: 0 0 0 1px var(--1ce-accent-9a80d2); }
 .onece-video-art-grid .onece-video-art-none { color: var(--1ce-n-a69db8); font: inherit; font-size: 11px; }
+/* The chrome needs a dark tile, also in light themes and when selected. */
+.onece-video-art-grid button.onece-video-art-logo { display: grid; align-items: center; background: #0d0b12; }
 .onece-video-art-motion { position: absolute; right: 4px; bottom: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--1ce-accent); pointer-events: none; }
 .onece-video-art-colors { display: flex; flex-wrap: wrap; gap: 6px; }
 .onece-video-art-colors button { width: 26px; height: 26px; padding: 0; border: 1px solid #ffffff1f; border-radius: 50%; cursor: pointer; }

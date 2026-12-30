@@ -6,8 +6,9 @@ import {Download,Film,Image as ImageIcon,Move,Pause,Play,RotateCcw,Sparkles,X} f
 import './video-editor-v2.css';
 import CoverTemplateV2 from './cover-template-v2';
 import {COVER_PALETTE_V2,coverColorCssV2,getCoverTemplateV2,resolveCoverColorV2} from './cover-templates-v2';
-import {VIDEO_ART_WIDTH_V2,normalizeVideoArtV2,videoArtOptionsV2,videoArtTemplatesV2,type VideoArtV2} from './video-art-v2';
-import {fallbackVideoArtV2,prepareVideoArtV2,type VideoArtLayerV2} from './video-art-raster-v2';
+import {VIDEO_ART_WIDTH_V2,VIDEO_LOGOS_V2,getVideoLogoV2,normalizeVideoArtV2,videoArtOptionsV2,videoArtTemplatesV2,type VideoArtV2} from './video-art-v2';
+import VideoLogoV2 from './video-logo-v2';
+import {fallbackVideoArtV2,prepareVideoArtV2,prepareVideoLogoV2,type VideoArtLayerV2} from './video-art-raster-v2';
 
 export type VideoFontId='script'|'inter';
 export type VideoElementId='cover'|'art'|'title'|'info'|'wave'|'credit';
@@ -220,6 +221,7 @@ export function VideoEditorPanel({audioFile,audioUrl,state,onChange,onPlayback,o
  const artText={beatName:state.beatName,credit:state.credit,bpm:state.bpm,musicalKey:state.musicalKey};
  const artColor=resolveCoverColorV2(art.color,state.beatName.trim().toLowerCase()||'1ce');
  const artMeta=getCoverTemplateV2(art.template);
+ const artLogo=getVideoLogoV2(art.template);
  const setBackground=(patch:Partial<VideoBackground>)=>onChange({background:{...state.background,...patch}});
  const [analysis,setAnalysis]=useState<Analysis|null>(null);
  const [failed,setFailed]=useState<File|null>(null);
@@ -287,10 +289,16 @@ export function VideoEditorPanel({audioFile,audioUrl,state,onChange,onPlayback,o
   </div>
 
   <div className="onece-video-section">
-   <span className="onece-video-label">Template{artMeta?<small> {artMeta.name}{artMeta.animated?' · animated':''}</small>:null}</span>
+   <span className="onece-video-label">Template{artMeta?<small> {artMeta.name}{artMeta.animated?' · animated':''}</small>:artLogo?<small> {artLogo.name} · animated</small>:null}</span>
    <div className="onece-video-art-grid" role="radiogroup" aria-label="Template">
     <button type="button" role="radio" aria-checked={!art.template} className="onece-video-art-none"
      onClick={()=>{setArt({template:null});if(selected==='art')onSelect(null);}}>None</button>
+    {VIDEO_LOGOS_V2.map(entry=><button key={entry.id} type="button" role="radio" aria-checked={art.template===entry.id}
+     title={entry.name+' (animated)'} aria-label={entry.name+', animated'} className="onece-video-art-logo"
+     onClick={()=>{setArt({template:entry.id});onSelect('art');}}>
+     <VideoLogoV2 id={entry.id} animateOnHover/>
+     <i className="onece-video-art-motion" aria-hidden="true"/>
+    </button>)}
     {videoArtTemplatesV2.map(entry=><button key={entry.id} type="button" role="radio" aria-checked={art.template===entry.id}
      title={entry.name+(entry.animated?' (animated)':'')} aria-label={entry.name+(entry.animated?', animated':'')}
      onClick={()=>{setArt({template:entry.id});onSelect('art');}}>
@@ -553,11 +561,16 @@ async function prepareFrameDrawer(state:VideoEditorState,cover:File|null,backgro
  }
  // Template art: drawn from its own HTML/CSS; a plain colour shape if the browser refuses.
  const artOptions=videoArtOptionsV2(state.art,state);
- const artSize=VIDEO_ART_WIDTH_V2/100*W*placementOf(layout,'art').scale;
+ const artLogo=getVideoLogoV2(normalizeVideoArtV2(state.art).template);
+ const artSize=(artLogo?.width??VIDEO_ART_WIDTH_V2)/100*W*placementOf(layout,'art').scale;
+ const artHeight=artSize/(artLogo?.aspect??1);
  let art:VideoArtLayerV2|null=null;
  if(artOptions){
   try{art=await prepareVideoArtV2(artOptions,artSize);}
   catch{art=fallbackVideoArtV2(artOptions,artSize);}
+ }else if(artLogo){
+  try{art=await prepareVideoLogoV2(artSize);}
+  catch{base?.dispose();own?.dispose();throw Error('Unable to load the template. Check your connection and try again.');}
  }
  const back=background.mode==='media'?own:background.mode==='blur'?base:null;
  const blur=Math.max(0,Math.min(MAX_BLUR,background.blur));
@@ -592,7 +605,9 @@ async function prepareFrameDrawer(state:VideoEditorState,cover:File|null,backgro
   }
   if(art){
    const a=at('art');
-   g.drawImage(art.current(),a.x-artSize/2,a.y-artSize/2,artSize,artSize);
+   if(artLogo)g.imageSmoothingQuality='high';
+   g.drawImage(art.current(),a.x-artSize/2,a.y-artHeight/2,artSize,artHeight);
+   g.imageSmoothingQuality='low';
   }
   g.textAlign='center';g.textBaseline='middle';g.fillStyle='#fff';
   const shown=(id:VideoElementId)=>isVideoElementShown(state,id);
@@ -765,6 +780,7 @@ export function VideoTemplatePreview({state,coverUrl,peaks,progress,selected,onS
  const info=infoText(state);
  const bars=useMemo(()=>waveBars(peaks),[peaks]);
  const artOptions=videoArtOptionsV2(state.art,state);
+ const artLogo=getVideoLogoV2(normalizeVideoArtV2(state.art).template);
  const latest=useRef({state,onLayout});latest.current={state,onLayout};
  const shown=(id:VideoElementId)=>isVideoElementShown(state,id);
  const update=(id:VideoElementId,patch:Partial<VideoPlacement>)=>{
@@ -880,6 +896,8 @@ export function VideoTemplatePreview({state,coverUrl,peaks,progress,selected,onS
   </>,{width:coverWidthPercent(aspect,state.layout.cover.scale,coverIsVideo)+'%'})}
   {artOptions&&element('art',<CoverTemplateV2 {...artOptions} playing={progress!==null}/>,
    {width:VIDEO_ART_WIDTH_V2*placementOf(state.layout,'art').scale+'%'})}
+  {artLogo&&element('art',<VideoLogoV2 id={artLogo.id} seconds={progress}/>,
+   {width:artLogo.width*placementOf(state.layout,'art').scale+'%',aspectRatio:artLogo.aspect})}
   {snapped&&<span className="onece-video-guide" aria-hidden="true"/>}
   {shown('title')&&element('title',<strong style={{fontFamily:font.family}} data-font={state.font}>{titleText(state)}</strong>)}
   {info&&shown('info')&&element('info',<span>{info}</span>)}

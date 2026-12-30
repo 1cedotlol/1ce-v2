@@ -9,9 +9,9 @@ import {
 const read=path=>readFileSync(new URL('../src/'+path,import.meta.url),'utf8');
 const text={beatName:'Night Drive',credit:'@tof x @edu',bpm:'140',musicalKey:'F#m'};
 
-test('the video editor offers all 50 templates, CDs first',()=>{
+test('the video editor offers all 51 templates, CDs first',()=>{
  assert.equal(videoArtTemplatesV2.length,COVER_TEMPLATES_V2.length);
- assert.equal(videoArtTemplatesV2.length,50);
+ assert.equal(videoArtTemplatesV2.length,51);
  const firstPack=videoArtTemplatesV2.findIndex(entry=>entry.kind==='pack-frame');
  assert.ok(videoArtTemplatesV2.slice(0,firstPack).every(entry=>entry.kind==='cd'));
  assert.ok(videoArtTemplatesV2.slice(firstPack).every(entry=>entry.kind==='pack-frame'));
