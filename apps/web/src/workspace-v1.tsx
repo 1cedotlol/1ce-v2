@@ -16,11 +16,12 @@ import {ProjectFlagsProviderV2} from './project-flags-v2';
 import {ProjectCoverCacheProviderV2} from './project-cover-v2';
 import {ProjectMergeDragProviderV2} from './project-merge-drag-v2';
 import AccountSettingsV2 from './account-settings-v2';
+import DashboardV2 from './dashboard-v2';
 import {profilePictureV2} from './profile-picture-v2';
 import {isAccountUserV2,type AccountUserV2} from './account-identity-v2';
 import {applyThemeV2,clearThemeV2,normalizeThemeV2,storeThemeV2,themeLogoV2,type ThemeIdV2} from './theme-v2';
 import {apiBase,apiFetch,apiRequest} from './api-client-v2';
-type WorkspaceView='library'|'discover'|'upload'|'account'|'edit-profile'|'profile';
+type WorkspaceView='library'|'discover'|'upload'|'account'|'dashboard'|'edit-profile'|'profile';
 function HomeMark() {
   // Home navigation uses a house. The Catalog tab retains its own 3-stroke glyph.
   return <House className="w-5 h-5" size={22} strokeWidth={1.7} aria-hidden="true"/>;
@@ -48,7 +49,8 @@ function CompactWorkspaceNav({ view, disabled, onNavigate }:{view:WorkspaceView;
     { id: 'upload', label: 'Upload', icon: <UploadMark /> },
     { id: 'account', label: 'Settings', icon: <SettingsMark /> }
   ]
-  const current = items.find(item => item.id === view) || items[0]
+  // The Dashboard is opened from Settings, so Settings stays the current item.
+  const current = items.find(item => item.id === (view === 'dashboard' ? 'account' : view)) || items[0]
   const listId = React.useId()
   const pointerInside = React.useRef(false)
   const suppressHover = React.useRef(false)
@@ -176,7 +178,7 @@ function CompactWorkspaceNav({ view, disabled, onNavigate }:{view:WorkspaceView;
 }
 
 
-function HeaderV2({view,user,onNavigate,showBack,onBack,logoSrc}:{view:WorkspaceView;user:AccountUserV2|null;onNavigate:(next:WorkspaceView)=>void;showBack:boolean;onBack:()=>void;logoSrc:string}){
+function HeaderV2({view,user,onNavigate,onOpenNotification,showBack,onBack,logoSrc}:{view:WorkspaceView;user:AccountUserV2|null;onNavigate:(next:WorkspaceView)=>void;onOpenNotification:(eventId?:string)=>void;showBack:boolean;onBack:()=>void;logoSrc:string}){
  const picture=profilePictureV2(user);
  return <>
  <style>{`.onece-workspace-header {
@@ -247,7 +249,7 @@ function HeaderV2({view,user,onNavigate,showBack,onBack,logoSrc}:{view:Workspace
  <div className="onece-workspace-brand">{view==='edit-profile'&&showBack&&<button type="button" className="library-settings onece-workspace-back" aria-label="Go back" title="Back" onClick={onBack}><ChevronLeft aria-hidden="true"/></button>}<button type="button" className="onece-workspace-logo-home" aria-label="Go to Home" title="Home" onClick={()=>onNavigate('library')}><img src={logoSrc} alt="1CE"/></button></div>
  <div className="onece-workspace-actions">
  {/* T125: the original top bar; the bell is its only addition, next to Profile. */}
- <NotificationsBellV2 userId={user?.id} onNavigate={()=>onNavigate('library')}/>
+ <NotificationsBellV2 userId={user?.id} onNavigate={onOpenNotification}/>
  {view!=='account'&&<button type="button" className="library-settings library-profile-trigger" title="My Profile" aria-label="My Profile" onClick={()=>onNavigate('profile')}>
  {picture ? <img src={picture} alt="" referrerPolicy="no-referrer"/> : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2Z"/></svg>}
  </button>}
@@ -335,7 +337,7 @@ export default function WorkspaceV2({user,profileId,initialTheme}:{user:AccountU
  const requestOpen=(ownerId:number,kind:'beat'|'pack',id:string)=>setOpenRequest(previous=>({ownerId,kind,id,nonce:(previous?.nonce||0)+1}));
  // Cancel stale cross-page commands when a different account signs in.
  useEffect(()=>{setPlayRequest(null);setQueueRequest(null);setOpenRequest(null);setPlayback(null);setPackImport(null);},[account?.id]);
- const view:WorkspaceView=profileId?'profile':location.pathname==='/app/library'?'library':location.pathname.endsWith('/discover')?'discover':location.pathname.endsWith('/upload')?'upload':location.pathname.endsWith('/settings')?'account':location.pathname.endsWith('/profile/edit')?'edit-profile':'profile';
+ const view:WorkspaceView=profileId?'profile':location.pathname==='/app/library'?'library':location.pathname.endsWith('/discover')?'discover':location.pathname.endsWith('/upload')?'upload':location.pathname.endsWith('/settings')?'account':location.pathname==='/app/dashboard'?'dashboard':location.pathname.endsWith('/profile/edit')?'edit-profile':'profile';
  // Open links through the exact same authorized manifest path as card clicks.
  // Runs after the account reset effect, never relies on Catalog visibility.
  useEffect(()=>{
@@ -366,15 +368,18 @@ export default function WorkspaceV2({user,profileId,initialTheme}:{user:AccountU
  const previousWorkspacePath=typeof location.state?.oneceFromPath==='string'?location.state.oneceFromPath:null;
  const showContextBack=previousWorkspacePath!=='/app/library';
  const onNavigate=(next:WorkspaceView)=>navigate(next==='library'?'/app/library':next==='account'?'/app/settings':next==='edit-profile'?'/app/profile/edit':'/app/'+next,{state:{oneceFromPath:location.pathname}});
+ // From the Dashboard itself, only the highlighted event changes.
+ const openNotification=(eventId?:string)=>navigate('/app/dashboard'+(eventId?'?event='+encodeURIComponent(eventId):''),
+  view==='dashboard'?{replace:true,state:location.state}:{state:{oneceFromPath:location.pathname}});
  const onWorkspaceBack=()=>{
   if(previousWorkspacePath&&typeof window.history.state?.idx==='number'&&window.history.state.idx>0)navigate(-1);
   else onNavigate('library');
  };
- useEffect(()=>{document.title=({library:'Home',discover:'World',upload:'Upload',account:'Settings',profile:'Profile','edit-profile':'Edit Profile'}[view]||'Home')+' — 1CE'},[view]);
+ useEffect(()=>{document.title=({library:'Home',discover:'World',upload:'Upload',account:'Settings',dashboard:'Dashboard',profile:'Profile','edit-profile':'Edit Profile'}[view]||'Home')+' — 1CE'},[view]);
  const packDetailVisible=(view==='library'&&homePackVisible)||(view==='profile'&&profilePackVisible);
  return <ProjectCoverCacheProviderV2 viewerId={Number(account?.id)||null}><ProjectFlagsProviderV2 viewerId={Number(account?.id)||null}><ProjectMergeDragProviderV2 viewerId={account?.id}><div className={'onece-workspace-shell'+(view==='library'&&!homePackVisible?' onece-library-view':'')+(packDetailVisible?' onece-pack-scroll-contained':'')+(packDetailVisible&&playerVisible?' onece-pack-player-visible':'')}>
  <style>{`.onece-library-inactive{position:static!important;padding:0!important;margin:0!important;min-height:0!important;height:0!important;overflow:visible!important}.onece-library-inactive>.beat-profile-content{display:none!important}`}</style>
- {!(view==='library'&&homePackVisible)&&<HeaderV2 view={view} user={account} onNavigate={onNavigate} showBack={showContextBack} onBack={onWorkspaceBack} logoSrc={themeLogoV2(themePreview??theme)}/>}
+ {!(view==='library'&&homePackVisible)&&<HeaderV2 view={view} user={account} onNavigate={onNavigate} showBack={showContextBack} onBack={onWorkspaceBack} onOpenNotification={openNotification} logoSrc={themeLogoV2(themePreview??theme)}/>}
  {packDetailVisible&&<div className="v2-pack-header-surface" aria-hidden="true"/>}
  <main className="onece-v2-workspace-main">
  <LibraryItemsV2 active={view==='library'} packImport={ownedImport} playRequest={playRequest} queueRequest={queueRequest} openRequest={openRequest} profileRouteKey={view==='profile'?(profileId||'own'):null} onProfilePackVisibility={setProfilePackVisible} onHomePackVisibility={setHomePackVisible} userId={account?.id} viewerName={account?.username?'@'+account.username:account?.name||undefined} onUpload={()=>onNavigate('upload')} onPlayerVisibility={setPlayerVisible} onPlaybackChange={setPlayback}/>
@@ -399,7 +404,10 @@ export default function WorkspaceV2({user,profileId,initialTheme}:{user:AccountU
   if(open)navigate('/app/library',{replace:true});
  }}/>}
  {view==='library'||view==='profile'||view==='discover'||view==='upload'?null:
- view==='account'&&account?<AccountSettingsV2 user={account} onUserChange={setAccount} onViewProfile={()=>onNavigate('profile')} onLogout={logout} theme={theme} themeSaving={themeSaving} themeError={themeError} onThemeChange={chooseTheme} onThemePreview={previewTheme} onThemePreviewEnd={endThemePreview}/>:
+ view==='account'&&account?<AccountSettingsV2 user={account} onUserChange={setAccount} onViewProfile={()=>onNavigate('profile')} onOpenDashboard={()=>onNavigate('dashboard')} onLogout={logout} theme={theme} themeSaving={themeSaving} themeError={themeError} onThemeChange={chooseTheme} onThemePreview={previewTheme} onThemePreviewEnd={endThemePreview}/>:
+view==='dashboard'&&account?<DashboardV2 key={account.id} userId={account.id} eventId={new URLSearchParams(location.search).get('event')} eventKey={location.key}
+  onBack={()=>previousWorkspacePath&&window.history.state?.idx>0?navigate(-1):onNavigate('account')}
+  onOpenProject={(kind,id)=>navigate('/u/'+account.id+'?project='+kind+':'+id,{state:{oneceFromPath:location.pathname}})}/>:
 view==='edit-profile'?<section className="onece-workspace-placeholder"><h1>Edit Profile</h1><p>Profile editing is not yet available in v2.</p></section>:
  <section className="onece-workspace-placeholder"><h1>Settings</h1><p>Sign in to manage account settings.</p></section>}
  </main>

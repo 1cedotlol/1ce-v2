@@ -28,5 +28,6 @@ import './account-settings-v2.css';
 import './trash-settings-v2.css';
 import './customize-settings-v2.css';
 import './invites-settings-v2.css';
+import './dashboard-v2.css';
 import './shared-pack-page-v2.css';
 import './upload-portal-page-v2.css';
