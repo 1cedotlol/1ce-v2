@@ -6,6 +6,7 @@ import type {QueryableV2} from '../../../packages/shared/contracts.js';
 import {S3Client,PutObjectCommand,GetObjectCommand,DeleteObjectCommand} from '@aws-sdk/client-s3';
 import {normalizeProfileLinksV2,storeProfileLinksV2} from './profile-links.js';
 import {visibleAccountSqlV2} from './profile-visibility.js';
+import {withPrivateTemplatesV2} from './private-templates.js';
 import {sendJson as send,readBodyBytes} from './http.js';
 import {r2Storage as storage} from './storage.js';
 
@@ -102,7 +103,7 @@ export async function handleProfileIdentity(req:IncomingMessage,res:ServerRespon
    if((error as {code?:string}|null)?.code==='23505'){send(res,409,{error:'This username is already taken.'});return true;}
    throw error;
   }finally{if(transaction)(db as DatabaseClientV2).release();}
-  send(res,200,{user:await currentUser(req),...(changeLinks?{links}: {})});return true;
+  send(res,200,{user:withPrivateTemplatesV2(await currentUser(req)),...(changeLinks?{links}: {})});return true;
  }
  if(pathname==='/auth/me/avatar'){
   if(!['POST','DELETE'].includes(req.method||'')){send(res,405,{error:'Method not allowed'});return true;}
@@ -114,7 +115,7 @@ export async function handleProfileIdentity(req:IncomingMessage,res:ServerRespon
    const changed=await changeAvatar(pool,user.id,null);
    if(!changed.found){send(res,404,{error:'Account not found'});return true;}
    await removeOldAvatar(store.s3,store.bucket,changed.previous,user.id);
-   send(res,200,{user:await currentUser(req)});return true;
+   send(res,200,{user:withPrivateTemplatesV2(await currentUser(req))});return true;
   }
   const bytes=await readBodyBytes(req,maxAvatarBytes);
   if(!bytes){send(res,413,{error:'Avatar must be smaller than 5 MB.'});return true;}
@@ -128,7 +129,7 @@ export async function handleProfileIdentity(req:IncomingMessage,res:ServerRespon
   catch(error){await removeOldAvatar(store.s3,store.bucket,key,user.id);throw error;}
   if(!changed.found){await removeOldAvatar(store.s3,store.bucket,key,user.id);send(res,404,{error:'Account not found'});return true;}
   await removeOldAvatar(store.s3,store.bucket,changed.previous,user.id);
-  send(res,200,{user:await currentUser(req)});return true;
+  send(res,200,{user:withPrivateTemplatesV2(await currentUser(req))});return true;
  }
  return false;
 }

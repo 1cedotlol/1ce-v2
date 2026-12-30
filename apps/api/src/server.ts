@@ -35,6 +35,7 @@ import {handleInviteCodes} from './invite-codes.js';
 import {handleThemePreferences} from './theme-preferences.js';
 import { handleProfileFollows } from './profile-follows.js';
 import { handleProfileIdentity } from './profile-identity.js';
+import {withPrivateTemplatesV2} from './private-templates.js';
 import {parseGoogleAccessToken,parseVerifiedGoogleUser,type VerifiedGoogleV2} from './google-identity.js';
 import {API_KEY_REQUESTS_PER_MINUTE_V2,apiKeyOfRequestV2,apiKeyRefusalV2,handleApiKeysV2,resolveApiKeyV2} from './api-keys.js';
 import {DESKTOP_ROUTE_FORBIDDEN_V2,DESKTOP_SESSION_EXPIRED_V2,desktopRouteAllowedV2,desktopTokenOfRequestV2,handleDesktopLoginV2,handleDesktopSessionsV2,resolveDesktopAccessV2} from './desktop-login.js';
@@ -277,7 +278,7 @@ const server=createServer(async(req,res)=>{
    // T223: a browser that is signed in, however it did, is a known one for this account's password login.
    const browser=currentUser===sessionUser?knownBrowserCookieV2(parseCookies(req.headers.cookie)[browserCookieNameV2],user.id):null;
    if(browser)res.setHeader('Set-Cookie',browser);
-   return json(res,200,{user});
+   return json(res,200,{user:withPrivateTemplatesV2(user)});
   }
   if(pathname==='/auth/logout'&&req.method==='POST'){const token=parseCookies(req.headers.cookie)[cookieName];if(token)await pool.query('DELETE FROM account_sessions WHERE token_hash=$1',[hash(token)]);return json(res,200,{ok:true},{'Set-Cookie':cookie('',0)});}
   if(pathname==='/auth/login'&&req.method==='POST'){

@@ -6,6 +6,7 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {ProjectKindV2,QueryableV2} from '../../../packages/shared/contracts.js';
 import {moveProjectToTrash} from './trash.js';
 import {parseCoverStyleV2} from './cover-style.js';
+import {coverStyleAllowedV2,TEMPLATE_NOT_AVAILABLE_V2} from './private-templates.js';
 import {sendJson as send,readJsonObject} from './http.js';
 import {checkBaseBeat,checkMarkAsSong,checkPublishSongs,checkSongsIntoPack,cleanArtistName,parseTrackType,trackTypeMismatch,trackTypeOf,type TrackTypeV2} from './song-tracks.js';
 
@@ -430,6 +431,7 @@ export async function handleProjectActions(req:IncomingMessage,res:ServerRespons
    (hasStyle&&body?.coverStyle!==null&&!style)){
    send(res,400,{error:'Specify one valid title, coverFileId, coverStyle or beat stemsFileId'});return true;
   }
+  if(!coverStyleAllowedV2(user,style)){send(res,403,TEMPLATE_NOT_AVAILABLE_V2);return true;}
   const expected=expectedTrackType(body),trackType=hasTrackType?parseTrackType(body?.trackType):null;
   if(!expected||hasTrackType&&!trackType){send(res,400,invalidTrackType().data);return true;}
   const baseValue=body?.baseBeatId,baseBeatId=baseValue==null?null:typeof baseValue==='string'&&uuid.test(baseValue)?baseValue.toLowerCase():false;

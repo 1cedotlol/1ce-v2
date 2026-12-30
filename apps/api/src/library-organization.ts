@@ -13,6 +13,7 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {ProjectKindV2,QueryableV2} from '../../../packages/shared/contracts.js';
 import {rateLimitExceeded} from './api-rate-limits.js';
 import {parseCoverStyleV2} from './cover-style.js';
+import {coverStyleAllowedV2,TEMPLATE_NOT_AVAILABLE_V2} from './private-templates.js';
 import {libraryStorageV2} from './library-files.js';
 import {processPendingTrashJobs,publicCopiesSql,retireMedia,unpairWavs} from './trash.js';
 import {sendJson as send,readJsonObject} from './http.js';
@@ -285,6 +286,8 @@ async function collaboratorEdit(req:IncomingMessage,res:ServerResponse,parts:str
  if(Number(hasTitle)+Number(hasStyle)!==1||(hasTitle&&(!title||title.length>180))||(hasStyle&&body?.coverStyle!==null&&!style)){
   send(res,400,{error:'Specify one valid title or coverStyle'});return;
  }
+ // The editor's own access counts, not the owner's.
+ if(!coverStyleAllowedV2({id:viewer},style)){send(res,403,TEMPLATE_NOT_AVAILABLE_V2);return;}
  // The owner's lock: collaborator edits serialize with the owner's own writes and Trash.
  const out=await ownerTx(pool,ownerId,async db=>{
   const allowed=await db.query("SELECT 1 FROM v2_project_collaborators WHERE owner_id=$1 AND kind=$2 AND project_id=$3 AND user_id=$4 AND permission='edit'",[ownerId,kind,id,viewer]);
