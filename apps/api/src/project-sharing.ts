@@ -6,6 +6,7 @@
 // Viewer routes:  /api/notifications, /api/activity/*  (session)
 //                 GET /api/sharing/:kind/:id/listens  (owner: who listened, share-listens.ts)
 //                 GET|DELETE /api/sharing/:kind/:id/contacts[/:id]  (owner: who left a name, share-download-access.ts)
+//                 /api/dashboard[...]  (owner: all projects together, user-dashboard.ts)
 // Link routes:    /api/public/shared/:token/(unlock|download|contact|play|listens|comments)
 //                 /download/:beatId is one MP3, /download the whole pack as a ZIP (T207);
 //                 https://1ce.lol/d/:token/:beatId in an e-mail opens the first one (T205)
@@ -513,7 +514,8 @@ async function publicLinkRoute(req:IncomingMessage,res:ServerResponse,parts:stri
  send(res,405,{error:'Method not allowed'});return true;
 }
 
-const eventSql=`SELECT e.id,e.event,e.kind,e.project_id,e.beat_id,e.seconds,e.duration,e.listened,e.created_at,
+/** One activity item: the bell, a project's activity and the user's dashboard (user-dashboard.ts) share it. */
+export const eventSql=`SELECT e.id,e.event,e.kind,e.project_id,e.beat_id,e.seconds,e.duration,e.listened,e.created_at,
   u.username AS viewer_username,u.name AS viewer_name,
   COALESCE(pk.title,bp.title) AS project_title,bt.title AS beat_title,ps.sender_name,
   CASE WHEN e.visit_id IS NOT NULL THEN sl.recipient END AS recipient,sc.name AS contact_name
@@ -526,7 +528,7 @@ const eventSql=`SELECT e.id,e.event,e.kind,e.project_id,e.beat_id,e.seconds,e.du
  LEFT JOIN v2_share_contacts sc ON sc.id=e.contact_id AND sc.owner_id=e.owner_id
  LEFT JOIN LATERAL (SELECT s.sender_name FROM v2_portal_submissions s
   WHERE e.event='upload' AND s.owner_id=e.owner_id AND s.kind=e.kind AND s.project_id=e.project_id LIMIT 1) ps ON true`;
-const decodeEvent=(row:Record<string,unknown>)=>({
+export const decodeEvent=(row:Record<string,unknown>)=>({
  id:String(row.id),event:String(row.event),kind:String(row.kind),projectId:String(row.project_id),
  projectTitle:row.project_title==null?null:String(row.project_title),
  beatId:row.beat_id==null?null:String(row.beat_id),beatTitle:row.beat_title==null?null:String(row.beat_title),
