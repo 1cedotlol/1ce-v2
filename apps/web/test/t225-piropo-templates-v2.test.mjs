@@ -69,5 +69,9 @@ test('the renderer loads on demand and draws the preview, the PNG and the MP4',(
  assert.match(read('video-logo-v2.tsx'),/import\('\.\/video-logo-piropo-v2\.ts'\)/);
  assert.match(editor,/element\('art',<VideoLogoV2 id=\{artLogo\.id\} seconds=\{progress\}\/>/);
  assert.match(editor,/prepareVideoLogoV2\(artSize\)/);
- assert.match(editor,/VIDEO_LOGOS_V2\.map/);
+ assert.match(editor,/VIDEO_LOGOS_V2\.filter\(entry=>canChooseTemplateV2\(entry\.id,allowed\)\)\.map/);
+});
+
+test('T227: the public pages never list the private templates',()=>{
+ for(const file of ['landing-v2.tsx','register-v2.tsx','login.tsx','legal.tsx'])assert.doesNotMatch(read(file),/piropo/i,file);
 });

@@ -1,14 +1,15 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {VideoEditorPanel,VideoTemplatePreview,emptyVideoLook,isVideoFrameEmpty,type VideoEditorState} from '../../src/video-editor-v2';
+import {PrivateTemplatesProviderV2} from '../../src/private-templates-v2';
 
 afterEach(cleanup);
 const base:VideoEditorState={font:'script',beatName:'',bpm:'',musicalKey:'',credit:'',start:0,length:20,...emptyVideoLook};
 const chosen:VideoEditorState={...base,art:{template:'piropo-logo',color:'auto',showTitle:true}};
 const panel=(state:VideoEditorState,onChange=vi.fn(),onSelect=vi.fn())=>{
- render(<VideoEditorPanel audioFile={null} audioUrl="" state={state} onChange={onChange} onPlayback={()=>{}} onWaveform={()=>{}} hasCover={false}
+ render(<PrivateTemplatesProviderV2 value={['piropo-logo']}><VideoEditorPanel audioFile={null} audioUrl="" state={state} onChange={onChange} onPlayback={()=>{}} onWaveform={()=>{}} hasCover={false}
   selected={null} onSelect={onSelect} onClose={()=>{}} cover={null} keepSegment={false} videoStart={0} backgroundFile={null}
-  onBackgroundFile={()=>{}} onFrontFile={()=>{}} opening={emptyVideoLook}/>);
+  onBackgroundFile={()=>{}} onFrontFile={()=>{}} opening={emptyVideoLook}/></PrivateTemplatesProviderV2>);
  return {onChange,onSelect};
 };
 
