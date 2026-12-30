@@ -2,7 +2,7 @@
 // Contract: docs/admin-api.md. The caller has already checked admin and second step.
 import type {ServerResponse} from 'node:http';
 import type {QueryableV2} from '../../../packages/shared/contracts.js';
-import {adminActionsV2} from './admin-audit.js';
+import {adminActionsV2,SYSTEM_ADMIN_ID_V2} from './admin-audit.js';
 import {INVITE_CODE_DEFAULT_USES_V2} from './invite-codes.js';
 import {sendJson as send} from './http.js';
 
@@ -61,7 +61,8 @@ async function audit(db:QueryableV2,action:string,limit:number,before:string|nul
   WHERE ($1='' OR a.action=$1) AND ($2::bigint IS NULL OR a.id<$2) ORDER BY a.id DESC LIMIT $3`,[action,before,limit+1])).rows;
  const page=rows.slice(0,limit);
  return {next:rows.length>limit?String(page[page.length-1].id):null,entries:page.map(row=>({
-  id:String(row.id),at:row.at,action:row.action,admin:{userId:Number(row.admin_id),name:row.admin_name??null,email:row.admin_email??null},
+  id:String(row.id),at:row.at,action:row.action,
+  admin:Number(row.admin_id)===SYSTEM_ADMIN_ID_V2?null:{userId:Number(row.admin_id),name:row.admin_name??null,email:row.admin_email??null},
   target:row.target_type==null?null:{type:row.target_type,id:String(row.target_id),label:row.label??null},details:row.details}))};
 }
 

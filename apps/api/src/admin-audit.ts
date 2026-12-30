@@ -5,7 +5,10 @@ import type {QueryableV2} from '../../../packages/shared/contracts.js';
 export type AdminTxClientV2=QueryableV2&{release():void};
 export type AdminPoolV2=QueryableV2&{connect():Promise<AdminTxClientV2>};
 export const adminActionsV2=['invite.approve','invite.decline','account.revoke','account.restore','invite_limit.change',
- 'two_factor.enable','two_factor.disable','two_factor.recovery_codes','two_factor.verify','two_factor.failed'] as const;
+ 'two_factor.enable','two_factor.disable','two_factor.recovery_codes','two_factor.verify','two_factor.failed',
+ 'login.account_failures','login.total_failures'] as const;
+/** The author of entries no admin caused, such as the login alerts (T223). Accounts start at 1. */
+export const SYSTEM_ADMIN_ID_V2=0;
 export type AdminActionV2=typeof adminActionsV2[number];
 export type AdminTargetV2={type:'account'|'invite';id:number|string};
 

@@ -9,7 +9,7 @@ function fixture(){
  const pool={calls,rows,async query(sql,args=[]){
   calls.push({sql,args});
   if(sql.startsWith('CREATE TABLE')||sql.startsWith('CREATE INDEX'))return {rowCount:0,rows:[]};
-  if(sql==='SELECT id FROM account_users WHERE id=$1'){
+  if(sql.startsWith('SELECT id FROM account_users WHERE id=$1 AND ')){
    const user=users.get(Number(args[0]));return {rowCount:user?1:0,rows:user?[user]:[]};
   }
   if(sql.startsWith('INSERT INTO v2_profile_follows')){
@@ -23,7 +23,7 @@ function fixture(){
    const found=rows.has(args.join(':'));return {rowCount:found?1:0,rows:found?[{ok:1}]:[]};
   }
   if(sql.startsWith('SELECT count(*)::int AS count FROM v2_profile_follows')){
-   const byFollower=sql.includes('WHERE follower_id=$1');
+   const byFollower=sql.includes('WHERE f.follower_id=$1');
    const count=[...rows.values()].filter(row=>(byFollower?row.follower:row.followed)===Number(args[0])).length;
    return {rowCount:1,rows:[{count}]};
   }

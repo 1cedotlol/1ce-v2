@@ -162,7 +162,7 @@ same((await call(A+'?type=&kind=&projectId=&cursor=&limit=')).json.items,all,'em
 // ---------- The bell keeps its format, and each of its events opens here ----------
 await db.query("INSERT INTO v2_beta_invites(name,email,about,status) VALUES('Ana','ana@secret.invalid','beats','pending')");
 let bell=(await call('/api/notifications')).json;
-same(Object.keys(bell).sort(),['items','unread']);eq(bell.items.length,13);
+same(Object.keys(bell).sort(),['alerts','items','unread']);same(bell.alerts,[],'T223: admins also get the failed sign-in alerts');eq(bell.items.length,13);
 eq(bell.items.filter(item=>item.event==='beta-request').length,1,'the admin still sees requests in the bell');
 eq((await call(A+'?limit=50')).json.items.length,12,'and never here');
 for(const item of bell.items.filter(item=>item.event!=='beta-request'))same((await call(A+'/'+item.id)).json,{item});
