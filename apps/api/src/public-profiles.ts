@@ -64,13 +64,11 @@ const selectProjects=`SELECT pub.kind,pub.project_id AS id,pub.user_id AS owner_
 // every media request made with the same token (see project-sharing.ts).
 // The name the public profile page shows. An account name that is itself an
 // e-mail address is never exposed.
-const publicAuthorName=(row:Record<string,unknown>|undefined):string|null=>{
- for(const value of [row?.name,row?.username]){
-  const name=typeof value==='string'?value.trim():'';
-  if(name&&!/\S@\S/.test(name))return name;
- }
- return null;
+const shownName=(value:unknown):string|null=>{
+ const name=typeof value==='string'?value.trim():'';
+ return name&&!/\S@\S/.test(name)?name:null;
 };
+const publicAuthorName=(row:Record<string,unknown>|undefined):string|null=>shownName(row?.name)??shownName(row?.username);
 const unlockKeyOf=(req:IncomingMessage)=>new URL(req.url||'/','http://localhost').searchParams.get('k');
 const sendLocked=(res:ServerResponse,status:'missing'|'locked',missing:string)=>
  status==='locked'?send(res,401,{error:'Password required',passwordRequired:true}):send(res,404,{error:missing});
@@ -97,14 +95,18 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
   const project=await resolvePlayableProject(pool,{ownerId:parts[3],viewerId:user?.id,kind:parts[4],projectId:parts[5]});
   if(!project){send(res,404,{error:'Project not available for playback'});return true;}
   const trackIds=project.tracks.map(track=>track.id);
-  const [styles,rule]=await Promise.all([
+  const [styles,rule,author]=await Promise.all([
    coverStylesFor(pool,project.owner_id,project.kind,project.id,trackIds),
-   user?appDownloadsV2(pool,{ownerId:project.owner_id,kind:project.kind,projectId:project.id},user.id,trackIds):null
+   user?appDownloadsV2(pool,{ownerId:project.owner_id,kind:project.kind,projectId:project.id},user.id,trackIds):null,
+   pool.query('SELECT name,username FROM account_users WHERE id=$1',[project.owner_id])
   ]);
+  // T224: who may open the project may read who made it, also when the account is
+  // not public (profile-visibility.ts). Names only, no photo.
+  const owner={name:shownName(author.rows[0]?.name),username:shownName(author.rows[0]?.username)};
   // T200: null = download as before (own, published or saved). Otherwise the rules of the link or invite hold on /api/public/download too.
   const downloads=rule&&!rule.published?{access:rule.access}:null;
   if(user?.id!==project.owner_id)void warmPublicMp3s(pool,r2Storage(),project.owner_id,project.tracks.map(track=>track.audio_file_id));
-  send(res,200,{project:{...project,downloads,cover_style:styles.project,tracks:project.tracks.map(track=>({...track,...(downloads?{download:rule?.tracks[track.id]===true}:{}),cover_style:styles.tracks.get(track.id)??null}))}});return true;
+  send(res,200,{project:{...project,owner,downloads,cover_style:styles.project,tracks:project.tracks.map(track=>({...track,...(downloads?{download:rule?.tracks[track.id]===true}:{}),cover_style:styles.tracks.get(track.id)??null}))}});return true;
  }
  if(parts.length===5&&parts[2]==='cover'&&/^\d+$/.test(parts[3])&&/^\d+$/.test(parts[4])&&req.method==='GET'){
   const owner=parts[3],fileId=parts[4];
