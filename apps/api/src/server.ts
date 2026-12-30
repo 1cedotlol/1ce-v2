@@ -22,6 +22,7 @@ import {handleProjectActions} from './project-actions.js';
 import {handleTrash} from './trash.js';
 import { handlePublicProfiles } from './public-profiles.js';
 import {handleProjectSharing} from './project-sharing.js';
+import {handleUserDashboardV2} from './user-dashboard.js';
 import {handleLibraryOrganization} from './library-organization.js';
 import {handleUploadPortal} from './upload-portal.js';
 import {startShareRetentionV2} from './share-listens.js';
@@ -205,6 +206,7 @@ const server=createServer(async(req,res)=>{
   if(await handleProfileFollows(req,res,pathname,pool,currentUser))return;
   if(await handleAudioWaveform(req,res,pathname,pool,currentUser))return;
   if(await handleProjectSharing(req,res,pathname,pool,currentUser))return;
+  if(await handleUserDashboardV2(req,res,pathname,pool,sessionUser))return;
   if(await handleUploadPortal(req,res,pathname,pool,currentUser))return;
   if(await handleLibraryOrganization(req,res,pathname,pool,currentUser))return;
   if(await handlePublicProfiles(req,res,pathname,pool,currentUser))return;
