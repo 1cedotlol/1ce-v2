@@ -5,7 +5,9 @@ export const COVER_CD_TEMPLATE_IDS_V2=[
  'boss-cd-anel-luz','boss-cd-cristal','boss-cd-cristal-giro','boss-cd-fosco','boss-cd-impresso','boss-cd-impresso-giro',
  'boss-cd-vinil-giro','boss-cd-vinil-gravado','edu-cd-codigo-barras','edu-cd-cromo','edu-cd-cromo-brilho','edu-cd-ficha',
  'edu-cd-flip','edu-cd-glitch','edu-cd-gota','edu-cd-meio-tom','edu-cd-nanquim','edu-cd-ponto-vermelho','edu-cd-texto-orbita','edu-cd-tribal',
- 'edu-cd-contour','edu-cd-echo','edu-cd-eclipse','edu-cd-liquid','edu-cd-op-art','edu-cd-radar','edu-cd-shattered','edu-cd-waveform'
+ 'edu-cd-contour','edu-cd-echo','edu-cd-eclipse','edu-cd-liquid','edu-cd-op-art','edu-cd-radar','edu-cd-shattered','edu-cd-waveform',
+ // T225: the artist's own artwork
+ 'edu-cd-piropo'
 ] as const;
 export const COVER_PACK_TEMPLATE_IDS_V2=[
  'boss-pack-acrilico','boss-pack-acrilico-brilho','boss-pack-etiqueta','boss-pack-fosco','boss-pack-mecanico','boss-pack-mecanico-giro',
