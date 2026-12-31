@@ -9,7 +9,7 @@ import {
  COVER_PALETTE_V2,DEFAULT_COVER_STYLE_V2,coverColorCssV2,coverTemplatesForKindV2,
  coverTemplateKindForProjectV2,normalizeCoverStyleV2,resolveCoverColorV2,type CoverStyleV2
 } from './cover-templates-v2';
-import {canChooseTemplateV2,usePrivateTemplatesV2} from './private-templates-v2';
+import {offeredTemplatesV2,usePrivateTemplatesV2} from './private-templates-v2';
 import {notifyV2DataChanged} from './data-refresh-v2';
 import {apiBase,apiFetch} from './api-client-v2';
 import './project-edit-dialog-v2.css';
@@ -76,7 +76,7 @@ export default function ProjectEditDialogV2({project,userId,onClose,onSaved}:Pro
  const color=resolveCoverColorV2(style.color,project.id+':'+(userId??0),templateKind);
  const allowed=usePrivateTemplatesV2();
  // A project that already has a private template keeps it as a choice; the API accepts it there (T226).
- const templates=coverTemplatesForKindV2(templateKind).filter(entry=>entry.id===originalStyle.template||canChooseTemplateV2(entry.id,allowed));
+ const templates=offeredTemplatesV2(coverTemplatesForKindV2(templateKind),allowed,originalStyle.template);
  const changed=title.trim()!==project.title||file!==null||coverRemoved||!sameStyle(style,originalStyle);
  const reset=()=>{setTitle(project.title);setStyle({...DEFAULT_COVER_STYLE_V2});setCoverFileId(project.cover_file_id);setCoverRemoved(false);setFile(null);setError('')};
  const save=async(event:React.FormEvent)=>{

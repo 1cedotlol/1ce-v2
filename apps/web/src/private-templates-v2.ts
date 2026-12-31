@@ -9,6 +9,12 @@ const NONE:readonly string[]=[];
 export const canChooseTemplateV2=(id:unknown,allowed:readonly string[]):boolean=>
  !PRIVATE_TEMPLATE_IDS_V2.has(id)||allowed.includes(id as string);
 
+/** Templates to offer in a picker: the account's own ones first (T230), the rest in catalog order. `kept` is always offered, in its place. */
+export function offeredTemplatesV2<T extends {readonly id:string}>(entries:readonly T[],allowed:readonly string[],kept?:string|null):T[]{
+ const own=(entry:T)=>PRIVATE_TEMPLATE_IDS_V2.has(entry.id)&&allowed.includes(entry.id);
+ return [...entries.filter(own),...entries.filter(entry=>!own(entry)&&(entry.id===kept||canChooseTemplateV2(entry.id,allowed)))];
+}
+
 /** A video editor state holding a template this account cannot use goes back to "None". */
 export function withAllowedVideoArtV2<T extends {art?:{template:string|null}}>(state:T,allowed:readonly string[]):T{
  return !state.art||canChooseTemplateV2(state.art.template,allowed)?state:{...state,art:{...state.art,template:null}};

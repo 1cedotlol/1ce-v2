@@ -8,7 +8,7 @@ import CoverTemplateV2 from './cover-template-v2';
 import {COVER_PALETTE_V2,coverColorCssV2,getCoverTemplateV2,resolveCoverColorV2} from './cover-templates-v2';
 import {VIDEO_ART_WIDTH_V2,VIDEO_LOGOS_V2,getVideoLogoV2,normalizeVideoArtV2,videoArtOptionsV2,videoArtTemplatesV2,type VideoArtV2} from './video-art-v2';
 import VideoLogoV2,{VideoLogoNoticeV2} from './video-logo-v2';
-import {canChooseTemplateV2,usePrivateTemplatesV2} from './private-templates-v2';
+import {canChooseTemplateV2,offeredTemplatesV2,usePrivateTemplatesV2} from './private-templates-v2';
 import {fallbackVideoArtV2,prepareVideoArtV2,prepareVideoLogoV2,type VideoArtLayerV2} from './video-art-raster-v2';
 
 export type VideoFontId='script'|'inter';
@@ -301,7 +301,7 @@ export function VideoEditorPanel({audioFile,audioUrl,state,onChange,onPlayback,o
      <VideoLogoV2 id={entry.id} animateOnHover/>
      <i className="onece-video-art-motion" aria-hidden="true"/>
     </button>)}
-    {videoArtTemplatesV2.filter(entry=>canChooseTemplateV2(entry.id,allowed)).map(entry=><button key={entry.id} type="button" role="radio" aria-checked={art.template===entry.id}
+    {offeredTemplatesV2(videoArtTemplatesV2,allowed).map(entry=><button key={entry.id} type="button" role="radio" aria-checked={art.template===entry.id}
      title={entry.name+(entry.animated?' (animated)':'')} aria-label={entry.name+(entry.animated?', animated':'')}
      onClick={()=>{setArt({template:entry.id});onSelect('art');}}>
      <CoverTemplateV2 kind={entry.kind} templateId={entry.id} color={artColor} title={state.beatName.trim()||'Beat'}
