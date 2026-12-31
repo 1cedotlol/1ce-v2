@@ -1,7 +1,8 @@
 // T215: a connected app (such as Muse) attaches the MP3 of a beat to an e-mail
 // its owner approves there. The app gets the MP3 guests get (T206: never the WAV),
 // only when all of it fits in one e-mail (T205), at a private address that ends
-// after an hour or when the app is disconnected. Nothing is shared or sent here.
+// after an hour, or when the app is disconnected or loses "Share and download"
+// (T228). Nothing is shared or sent here.
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {ProjectKindV2,QueryableV2} from '../../../packages/shared/contracts.js';
 import {rateLimitExceeded} from './api-rate-limits.js';
@@ -43,7 +44,7 @@ export async function handleMcpMp3V2(req:IncomingMessage,res:ServerResponse,path
  let grant:GrantV2|null=null;
  try{grant=JSON.parse(openPublishing(pathname.slice(ROUTE.length),CONTEXT,mcpSecretV2())) as GrantV2;}catch{}
  const connection=grant&&grant.until>Date.now()?(await pool.query(`SELECT c.user_id FROM account_mcp_connections c
-  WHERE c.id=$1 AND c.scope='read_write' AND c.revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM v2_beta_revocations r WHERE r.user_id=c.user_id)`,[grant.connectionId])).rows[0]:null;
+  WHERE c.id=$1 AND c.scope='read_write' AND c.share AND c.revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM v2_beta_revocations r WHERE r.user_id=c.user_id)`,[grant.connectionId])).rows[0]:null;
  if(!grant||!connection){send(res,404,{error:'This file address has expired. Ask 1CE for it again.'});return true;}
  if(await rateLimitExceeded(pool,'mcp-connection',grant.connectionId,MCP_CONNECTION_REQUESTS_PER_MINUTE_V2,1)){
   send(res,429,{error:'Too many requests. Wait a minute.'},{'Retry-After':'60'});return true;

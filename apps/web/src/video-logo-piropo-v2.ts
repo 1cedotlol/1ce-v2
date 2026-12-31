@@ -1,7 +1,9 @@
 // "Piropo" template of the 9:16 video editor (T225): the artist's logo as a
 // solid chrome piece that turns around its vertical axis. Drawn with plain
 // WebGL so the preview, the PNG and the MP4 show the same picture at any time.
-import {PIROPO_REPEAT_V2,PIROPO_SHAPES_V2,PIROPO_UNITS_V2,type LogoShapeV2} from './video-logo-piropo-mesh-v2.ts';
+// The outlines are private: the API sends them (video-logo-mesh-v2.ts), so they
+// must never be written in this app, whose files anyone can download.
+import type {LogoMeshV2,LogoShapeV2} from './video-logo-mesh-v2.ts';
 
 /** One full turn, in seconds. */
 export const PIROPO_LOOP_SECONDS_V2=3.2;
@@ -19,13 +21,13 @@ export function piropoAngleV2(seconds:number):number{
 }
 
 /** Interleaved position + normal triangles of the extruded logo. */
-export function buildPiropoMeshV2():Float32Array{
+export function buildPiropoMeshV2({units,shapes,repeat}:LogoMeshV2):Float32Array{
  const out:number[]=[];
  const push=(x:number,y:number,z:number,nx:number,ny:number,nz:number)=>{out.push(x,y,z,nx,ny,nz);};
  const add=(shape:LogoShapeV2,scale=1,dx=0,dy=0)=>{
   const rings=shape.rings.map(ring=>{
    const points:[number,number][]=[];
-   for(let i=0;i<ring.length;i+=2)points.push([(ring[i]*scale+dx)/PIROPO_UNITS_V2,(ring[i+1]*scale+dy)/PIROPO_UNITS_V2]);
+   for(let i=0;i<ring.length;i+=2)points.push([(ring[i]*scale+dx)/units,(ring[i+1]*scale+dy)/units]);
    return points;
   });
   const flat=rings.flat(),half=DEPTH/2;
@@ -50,11 +52,12 @@ export function buildPiropoMeshV2():Float32Array{
    }
   }
  };
- for(const shape of PIROPO_SHAPES_V2)add(shape);
- add(PIROPO_SHAPES_V2[PIROPO_REPEAT_V2.shape],PIROPO_REPEAT_V2.scale,PIROPO_REPEAT_V2.x,PIROPO_REPEAT_V2.y);
+ for(const shape of shapes)add(shape);
+ add(shapes[repeat.shape],repeat.scale,repeat.x,repeat.y);
  return new Float32Array(out);
 }
-let mesh:Float32Array|null=null;
+// Weak: goes away with the outlines when the account changes.
+const built=new WeakMap<LogoMeshV2,Float32Array>();
 
 const VERTEX=`attribute vec3 p;attribute vec3 n;uniform vec2 turn;varying vec3 world;varying vec3 normal;
 vec3 rotate(vec3 v){return vec3(turn.x*v.x+turn.y*v.z,v.y,-turn.y*v.x+turn.x*v.z);}
@@ -86,9 +89,9 @@ export type PiropoLogoV2={
 };
 
 /** Flat front view, for browsers without WebGL. */
-function drawFlat(canvas:HTMLCanvasElement){
+function drawFlat(canvas:HTMLCanvasElement,{units,shapes,repeat}:LogoMeshV2){
  const g=canvas.getContext('2d');if(!g)return;
- const k=canvas.width/2/MARGIN/PIROPO_UNITS_V2;
+ const k=canvas.width/2/MARGIN/units;
  const add=(path:Path2D,shape:LogoShapeV2,scale=1,dx=0,dy=0)=>{
   for(const ring of shape.rings){
    for(let i=0;i<ring.length;i+=2){
@@ -101,12 +104,12 @@ function drawFlat(canvas:HTMLCanvasElement){
  g.clearRect(0,0,canvas.width,canvas.height);
  const light=g.createLinearGradient(0,0,canvas.width,0);
  light.addColorStop(0,'#fff');light.addColorStop(.55,'#f4f0f0');light.addColorStop(1,'#8f8a8c');g.fillStyle=light;
- for(const shape of PIROPO_SHAPES_V2){const path=new Path2D();add(path,shape);g.fill(path,'evenodd');}
- const path=new Path2D();add(path,PIROPO_SHAPES_V2[PIROPO_REPEAT_V2.shape],PIROPO_REPEAT_V2.scale,PIROPO_REPEAT_V2.x,PIROPO_REPEAT_V2.y);g.fill(path,'evenodd');
+ for(const shape of shapes){const path=new Path2D();add(path,shape);g.fill(path,'evenodd');}
+ const path=new Path2D();add(path,shapes[repeat.shape],repeat.scale,repeat.x,repeat.y);g.fill(path,'evenodd');
 }
 
 /** `width` in real pixels; the height follows PIROPO_ASPECT_V2. */
-export function createPiropoLogoV2(width:number):PiropoLogoV2{
+export function createPiropoLogoV2(width:number,data:LogoMeshV2):PiropoLogoV2{
  const canvas=document.createElement('canvas');
  const resize=(next:number)=>{
   const px=Math.max(64,Math.min(2400,Math.round(next))),height=Math.round(px/PIROPO_ASPECT_V2);
@@ -114,7 +117,7 @@ export function createPiropoLogoV2(width:number):PiropoLogoV2{
  };
  resize(width);
  const gl=canvas.getContext('webgl',{alpha:true,antialias:true,premultipliedAlpha:true});
- if(!gl)return {canvas,render:()=>drawFlat(canvas),resize,dispose:()=>{}};
+ if(!gl)return {canvas,render:()=>drawFlat(canvas,data),resize,dispose:()=>{}};
  let turn:WebGLUniformLocation|null=null,count=0,disposed=false;
  const setup=()=>{
   const program=gl.createProgram()!;
@@ -124,7 +127,7 @@ export function createPiropoLogoV2(width:number):PiropoLogoV2{
   gl.linkProgram(program);
   if(!gl.getProgramParameter(program,gl.LINK_STATUS)&&!gl.isContextLost())throw Error('Piropo logo: '+gl.getProgramInfoLog(program));
   gl.useProgram(program);
-  mesh??=buildPiropoMeshV2();count=mesh.length/6;
+  const mesh=built.get(data)??buildPiropoMeshV2(data);built.set(data,mesh);count=mesh.length/6;
   gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,mesh,gl.STATIC_DRAW);
   for(const [name,offset] of [['p',0],['n',12]] as const){
    const at=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(at);gl.vertexAttribPointer(at,3,gl.FLOAT,false,24,offset);

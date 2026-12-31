@@ -3,6 +3,7 @@
 // clock (each frame frozen at its time), so the MP4 carries the same motion.
 import {coverTemplateCssV2,createCoverTemplateElementV2} from './cover-template-v2';
 import {COVER_TEMPLATE_LOGO_SRC_V2,coverColorCssV2,getCoverTemplateV2,resolveCoverTemplateIdV2,type CoverTemplateOptionsV2} from './cover-templates-v2.ts';
+import {loadVideoLogoMeshV2} from './video-logo-mesh-v2.ts';
 import {freezeTemplateCssV2,stripReducedMotionCssV2,svgDataUrlV2,templateSvgV2} from './video-art-v2.ts';
 
 export type VideoArtLayerV2={
@@ -92,10 +93,10 @@ export async function prepareVideoArtV2(options:CoverTemplateOptionsV2,size:numb
 }
 
 /** 3D logo (T225): turned to the recording clock at the moment each frame is drawn. */
-export async function prepareVideoLogoV2(width:number):Promise<VideoArtLayerV2>{
- const {createPiropoLogoV2}=await import('./video-logo-piropo-v2.ts');
+export async function prepareVideoLogoV2(id:string,width:number):Promise<VideoArtLayerV2>{
+ const [{createPiropoLogoV2},mesh]=await Promise.all([import('./video-logo-piropo-v2.ts'),loadVideoLogoMeshV2(id)]);
  // Drawn larger than shown, so its thin edges stay smooth while it turns.
- const logo=createPiropoLogoV2(width*1.5);
+ const logo=createPiropoLogoV2(width*1.5,mesh);
  let clock=()=>0;
  return {
   animated:true,

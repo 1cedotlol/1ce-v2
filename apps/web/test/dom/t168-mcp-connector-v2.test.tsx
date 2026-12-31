@@ -16,8 +16,8 @@ const CONTEXT_URL='https://api.test/oauth/authorize/context?'+new URLSearchParam
 const DECISION='https://api.test/oauth/authorize/decision';
 const CONNECTIONS='https://api.test/api/account/mcp-connections';
 const context=(options=['read','read_write'],name='Claude')=>({client:{name,redirectHost:'claude.ai',redirectLabel:'Claude'},
- account:{id:42,email:'owner@example.test',name:'Owner'},scope:{requested:'read_write',max:'read_write',options},resource:'https://api.test/mcp'});
-const CLAUDE:ConnectedAppV2={id:'b3c1e1f0-6a5e-4c55-9a33-1f2e3d4c5b6a',appName:'Claude',scope:'read_write',createdAt:'2026-12-01T10:00:00.000Z',lastUsedAt:'2026-12-18T10:00:00.000Z'};
+ account:{id:42,email:'owner@example.test',name:'Owner'},scope:{requested:'read_write',max:'read_write',options},share:{available:options.includes('read_write')},resource:'https://api.test/mcp'});
+const CLAUDE:ConnectedAppV2={id:'b3c1e1f0-6a5e-4c55-9a33-1f2e3d4c5b6a',appName:'Claude',scope:'read_write',share:false,createdAt:'2026-12-01T10:00:00.000Z',lastUsedAt:'2026-12-18T10:00:00.000Z'};
 const CHATGPT:ConnectedAppV2={...CLAUDE,id:'0a3c4b6d-1e2f-4a5b-8c7d-9e0f1a2b3c4d',appName:'ChatGPT',scope:'read'};
 const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
 
@@ -47,7 +47,7 @@ describe('Connect an app (MCP consent)',()=>{
   expect((screen.getByRole('radio',{name:/Read only/}) as HTMLInputElement).checked).toBe(true);
   fireEvent.click(screen.getByRole('button',{name:'Allow'}));
   await waitFor(()=>expect(replace).toHaveBeenCalledWith('https://claude.ai/api/mcp/auth_callback?code=abc&state=st-1'));
-  expect(calls.find(call=>call.method==='POST')).toEqual({method:'POST',url:DECISION,body:{...OAUTH,decision:'approve',grant:'read'},credentials:'include'});
+  expect(calls.find(call=>call.method==='POST')).toEqual({method:'POST',url:DECISION,body:{...OAUTH,decision:'approve',grant:'read',share:false},credentials:'include'});
   cleanup();
 
   const again=consentApi();stubReplace();
@@ -56,7 +56,7 @@ describe('Connect an app (MCP consent)',()=>{
   fireEvent.click(screen.getByRole('radio',{name:/Read and organize/}));
   fireEvent.click(screen.getByRole('button',{name:'Allow'}));
   await waitFor(()=>expect(again.some(call=>call.method==='POST')).toBe(true));
-  expect(again.find(call=>call.method==='POST')?.body).toEqual({...OAUTH,decision:'approve',grant:'read_write'});
+  expect(again.find(call=>call.method==='POST')?.body).toEqual({...OAUTH,decision:'approve',grant:'read_write',share:false});
  });
 
  it('hides Read and organize when the app asked to read, and names a self-described app',async()=>{
@@ -67,11 +67,43 @@ describe('Connect an app (MCP consent)',()=>{
   expect(screen.getByText('Totally Claude',{exact:false})).toBeTruthy();
  });
 
- it('names Muse, and says that Read and organize gives the MP3s',async()=>{
+ it('names Muse, and Read and organize alone promises no links or MP3s',async()=>{
   consentApi({ctx:()=>reply({...context(undefined,'Muse'),client:{name:'Muse',redirectHost:'agent.meta.ai',redirectLabel:'Muse'}})});
   openConsent();
   expect(await screen.findByRole('heading',{name:'Connect Muse'})).toBeTruthy();
-  expect(screen.getByRole('radio',{name:/get the MP3 of your beats/})).toBeTruthy();
+  expect(screen.queryByRole('radio',{name:/MP3|share links/})).toBeNull();
+ });
+
+ it('T229: Share and download is a separate choice, off by default, only with Read and organize',async()=>{
+  const calls=consentApi();stubReplace();
+  openConsent();
+  await screen.findByText('owner@example.test');
+  const box=()=>screen.queryByRole('checkbox',{name:/Share and download/}) as HTMLInputElement|null;
+  expect(box()).toBeNull();
+  fireEvent.click(screen.getByRole('radio',{name:/Read and organize/}));
+  expect(box()!.checked).toBe(false);
+  fireEvent.click(box()!);
+  expect(box()!.checked).toBe(true);
+  fireEvent.click(screen.getByRole('radio',{name:/Read only/}));
+  expect(box()).toBeNull();
+  fireEvent.click(screen.getByRole('radio',{name:/Read and organize/}));
+  expect(box()!.checked).toBe(false);
+  fireEvent.click(box()!);
+  fireEvent.click(screen.getByRole('button',{name:'Allow'}));
+  await waitFor(()=>expect(calls.some(call=>call.method==='POST')).toBe(true));
+  expect(calls.find(call=>call.method==='POST')?.body).toEqual({...OAUTH,decision:'approve',grant:'read_write',share:true});
+ });
+
+ it('T229: an API that does not know Share and download is never offered it',async()=>{
+  const {share:_,...old}=context();
+  const calls=consentApi({ctx:()=>reply(old)});stubReplace();
+  openConsent();
+  await screen.findByText('owner@example.test');
+  fireEvent.click(screen.getByRole('radio',{name:/Read and organize/}));
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Allow'}));
+  await waitFor(()=>expect(calls.some(call=>call.method==='POST')).toBe(true));
+  expect(calls.find(call=>call.method==='POST')?.body).toEqual({...OAUTH,decision:'approve',grant:'read_write'});
  });
 
  it('Cancel sends no permission, works signed out, and Sign in shows until the session is back',async()=>{
@@ -139,6 +171,33 @@ describe('Settings > Connected apps',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Disconnect Claude'}));
   fireEvent.click(screen.getByRole('button',{name:'Disconnect'}));
   await waitFor(()=>expect(calls.filter(call=>call.method==='DELETE').map(call=>[call.url,call.credentials])).toEqual([[CONNECTIONS+'/'+CLAUDE.id,'include']]));
+ });
+
+ it('T229: turns Share and download on and off on the same connection, never on a Read only one',async()=>{
+  let answer=(share:boolean)=>reply({ok:true,connection:{...CLAUDE,share}});
+  const calls:Call[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo,init:RequestInit={})=>{
+   const url=String(input),method=init.method||'GET',body=init.body?JSON.parse(String(init.body)):null;
+   calls.push({method,url,body,credentials:init.credentials});
+   return method==='PATCH'?answer(body.share):reply({connections:[CLAUDE,CHATGPT],activity:[]});
+  }));
+  render(<ConnectedAppsSettingsV2 onBack={()=>{}}/>);
+  const toggle=await screen.findByRole('switch',{name:'Share and download for Claude'}) as HTMLButtonElement;
+  expect(screen.getAllByRole('switch')).toHaveLength(1);
+  const press=async(on:boolean)=>{fireEvent.click(toggle);await waitFor(()=>{expect(toggle.getAttribute('aria-checked')).toBe(String(on));expect(toggle.disabled).toBe(false);});};
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  await press(true);await press(false);
+  expect(calls.filter(call=>call.method==='PATCH')).toEqual([true,false].map(share=>({method:'PATCH',url:CONNECTIONS+'/'+CLAUDE.id,body:{share},credentials:'include'})));
+
+  answer=()=>reply({error:'Database unavailable'},503);
+  fireEvent.click(toggle);
+  expect((await screen.findByRole('alert')).textContent).toBe('Database unavailable');
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  answer=()=>reply({error:'Connection not found'},404);
+  fireEvent.click(toggle);
+  await waitFor(()=>expect(screen.queryByText('Claude')).toBeNull());
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('ChatGPT')).toBeTruthy();
  });
 
  it('drops an app already disconnected, shows other errors and an empty list',async()=>{

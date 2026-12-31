@@ -19,7 +19,7 @@ import {createHmac,hkdfSync,timingSafeEqual} from 'node:crypto';
 import type {QueryableV2} from '../../../packages/shared/contracts.js';
 import {clearRateLimit,rateLimitExceeded,rateLimitWaitSeconds} from './api-rate-limits.js';
 import {passwordWorkLimiter,passwordWorkPolicy} from './login-admission.js';
-import {publishingConfig} from './publishing-secrets.js';
+import {olderSecretsV2,publishingConfig} from './publishing-secrets.js';
 
 export const loginLimitsV2=Object.freeze({
  /** One address, any e-mail. Below the burst of 48, so one address cannot drain the shared budget. */
@@ -31,6 +31,8 @@ export const loginLimitsV2=Object.freeze({
  /** One account, all its known browsers. */
  browser:{scope:'login-browser',limit:20,minutes:15}
 });
+/** Sign-ins with Google one address may start (T228). Each one stores a row until it expires. */
+export const googleLoginLimitV2=Object.freeze({scope:'login-google',limit:60,minutes:15});
 /** `knownUserId`: the account, only when this browser proved it signed in to it before. */
 export type PasswordGuessV2={email:string;ip:string;knownUserId:number|null};
 export type GuessAdmissionV2={ok:true}|{ok:false;reason:'limited'|'busy';retryAfter:number};
@@ -70,37 +72,49 @@ export async function forgetPasswordGuessesV2(pool:QueryableV2,guess:PasswordGue
 // opens nothing, holds no account data and only selects which limit applies.
 export const browserCookieNameV2='onece_v2_browser';
 const LIFETIME_SECONDS=180*24*60*60;
-function browserSignature(userId:number,expires:number):Buffer|null{
- // Same server secret as the connected accounts, under its own label. Without one
- // there is no cookie and every browser counts as unknown.
- const secret=publishingConfig()?.encryptionSecret;
- if(!secret)return null;
+function browserSignature(secret:string,userId:number,expires:number):Buffer{
  const key=Buffer.from(hkdfSync('sha256',secret,'1ce-v2-login','known-browser-v1',32));
  return createHmac('sha256',key).update(userId+'.'+expires).digest();
 }
-function browserSecondsLeft(value:string|undefined,userId:number,now:number):number{
+// Same server secret as the connected accounts, under its own label. Without one
+// there is no cookie and every browser counts as unknown.
+const browserSecret=()=>publishingConfig()?.encryptionSecret||null;
+function browserSecondsLeft(value:string|undefined,userId:number,now:number,secrets:readonly string[]):number{
  const match=/^(\d{10})\.([A-Za-z0-9_-]{43})$/.exec(value||'');
  if(!match)return 0;
- const expires=Number(match[1]),expected=browserSignature(userId,expires);
- if(!expected||!timingSafeEqual(Buffer.from(match[2],'base64url'),expected))return 0;
+ const expires=Number(match[1]),given=Buffer.from(match[2],'base64url');
+ if(!secrets.some(secret=>timingSafeEqual(given,browserSignature(secret,userId,expires))))return 0;
  return Math.max(0,expires-Math.floor(now/1000));
 }
-export const knownBrowserV2=(value:string|undefined,userId:number,now=Date.now()):boolean=>browserSecondsLeft(value,userId,now)>0;
-/** The Set-Cookie value for a browser signed in to this account; null while its cookie is still good. */
+/** A cookie signed before PUBLISH_TOKEN_KEY existed still counts (T228). */
+export function knownBrowserV2(value:string|undefined,userId:number,now=Date.now()):boolean{
+ const secret=browserSecret();
+ return secret!==null&&browserSecondsLeft(value,userId,now,[secret,...olderSecretsV2(secret)])>0;
+}
+/** The Set-Cookie value for a browser signed in to this account; null while its cookie is still good and signed with today's key. */
 export function knownBrowserCookieV2(value:string|undefined,userId:number,now=Date.now()):string|null{
- if(browserSecondsLeft(value,userId,now)>LIFETIME_SECONDS/2)return null;
- const expires=Math.floor(now/1000)+LIFETIME_SECONDS,signature=browserSignature(userId,expires);
- return signature?`${browserCookieNameV2}=${expires}.${signature.toString('base64url')}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${LIFETIME_SECONDS}`:null;
+ const secret=browserSecret();
+ if(!secret||browserSecondsLeft(value,userId,now,[secret])>LIFETIME_SECONDS/2)return null;
+ const expires=Math.floor(now/1000)+LIFETIME_SECONDS,signature=browserSignature(secret,userId,expires).toString('base64url');
+ return `${browserCookieNameV2}=${expires}.${signature}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${LIFETIME_SECONDS}`;
 }
 
-/** Hourly: drops sign-in counters whose windows are over (the longest is one hour). */
+/** Hourly: drops sign-in counters whose windows are over (the longest is one hour) and Google sign-ins that ended. */
 export function startLoginLimitCleanupV2(db:QueryableV2):()=>void{
- const run=()=>void deleteOldLoginLimitsV2(db).catch(()=>console.error('v2 login limit cleanup failed'));
+ const run=()=>{
+  void deleteOldLoginLimitsV2(db).catch(()=>console.error('v2 login limit cleanup failed'));
+  void deleteOldGoogleLoginsV2(db).catch(()=>console.error('v2 google login cleanup failed'));
+ };
  run();
  const timer=setInterval(run,60*60_000);timer.unref();
  return()=>clearInterval(timer);
 }
 export async function deleteOldLoginLimitsV2(db:QueryableV2):Promise<number>{
  const result=await db.query("DELETE FROM v2_api_rate_limits WHERE scope LIKE 'login-%' AND window_started_at<now()-interval '2 hours'");
+ return Number(result.rowCount||0);
+}
+/** An attempt lives 10 minutes, and its login code 5 more after Google answers; an hour later nothing can use it. */
+export async function deleteOldGoogleLoginsV2(db:QueryableV2):Promise<number>{
+ const result=await db.query("DELETE FROM account_google_login_attempts WHERE expires_at<now()-interval '1 hour'");
  return Number(result.rowCount||0);
 }

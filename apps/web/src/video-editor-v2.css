@@ -224,6 +224,8 @@
 .onece-video-logo { display: block; width: 100%; }
 .onece-video-logo canvas { display: block; width: 100%; height: 100%; }
 .onece-video-el-art .onece-video-logo { pointer-events: none; }
+.onece-video-logo-notice { margin: 0; color: var(--1ce-n-c2b8d1); font-size: 12px; }
+.onece-video-logo-notice button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 .onece-video-el-art .onece-video-handle { right: 4px; bottom: 4px; }
 .onece-video-guide { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--1ce-accent); pointer-events: none; z-index: 2; }
 .onece-video-preview-empty { color: var(--1ce-n-938ba6); font-size: 12px; }

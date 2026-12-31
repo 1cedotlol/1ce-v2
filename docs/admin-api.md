@@ -141,4 +141,6 @@ database refuses changes to and deletion of entries.
   `v2_admin_two_factor`. The admin then sets up again.
 - The authenticator secret is encrypted with the same key as the connected social
   accounts (`publishingConfig`: `PUBLISH_TOKEN_KEY`, else the Google client secret).
-  Changing that key means every admin sets up again, like the connected accounts.
+  Setting `PUBLISH_TOKEN_KEY` for the first time keeps everything working (T228,
+  see `.env.example`). Changing or removing it later means every admin sets up
+  again, like the connected accounts.

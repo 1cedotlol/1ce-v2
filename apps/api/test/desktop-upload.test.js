@@ -26,7 +26,7 @@ test('desktop upload grants and retries are scoped to the authorizing account', 
   await admin.query('CREATE SCHEMA '+schema);
   for(const file of ['001_auth_initial_schema','003_library_files_r2','004_library_collections',
    '004_public_profiles','005_library_asset_dedup','010_api_rate_limits','011_storage_plans_completion_leases',
-   '012_trash_and_r2_delete_outbox','025_desktop_upload_grants','037_library_song_tracks']){
+   '012_trash_and_r2_delete_outbox','025_desktop_upload_grants','029_t133_beta_invites','037_library_song_tracks']){
    await pool.query(await readFile(new URL('../../../history/database/'+file+'.sql',import.meta.url),'utf8'));
   }
   const {rows:[alice,bob]}=await pool.query(
@@ -97,6 +97,14 @@ test('desktop upload grants and retries are scoped to the authorizing account', 
   assert.equal((await exchange(pendingCode)).status,401);
   assert.equal(await desktopUploadUser({headers:{authorization:'Bearer '+bobToken}},pool),null);
   await pool.query('UPDATE account_users SET web_beta = false WHERE id = $1',[bob.id]);
+  // T228: a revoked account, with its session still open: no new grant, no exchange, no upload.
+  const halfway=(await authorize(bob.id,bobSession)).data.code;
+  await pool.query('INSERT INTO v2_beta_revocations(user_id) VALUES($1)',[bob.id]);
+  assert.equal((await authorize(bob.id,bobSession)).status,401);
+  assert.equal((await exchange(halfway)).status,401);
+  assert.equal(await desktopUploadUser({headers:{authorization:'Bearer '+bobToken}},pool),null);
+  await pool.query('DELETE FROM v2_beta_revocations WHERE user_id=$1',[bob.id]);
+  assert.deepEqual(await desktopUploadUser({headers:{authorization:'Bearer '+bobToken}},pool),{id:bob.id});
 
   const base='/api/library/files';
   const frame=Buffer.alloc(417);

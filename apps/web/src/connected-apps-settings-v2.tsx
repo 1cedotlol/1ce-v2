@@ -3,11 +3,15 @@ import {ArrowLeft,Check,Copy,Plug,Unplug} from 'lucide-react';
 import {ApiError,apiBase,apiFetch} from './api-client-v2';
 // The list, row and confirm styles are shared with Settings > API keys.
 import './api-keys-settings-v2.css';
+// The switch is the one of the Share panel.
+import './share-panel-v2.css';
 
 // Settings > Connected apps (T168): AI apps (Claude, ChatGPT, Muse) connected to this
 // library over MCP, what they changed recently, and how to connect one.
 // Disconnecting ends the app's access at once. Managed here only, with the web session.
-export type ConnectedAppV2={id:string;appName:string;scope:'read'|'read_write';createdAt:string;lastUsedAt:string};
+export type ConnectedAppV2={id:string;appName:string;scope:'read'|'read_write';
+ /** T229: create share links and get MP3s. Only with read_write; off until the owner turns it on. */
+ share?:boolean;createdAt:string;lastUsedAt:string};
 export type ConnectedAppActivityV2={id:string;appName:string;tool:string;summary:string;itemCount:number;createdAt:string};
 
 const CONNECTIONS='/api/account/mcp-connections';
@@ -22,6 +26,7 @@ export default function ConnectedAppsSettingsV2({onBack}:{onBack:()=>void}){
  const [error,setError]=useState('');
  const [confirming,setConfirming]=useState<string|null>(null);
  const [removing,setRemoving]=useState<string|null>(null);
+ const [saving,setSaving]=useState<string|null>(null);
  const [copied,setCopied]=useState(false);
  // The API names the address (its public MCP domain); until it answers, the API host is the fallback.
  const [serverUrl,setServerUrl]=useState(apiBase.replace(/\/+$/,'')+'/mcp');
@@ -48,6 +53,18 @@ export default function ConnectedAppsSettingsV2({onBack}:{onBack:()=>void}){
   setApps(current=>current&&current.filter(app=>app.id!==id));setConfirming(null);setRemoving(null);
   await load().catch(()=>undefined);
  }
+ async function changeShare(id:string,share:boolean){
+  if(saving!==null)return;
+  setSaving(id);setError('');
+  try{
+   const {connection}=await apiFetch<{connection:ConnectedAppV2}>(CONNECTIONS+'/'+encodeURIComponent(id),{method:'PATCH',json:{share},error:'Unable to change the permission.'});
+   setApps(current=>current&&current.map(app=>app.id===id?{...app,scope:connection.scope,share:connection.share}:app));
+  }catch(caught){
+   // Disconnected elsewhere: it just leaves the list.
+   if(caught instanceof ApiError&&caught.status===404)setApps(current=>current&&current.filter(app=>app.id!==id));
+   else setError(message(caught,'Unable to change the permission.'));
+  }finally{setSaving(null);}
+ }
  async function copyUrl(){
   try{await navigator.clipboard.writeText(serverUrl);setCopied(true);window.setTimeout(()=>setCopied(false),2000);}
   catch{setError('Unable to copy. Select the address and copy it.');}
@@ -67,6 +84,10 @@ export default function ConnectedAppsSettingsV2({onBack}:{onBack:()=>void}){
     </div>
     {confirming!==app.id&&<button type="button" className="onece-api-keys-delete" aria-label={'Disconnect '+app.appName} title="Disconnect" onClick={()=>{setConfirming(app.id);setError('');}}><Unplug size={14} aria-hidden="true"/></button>}
    </div>
+   {app.scope==='read_write'&&typeof app.share==='boolean'&&<div className="v2-share-opt onece-connected-apps-share">
+    <div><b>Share and download</b><small>Create share links and get the MP3 of your beats.</small></div>
+    <button type="button" role="switch" aria-checked={app.share} aria-label={'Share and download for '+app.appName} className={'v2-share-switch'+(app.share?' is-on':'')} disabled={saving!==null||removing===app.id} onClick={()=>void changeShare(app.id,!app.share)}><span/></button>
+   </div>}
    {confirming===app.id&&<div className="onece-api-keys-confirm">
     <p>Disconnect {app.appName}? It loses access to your library at once.</p>
     <div className="onece-api-keys-actions">

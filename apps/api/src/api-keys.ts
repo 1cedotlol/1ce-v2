@@ -16,6 +16,7 @@ import type {QueryableV2} from '../../../packages/shared/contracts.js';
 import {rateLimitExceeded} from './api-rate-limits.js';
 import {sendJson as send,readJsonObject} from './http.js';
 
+type TxPoolV2=QueryableV2&{connect():Promise<QueryableV2&{release():void}>};
 type CurrentUserV2=(req:IncomingMessage)=>Promise<{id:number|string}|null>;
 export type ApiKeyScopeV2='read'|'read_write';
 export type ApiKeyAccessV2={keyId:number;userId:number;scope:ApiKeyScopeV2};
@@ -81,7 +82,23 @@ const listed=(row:Record<string,unknown>)=>({
 });
 const KEY_COLUMNS='id,name,scope,token_hint,created_at,last_used_at';
 
-export async function handleApiKeysV2(req:IncomingMessage,res:ServerResponse,pathname:string,pool:QueryableV2,currentUser:CurrentUserV2):Promise<boolean>{
+/** The new key's row, or null at the limit. One create per account at a time (T228). */
+async function createKey(pool:TxPoolV2,owner:number,name:string,scope:unknown,key:string):Promise<Record<string,unknown>|null>{
+ const db=await pool.connect();
+ try{
+  await db.query('BEGIN');
+  await db.query('SELECT pg_advisory_xact_lock($1::bigint)',[owner]);
+  const created=await db.query(`INSERT INTO account_api_keys(user_id,name,scope,token_hash,token_hint)
+   SELECT $1::int,$2::text,$3::text,$4::text,$5::text
+   WHERE (SELECT count(*) FROM account_api_keys WHERE user_id=$1::int)<$6::int
+   RETURNING ${KEY_COLUMNS}`,[owner,name,scope,hashApiKeyV2(key),key.slice(-4),API_KEYS_PER_ACCOUNT_V2]);
+  await db.query('COMMIT');
+  return created.rows[0]??null;
+ }catch(error){try{await db.query('ROLLBACK');}catch{}throw error;}
+ finally{db.release();}
+}
+
+export async function handleApiKeysV2(req:IncomingMessage,res:ServerResponse,pathname:string,pool:TxPoolV2,currentUser:CurrentUserV2):Promise<boolean>{
  const match=/^\/api\/account\/api-keys(?:\/([^/]+))?$/.exec(pathname);
  if(!match)return false;
  if(req.headers.authorization){send(res,403,{error:'API keys are managed in the 1CE app.'});return true;}
@@ -100,14 +117,9 @@ export async function handleApiKeysV2(req:IncomingMessage,res:ServerResponse,pat
   if(!SCOPES.includes(data?.scope as string)){send(res,400,{error:'Choose Read only or Read & write.'});return true;}
   if(await rateLimitExceeded(pool,'api-key-create',owner,20,60)){send(res,429,{error:'Too many new keys. Try again in an hour.'});return true;}
   const key=newApiKeyV2();
-  // Count and insert in one statement. Two creates at the very same moment could
-  // both pass the count; the create rate limit keeps that overshoot small.
-  const created=await pool.query(`INSERT INTO account_api_keys(user_id,name,scope,token_hash,token_hint)
-   SELECT $1::int,$2::text,$3::text,$4::text,$5::text
-   WHERE (SELECT count(*) FROM account_api_keys WHERE user_id=$1::int)<$6::int
-   RETURNING ${KEY_COLUMNS}`,[owner,name,data!.scope,hashApiKeyV2(key),key.slice(-4),API_KEYS_PER_ACCOUNT_V2]);
-  if(!created.rows[0]){send(res,409,{error:`You can have up to ${API_KEYS_PER_ACCOUNT_V2} API keys. Delete one first.`});return true;}
-  send(res,201,{key,apiKey:listed(created.rows[0])});return true;
+  const created=await createKey(pool,owner,name,data!.scope,key);
+  if(!created){send(res,409,{error:`You can have up to ${API_KEYS_PER_ACCOUNT_V2} API keys. Delete one first.`});return true;}
+  send(res,201,{key,apiKey:listed(created)});return true;
  }
  if(id!==undefined&&req.method==='DELETE'){
   if(!/^[1-9]\d{0,15}$/.test(id)){send(res,404,{error:'Key not found'});return true;}

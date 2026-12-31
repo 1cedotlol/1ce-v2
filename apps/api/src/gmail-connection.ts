@@ -267,7 +267,7 @@ export async function gmailAccessV2(pool:QueryableV2,owner:number,config:GmailCo
 }
 
 async function disconnect(res:ServerResponse,pool:QueryableV2,owner:number,config:GmailConfigV2|null,http:typeof fetch){
- const row=(await pool.query('SELECT account_email,refresh_cipher FROM gmail_connections WHERE user_id=$1',[owner])).rows[0];
+ const row=(await pool.query('SELECT account_email,refresh_cipher,generation FROM gmail_connections WHERE user_id=$1',[owner])).rows[0];
  if(row){
   if(!config){send(res,503,EMAIL_NOT_READY);return;}
   let token:string|null=null;
@@ -279,7 +279,8 @@ async function disconnect(res:ServerResponse,pool:QueryableV2,owner:number,confi
    // 400: Google no longer knows the token (already revoked or expired).
    if(!answer||(!answer.ok&&answer.status!==400)){send(res,503,DISCONNECT_RETRY);return;}
   }
-  await pool.query('DELETE FROM gmail_connections WHERE user_id=$1 AND refresh_cipher=$2',[owner,row.refresh_cipher]);
+  // By generation: a new connection has another one, the same connection sealed again (T228) does not.
+  await pool.query('DELETE FROM gmail_connections WHERE user_id=$1 AND generation=$2::uuid',[owner,row.generation]);
  }
  accessCache.delete(owner);
  send(res,200,{ok:true});

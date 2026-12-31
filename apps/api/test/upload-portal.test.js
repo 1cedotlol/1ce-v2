@@ -246,6 +246,26 @@ test('rate limits apply per link token and per client IP (last proxy hop)',async
  assert.equal(portalClientIpV2({headers:{},socket:{remoteAddress:'::ffff:203.0.113.9'}}),'203.0.113.9');
 });
 
+test('T228 the limit key is X-Real-IP, with a safe fallback and never the first hop',()=>{
+ const socket={remoteAddress:'100.64.0.2'},of=headers=>portalClientIpV2({headers,socket});
+ // Two visitors behind the same proxy have their own limits; the same visitor behind two proxies has one.
+ assert.equal(of({'x-real-ip':'203.0.113.5','x-forwarded-for':'203.0.113.5, 152.233.0.9'}),'203.0.113.5');
+ assert.equal(of({'x-real-ip':'203.0.113.5','x-forwarded-for':'203.0.113.5, 152.233.0.10'}),'203.0.113.5');
+ assert.equal(of({'x-real-ip':'203.0.113.6','x-forwarded-for':'203.0.113.6, 152.233.0.9'}),'203.0.113.6');
+ assert.equal(of({'x-real-ip':' 203.0.113.5 ','x-forwarded-for':'198.51.100.1, 152.233.0.9'}),'203.0.113.5','what the caller wrote is not used');
+ // IPv6 by /64, in any spelling; an IPv4 address written as IPv6 is that IPv4 address.
+ for(const value of ['2001:db8:1:2:3:4:5:6','2001:DB8:1:2::9','2001:0db8:0001:0002:ffff::'])assert.equal(of({'x-real-ip':value}),'2001:db8:1:2::/64',value);
+ assert.equal(of({'x-real-ip':'2001:db8:1:3::1'}),'2001:db8:1:3::/64');
+ for(const value of ['::ffff:203.0.113.5','::ffff:cb00:7105','::FFFF:203.0.113.5'])assert.equal(of({'x-real-ip':value}),'203.0.113.5',value);
+ // Missing, broken or more than one: the last hop, then the connection. Never the first hop.
+ for(const value of [undefined,'','unknown','203.0.113.5, 203.0.113.6','203.0.113.5:443','203.0.113.500','[2001:db8::1]',"1' OR 1=1",['203.0.113.5','203.0.113.6']]){
+  assert.equal(of({'x-real-ip':value,'x-forwarded-for':'198.51.100.1, 152.233.0.9'}),'152.233.0.9',String(value));
+  assert.equal(of({'x-real-ip':value,'x-forwarded-for':'198.51.100.1, not-an-address'}),'100.64.0.2',String(value));
+  assert.equal(of({'x-real-ip':value}),'100.64.0.2',String(value));
+ }
+ assert.equal(portalClientIpV2({headers:{'x-real-ip':'nope'}}),'unknown');
+});
+
 test('a full owner quota refuses the send before anything is stored',async()=>{
  const db=portalDb({quota:GIB,reserved:GIB-MB});
  const base=await openPortal(db);

@@ -13,11 +13,12 @@ import {handleInstagramInbox} from './instagram-inbox.js';
 import {handleInstagramDesktop} from './instagram-desktop.js';
 import {redactSensitiveLogText} from './safe-logs.js';
 import {startPublicationWorker} from './publication-worker.js';
+import {startSealAgainV2} from './publishing-rekey.js';
 import {MIGRATIONS_DIR,runMigrations} from './migrations.js';
 import {sendJson as json,readBodyBytes} from './http.js';
 import {existsSync} from 'node:fs';
 import {rateLimitExceeded} from './api-rate-limits.js';
-import {admitPasswordGuessV2,browserCookieNameV2,forgetPasswordGuessesV2,knownBrowserCookieV2,knownBrowserV2,LOGIN_BUSY_SECONDS_V2,startLoginLimitCleanupV2} from './login-guard.js';
+import {admitPasswordGuessV2,browserCookieNameV2,forgetPasswordGuessesV2,knownBrowserCookieV2,knownBrowserV2,googleLoginLimitV2,LOGIN_BUSY_SECONDS_V2,startLoginLimitCleanupV2} from './login-guard.js';
 import {noteFailedLoginV2} from './login-alerts.js';
 import {handleProjectActions} from './project-actions.js';
 import {handleTrash} from './trash.js';
@@ -30,12 +31,13 @@ import {startShareRetentionV2} from './share-listens.js';
 import {handleGmailV2} from './gmail-connection.js';
 import {handlePitchEmailsV2} from './pitch-emails.js';
 import {startPitchEmailWorker} from './pitch-email-worker.js';
-import {handleBetaInvites,betaEmailAllowedV2,betaRevokedV2,adminOriginAllowedV2} from './beta-invites.js';
+import {ACCOUNT_ALLOWED_V2,handleBetaInvites,betaEmailAllowedV2,betaRevokedV2,adminOriginAllowedV2} from './beta-invites.js';
 import {handleInviteCodes} from './invite-codes.js';
 import {handleThemePreferences} from './theme-preferences.js';
 import { handleProfileFollows } from './profile-follows.js';
 import { handleProfileIdentity } from './profile-identity.js';
 import {withPrivateTemplatesV2} from './private-templates.js';
+import {handlePrivateLogoV2} from './private-logo.js';
 import {parseGoogleAccessToken,parseVerifiedGoogleUser,type VerifiedGoogleV2} from './google-identity.js';
 import {API_KEY_REQUESTS_PER_MINUTE_V2,apiKeyOfRequestV2,apiKeyRefusalV2,handleApiKeysV2,resolveApiKeyV2} from './api-keys.js';
 import {DESKTOP_ROUTE_FORBIDDEN_V2,DESKTOP_SESSION_EXPIRED_V2,desktopRouteAllowedV2,desktopTokenOfRequestV2,handleDesktopLoginV2,handleDesktopSessionsV2,resolveDesktopAccessV2} from './desktop-login.js';
@@ -74,7 +76,7 @@ async function verify(password:string,stored:string|undefined|null):Promise<bool
 }
 function cookie(token:string,maxAge:number){return cookieName+'='+token+'; HttpOnly; Secure; SameSite=None; Path=/; Max-Age='+maxAge;}
 const accountColumns='u.id,u.email,u.name,u.picture,u.username,(u.avatar_key IS NOT NULL) AS has_avatar,u.avatar_updated_at,u.web_beta';
-async function sessionUser(req:IncomingMessage):Promise<AccountV2|null>{const token=parseCookies(req.headers.cookie)[cookieName];if(!token||!/^[a-f0-9]{64}$/.test(token))return null;const q=await pool.query('SELECT '+accountColumns+' FROM account_sessions s JOIN account_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()',[hash(token)]);return q.rows[0]||null;}
+async function sessionUser(req:IncomingMessage):Promise<AccountV2|null>{const token=parseCookies(req.headers.cookie)[cookieName];if(!token||!/^[a-f0-9]{64}$/.test(token))return null;const q=await pool.query('SELECT '+accountColumns+' FROM account_sessions s JOIN account_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND '+ACCOUNT_ALLOWED_V2,[hash(token)]);return q.rows[0]||null;}
 
 const googleStateCookie='onece_v2_google_state';
 const shaBase64=(s:string)=>createHash('sha256').update(s).digest('base64url');
@@ -200,6 +202,7 @@ const server=createServer(async(req,res)=>{
   if(await handleDesktopUploadAuth(req,res,pathname,pool,origin,desktopSessionHash))return;
 
   if(await handleApiKeysV2(req,res,pathname,pool,sessionUser))return;
+  if(await handlePrivateLogoV2(req,res,pathname,sessionUser))return;
   if(await handleDesktopSessionsV2(req,res,pathname,pool,sessionUser))return;
   if(await handleBetaInvites(req,res,pathname,pool,currentUser,{webOrigin:origin,sessionHash:desktopSessionHash}))return;
   if(await handleInviteCodes(req,res,pathname,pool,currentUser))return;
@@ -223,6 +226,10 @@ const server=createServer(async(req,res)=>{
    if(!config.clientId||!config.clientSecret||!config.redirectUri)return json(res,503,{error:'Google login is not configured'});
    const challenge=new URL(req.url!,'http://localhost').searchParams.get('challenge');
    if(!validCode(challenge))return json(res,400,{error:'Invalid challenge'});
+   // T228: counted per address before the row is stored. This is a page navigation: the
+   // answer is the app's sign-in page, and a sign-in already open is not touched.
+   if(await rateLimitExceeded(pool,googleLoginLimitV2.scope,portalClientIpV2(req),googleLoginLimitV2.limit,googleLoginLimitV2.minutes))
+    return redirect(res,origin+'/app?login=error');
    const state=randomBytes(32).toString('base64url');
    await pool.query('INSERT INTO account_google_login_attempts(state_hash,verifier_challenge) VALUES($1,$2)',[hash(state),shaBase64(challenge)]);
    const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');
@@ -264,6 +271,8 @@ const server=createServer(async(req,res)=>{
     const result=await client.query('SELECT id,user_id,verifier_challenge FROM account_google_login_attempts WHERE exchange_hash=$1 AND callback_used_at IS NOT NULL AND exchanged_at IS NULL AND exchange_expires_at>now() AND user_id IS NOT NULL FOR UPDATE',[hash(data.loginCode)]);
     const attempt=result.rows[0];
     if(!attempt||!timingSafeEqual(Buffer.from(attempt.verifier_challenge),Buffer.from(shaBase64(shaBase64(data.verifier))))){await client.query('ROLLBACK');return json(res,400,{error:'Invalid exchange'});}
+    // T228: access can be revoked between the callback and this request.
+    if(await betaRevokedV2(client,attempt.user_id)){await client.query('ROLLBACK');return json(res,403,{error:'This account does not have web beta access.'});}
     const token=randomBytes(32).toString('hex');
     await client.query("INSERT INTO account_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '7 days')",[attempt.user_id,hash(token)]);
     await client.query('UPDATE account_google_login_attempts SET exchanged_at=now() WHERE id=$1',[attempt.id]);
@@ -335,6 +344,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  if(process.env.DATABASE_URL){const stopPublishing=startPublicationWorker(pool);server.once('close',stopPublishing);
   server.once('close',startShareRetentionV2(pool));
   server.once('close',startLoginLimitCleanupV2(pool));
-  server.once('close',startPitchEmailWorker(pool));}
+  server.once('close',startPitchEmailWorker(pool));
+  server.once('close',startSealAgainV2(pool));}
 }
 export {server as apiServer,pool as apiPool};
