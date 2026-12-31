@@ -7,7 +7,7 @@ import './video-editor-v2.css';
 import CoverTemplateV2 from './cover-template-v2';
 import {COVER_PALETTE_V2,coverColorCssV2,getCoverTemplateV2,resolveCoverColorV2} from './cover-templates-v2';
 import {VIDEO_ART_WIDTH_V2,VIDEO_LOGOS_V2,getVideoLogoV2,normalizeVideoArtV2,videoArtOptionsV2,videoArtTemplatesV2,type VideoArtV2} from './video-art-v2';
-import VideoLogoV2 from './video-logo-v2';
+import VideoLogoV2,{VideoLogoNoticeV2} from './video-logo-v2';
 import {canChooseTemplateV2,usePrivateTemplatesV2} from './private-templates-v2';
 import {fallbackVideoArtV2,prepareVideoArtV2,prepareVideoLogoV2,type VideoArtLayerV2} from './video-art-raster-v2';
 
@@ -309,6 +309,7 @@ export function VideoEditorPanel({audioFile,audioUrl,state,onChange,onPlayback,o
      {entry.animated&&<i className="onece-video-art-motion" aria-hidden="true"/>}
     </button>)}
    </div>
+   {VIDEO_LOGOS_V2.filter(entry=>canChooseTemplateV2(entry.id,allowed)).map(entry=><VideoLogoNoticeV2 key={entry.id} id={entry.id}/>)}
    {artMeta&&<>
     <div className="onece-video-art-colors" role="radiogroup" aria-label="Template colour">
      <button type="button" role="radio" aria-checked={art.color==='auto'} className="is-auto" onClick={()=>setArt({color:'auto'})}>Auto</button>
@@ -571,7 +572,7 @@ async function prepareFrameDrawer(state:VideoEditorState,cover:File|null,backgro
   try{art=await prepareVideoArtV2(artOptions,artSize);}
   catch{art=fallbackVideoArtV2(artOptions,artSize);}
  }else if(artLogo){
-  try{art=await prepareVideoLogoV2(artSize);}
+  try{art=await prepareVideoLogoV2(artLogo.id,artSize);}
   catch{base?.dispose();own?.dispose();throw Error('Unable to load the template. Check your connection and try again.');}
  }
  const back=background.mode==='media'?own:background.mode==='blur'?base:null;

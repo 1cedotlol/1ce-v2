@@ -4,6 +4,7 @@ import {createHash,scryptSync} from 'node:crypto';
 import {Readable} from 'node:stream';
 import {apiServer,apiPool} from '../dist/server.js';
 import {passwordWorkPolicy} from '../dist/login-admission.js';
+import {googleLoginLimitV2} from '../dist/login-guard.js';
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const shaBase64=value=>createHash('sha256').update(value).digest('base64url');
@@ -33,7 +34,7 @@ function fixture(){
   if(sql==='SELECT 1')return {rowCount:1,rows:[{'?column?':1}]};
   if(sql.includes('FROM account_sessions s JOIN account_users u')){
    const s=sessions.get(args[0]);
-   const active=s&&s.userId===user.id&&s.expiresAt==='mock-future';
+   const active=s&&s.userId===user.id&&s.expiresAt==='mock-future'&&!(sql.includes('v2_beta_revocations')&&revoked.has(s.userId));
    return {rowCount:active?1:0,rows:active?[{id:user.id,email:user.email,name:user.name,picture:user.picture,username:user.username,has_avatar:false,avatar_updated_at:null,web_beta:user.web_beta}]:[]};
   }
   if(sql.startsWith('SELECT id,email,name,picture,password_hash,email_verified FROM account_users')){
@@ -341,6 +342,41 @@ test('T133 an invite approved in the admin opens a new Google account; a revoked
  const exchange=await send('POST','/auth/google/exchange',{loginCode,verifier});
  assert.equal(exchange.status,200);
  assert.equal((await send('GET','/auth/me',undefined,{cookie:exchange.headers['Set-Cookie'].split(';')[0]})).json.user.web_beta,true);
+});
+
+test('T228 revoking an account ends a session that is already open and a sign-in that is halfway',async()=>{
+ const login=await send('POST','/auth/login',{email:h.user.email,password:'correct-secret'});
+ const cookie=login.headers['Set-Cookie'].split(';')[0];
+ assert.equal((await send('GET','/auth/me',undefined,{cookie})).status,200);
+ const verifier=Buffer.alloc(32,14).toString('base64url');
+ const start=await send('GET','/auth/google?challenge='+shaBase64(verifier));
+ const state=new URL(start.headers.Location).searchParams.get('state');
+ const callback=await send('GET','/auth/google/callback?state='+state+'&code=mock-code',undefined,{cookie:'onece_v2_google_state='+state});
+ const loginCode=new URL(callback.headers.Location).searchParams.get('login_code');
+ assert.ok(loginCode);
+ h.revoked.add(42);
+ assert.equal((await send('GET','/auth/me',undefined,{cookie})).status,401);
+ const sessions=h.sessions.size,refused=await send('POST','/auth/google/exchange',{loginCode,verifier});
+ assert.deepEqual([refused.status,refused.json],[403,{error:'This account does not have web beta access.'}]);
+ assert.equal(refused.headers['Set-Cookie'],undefined);
+ assert.equal(h.sessions.size,sessions,'no new session');
+ assert.equal(h.queries.at(-1).sql,'ROLLBACK');
+});
+
+test('T228 one address may start only so many Google sign-ins; nothing is stored past the limit',async()=>{
+ const start=(ip,challenge=shaBase64('verifier'))=>send('GET','/auth/google?challenge='+challenge,undefined,{'x-real-ip':ip,'x-forwarded-for':ip+', 152.233.0.9'});
+ for(let i=0;i<googleLoginLimitV2.limit;i++)assert.equal(new URL((await start('203.0.113.5')).headers.Location).host,'accounts.google.com');
+ assert.equal(h.attempts.size,googleLoginLimitV2.limit);
+ const refused=await start('203.0.113.5');
+ assert.equal(refused.status,302);
+ assert.match(refused.headers.Location,/\/app\?login=error$/);
+ assert.equal(refused.headers['Set-Cookie'],undefined);
+ assert.equal(h.attempts.size,googleLoginLimitV2.limit,'no row past the limit');
+ // Someone else behind the same proxy still signs in. A wrong request is refused before it counts.
+ assert.equal(new URL((await start('203.0.113.6')).headers.Location).host,'accounts.google.com');
+ const counted=h.queries.length;
+ assert.equal((await start('203.0.113.7','short')).status,400);
+ assert.equal(h.queries.length,counted);
 });
 
 test('untrusted browser Origin is denied before auth/database work',async()=>{

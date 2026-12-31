@@ -20,6 +20,7 @@ import DashboardV2 from './dashboard-v2';
 import {profilePictureV2} from './profile-picture-v2';
 import {isAccountUserV2,type AccountUserV2} from './account-identity-v2';
 import {PrivateTemplatesProviderV2} from './private-templates-v2';
+import {clearVideoLogoMeshV2} from './video-logo-mesh-v2';
 import {applyThemeV2,clearThemeV2,normalizeThemeV2,storeThemeV2,themeLogoV2,type ThemeIdV2} from './theme-v2';
 import {apiBase,apiFetch,apiRequest} from './api-client-v2';
 type WorkspaceView='library'|'discover'|'upload'|'account'|'dashboard'|'edit-profile'|'profile';
@@ -269,6 +270,8 @@ export default function WorkspaceV2({user,profileId,initialTheme}:{user:AccountU
  const navigate=useNavigate();const location=useLocation();
  const [account,setAccount]=useState<AccountUserV2|null>(user);
  useEffect(()=>setAccount(user),[user?.id]);
+ // T229: a private template never stays in memory for the next account.
+ useEffect(()=>clearVideoLogoMeshV2,[account?.id]);
  // Profile and photo updates answer without privateTemplates: keep the last GET /auth/me.
  const updateAccount=(updated:AccountUserV2)=>setAccount(current=>current?.id===updated.id?{...updated,privateTemplates:updated.privateTemplates??current.privateTemplates}:updated);
  // T134: WorkspaceRoute already resolved the saved theme (server, then the

@@ -369,7 +369,7 @@ async function content(req:IncomingMessage,res:ServerResponse,pool:QueryableV2,o
 
 /** Revokes the grant at Google, then forgets the connection and every picked file. */
 async function disconnect(res:ServerResponse,pool:QueryableV2,owner:number,config:GoogleDriveConfigV2|null,http:typeof fetch){
- const row=(await pool.query('SELECT refresh_cipher FROM google_drive_connections WHERE user_id=$1',[owner])).rows[0];
+ const row=(await pool.query('SELECT refresh_cipher,generation FROM google_drive_connections WHERE user_id=$1',[owner])).rows[0];
  if(row){
   if(!config){send(res,503,NOT_CONFIGURED);return;}
   let token:string|null=null;
@@ -381,7 +381,8 @@ async function disconnect(res:ServerResponse,pool:QueryableV2,owner:number,confi
    // 400: Google no longer knows the token (already revoked or expired).
    if(!answer||(!answer.ok&&answer.status!==400)){send(res,503,DISCONNECT_RETRY);return;}
   }
-  await pool.query('DELETE FROM google_drive_connections WHERE user_id=$1 AND refresh_cipher=$2',[owner,row.refresh_cipher]);
+  // By generation: a new connection has another one, the same connection sealed again (T228) does not.
+  await pool.query('DELETE FROM google_drive_connections WHERE user_id=$1 AND generation=$2::uuid',[owner,row.generation]);
  }
  // A Google account connected again meanwhile keeps its files.
  await pool.query(`DELETE FROM google_drive_files f WHERE f.user_id=$1 AND NOT EXISTS (SELECT 1 FROM google_drive_connections c

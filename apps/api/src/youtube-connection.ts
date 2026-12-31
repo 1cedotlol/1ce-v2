@@ -96,11 +96,12 @@ export async function youtubeAccess(db:QueryableV2,owner:number,config:Publishin
 }
 export async function disconnectYouTube(db:QueryableV2,owner:number,config:PublishingConfig,http:typeof fetch=fetch):Promise<void>{
  await db.query('DELETE FROM v2_youtube_oauth WHERE user_id=$1',[owner]);
- const row=(await db.query('SELECT refresh_cipher FROM v2_youtube_connections WHERE user_id=$1',[owner])).rows[0];
+ const row=(await db.query('SELECT refresh_cipher,generation FROM v2_youtube_connections WHERE user_id=$1',[owner])).rows[0];
  if(!row)return;
  const token=openPublishing(String(row.refresh_cipher),'youtube-refresh:'+owner,config.encryptionSecret);
  const response=await http('https://oauth2.googleapis.com/revoke',{method:'POST',redirect:'error',headers:{'Content-Type':'application/x-www-form-urlencoded'},
   body:new URLSearchParams({token}),signal:AbortSignal.timeout(15000)});
  if(!response.ok&&response.status!==400)throw new PublishingError('youtube_disconnect_retry',503);
- await db.query('DELETE FROM v2_youtube_connections WHERE user_id=$1 AND refresh_cipher=$2',[owner,row.refresh_cipher]);
+ // By generation: a new connection has another one, the same connection sealed again (T228) does not.
+ await db.query('DELETE FROM v2_youtube_connections WHERE user_id=$1 AND generation=$2::uuid',[owner,row.generation]);
 }

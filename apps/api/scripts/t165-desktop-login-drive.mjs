@@ -315,7 +315,7 @@ await db.query('INSERT INTO v2_beta_revocations(user_id) VALUES($1)',[carol.id])
 eq((await call('GET','/auth/me',{bearer:carolRenewed.json.accessToken})).status,401);
 eq((await call('POST','/auth/desktop/refresh',{body:{refreshToken:carolRenewed.json.refreshToken}})).json.code,'desktop_session_expired');
 eq(await sessions(carol),0);
-eq((await consent(carol,pkce().challenge)).json.code,'desktop_unavailable');
+eq((await consent(carol,pkce().challenge)).status,401,'the web session ended with the access (T228)');
 
 // ---------- Google Drive: only with a Desktop access token ----------
 const drive='/api/desktop/google-drive';

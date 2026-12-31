@@ -40,8 +40,8 @@ if((await db.query("SELECT to_regclass('public.account_users') AS t")).rows[0].t
 const migrations=resolve(dirname(fileURLToPath(import.meta.url)),'../../../history/database');
 for(const file of readdirSync(migrations).filter(name=>/^\d{3}_.*\.sql$/.test(name)&&!name.includes('safe_psql')).sort())
  await db.query(readFileSync(resolve(migrations,file),'utf8'));
-// 038, 039 and 040 are idempotent: a second run changes nothing and does not fail.
-for(const file of ['038_mcp_connector.sql','039_desktop_export_jobs.sql','040_share_event_links.sql'])
+// 038, 039, 040 and 049 are idempotent: a second run changes nothing and does not fail.
+for(const file of ['038_mcp_connector.sql','039_desktop_export_jobs.sql','040_share_event_links.sql','049_mcp_share_permission.sql'])
  await db.query(readFileSync(resolve(migrations,file),'utf8'));
 
 async function account(email){
@@ -157,18 +157,18 @@ async function consentPage(query){
  eq(page.origin+page.pathname,WEB+'/app/mcp-authorize');
  return page.searchParams;
 }
-async function decide(user,params,decision,grant){
- return call('POST','/oauth/authorize/decision',{...web(user),body:{...Object.fromEntries(params),decision,grant}});
+async function decide(user,params,decision,grant,share){
+ return call('POST','/oauth/authorize/decision',{...web(user),body:{...Object.fromEntries(params),decision,grant,share}});
 }
 async function exchange({client,redirect,code,verifier,secret,json=false}){
  const fields={grant_type:'authorization_code',code,redirect_uri:redirect,code_verifier:verifier,client_id:client,resource:RESOURCE};
  if(secret)fields.client_secret=secret;
  return json?call('POST','/oauth/token',{body:fields}):call('POST','/oauth/token',{form:fields});
 }
-async function connect(user,{client=claude,redirect=CLAUDE,scope='read',requested,secret}={}){
+async function connect(user,{client=claude,redirect=CLAUDE,scope='read',requested,secret,share}={}){
  const keys=pkce();
  const params=await consentPage(authorizeQuery({client,redirect,challenge:keys.challenge,scope:requested}));
- const decided=await decide(user,params,'approve',scope);
+ const decided=await decide(user,params,'approve',scope,share);
  eq(decided.status,200);
  const back=new URL(decided.json.redirect);
  eq(back.origin+back.pathname,redirect);eq(back.searchParams.get('state'),params.get('state'));
@@ -200,9 +200,11 @@ eq((await call('GET','/oauth/authorize/context?'+params,{cookie:web(alice).cooki
 const context=await call('GET','/oauth/authorize/context?'+params,{cookie:web(alice).cookie});
 eq(context.status,200);eq(context.json.client.name,'Claude');eq(context.json.client.redirectLabel,'Claude');
 eq(context.json.account.id,alice.id);same(context.json.scope.options,['read','read_write']);eq(context.json.resource,RESOURCE);
+same(context.json.share,{available:true});
 // A read-only request offers only Read only.
 const readOnly=await consentPage(authorizeQuery({client:claude,redirect:CLAUDE,challenge:bad.challenge,scope:'read'}));
-same((await call('GET','/oauth/authorize/context?'+readOnly,{cookie:web(alice).cookie})).json.scope.options,['read']);
+const readOnlyContext=(await call('GET','/oauth/authorize/context?'+readOnly,{cookie:web(alice).cookie})).json;
+same(readOnlyContext.scope.options,['read']);same(readOnlyContext.share,{available:false});
 eq((await decide(alice,readOnly,'approve','read_write')).json.error,'invalid_scope');
 // The decision needs the web Origin (cookie writes without it are refused) and a valid choice.
 eq((await call('POST','/oauth/authorize/decision',{cookie:web(alice).cookie,body:{...Object.fromEntries(params),decision:'approve',grant:'read'}})).status,403);
@@ -210,6 +212,9 @@ eq((await call('POST','/oauth/authorize/decision',{cookie:web(alice).cookie,orig
 eq((await call('POST','/oauth/authorize/decision',{origin:WEB,body:{...Object.fromEntries(params),decision:'approve',grant:'read'}})).json.error,'login_required');
 eq((await decide(alice,params,'approve','admin')).json.error,'invalid_scope');
 eq((await decide(alice,params,'approve')).json.error,'invalid_scope');
+// T228: Share and download is a clear yes, and only next to Read and organize.
+eq((await decide(alice,params,'approve','read',true)).json.error,'invalid_scope');
+for(const share of ['true',1,null])eq((await decide(alice,params,'approve','read_write',share)).json.error,'invalid_request');
 const denied=await decide(alice,params,'deny');
 eq(denied.status,200);
 const deniedBack=new URL(denied.json.redirect);
@@ -305,7 +310,7 @@ eq((await call('GET','/api/library/files/items',{bearer:reader.access})).status,
 eq((await call('GET','/auth/me',{bearer:reader.access})).status,401);
 
 // ---------- MCP server: Read and organize ----------
-const organizer=await connect(alice,{client:gpt,redirect:CHATGPT,scope:'read_write',secret:gptSecret});
+const organizer=await connect(alice,{client:gpt,redirect:CHATGPT,scope:'read_write',secret:gptSecret,share:true});
 const allTools=(await rpc(organizer.access,'tools/list')).json.result.tools.map(item=>item.name);
 eq(allTools.length,20);ok(allTools.every(name=>!/publish|delete|trash/.test(name)),'connectors never publish, delete or touch Trash');
 ok(allTools.includes('export_and_upload')&&allTools.includes('cancel_desktop_job'));
@@ -347,6 +352,7 @@ eq(settings.status,200);
 eq(settings.json.serverUrl,RESOURCE,'Settings shows the same address the OAuth metadata names');
 same(settings.json.connections.map(item=>item.appName).sort(),['ChatGPT','Claude']);
 same(settings.json.connections.map(item=>item.scope).sort(),['read','read_write']);
+same(settings.json.connections.map(item=>[item.appName,item.share]).sort(),[['ChatGPT',true],['Claude',false]]);
 const tools=settings.json.activity.map(item=>item.tool);
 for(const name of ['connect','rename_item','create_pack','add_to_pack','remove_from_pack','create_folder','move_to_folder','set_song_details','create_share_link'])ok(tools.includes(name),name+' logged');
 ok(settings.json.activity.filter(item=>item.tool!=='connect').every(item=>item.appName==='ChatGPT'),'writes name the app');
@@ -373,6 +379,29 @@ const muse=museReg.json.client_id,mail=await connect(alice,{client:muse,redirect
 const links=async(owner=alice.id)=>(await db.query('SELECT count(*)::int AS n FROM v2_project_share_links WHERE owner_id=$1',[owner])).rows[0].n;
 const linksBefore=await links();
 ok(data(await tool(mail.access,'list_library',{kind:'packs'})).packs.some(item=>item.id===summerPack));
+// T228: Share and download is off until the owner turns it on, checked on every call.
+const mine=async()=>(await call('GET','/api/account/mcp-connections',web(alice))).json;
+const museId=(await mine()).connections.find(item=>item.appName==='Muse').id,claudeId=(await mine()).connections.find(item=>item.appName==='Claude').id;
+eq((await mine()).connections.find(item=>item.id===museId).share,false,'off unless the owner chose it');
+const permit=(id,body,as=web(alice))=>call('PATCH','/api/account/mcp-connections/'+id,{...as,body});
+const shareOff=result=>{eq(result.isError,true);ok(/"Share and download" permission.*Settings › Connected apps/.test(result.content[0].text));};
+ok((await rpc(mail.access,'tools/list')).json.result.tools.some(item=>item.name==='create_share_link'),'listed, so the app can say where to turn it on');
+shareOff(await tool(mail.access,'create_share_link',{kind:'beat',id:nightDrive}));
+shareOff(await tool(mail.access,'get_mp3_files',{projects:[{kind:'beat',id:nightDrive}]}));
+eq((await tool(mail.access,'rename_item',{kind:'pack',id:summerPack,title:'Summer Pack'})).isError,undefined,'the rest of Read and organize works');
+eq((await permit(museId,{share:true},web(bob))).status,404);
+eq((await permit(museId,{share:true},{origin:WEB})).status,401);
+eq((await permit(museId,{share:true},{cookie:web(alice).cookie})).status,403);
+eq((await permit(museId,{share:true},{cookie:web(alice).cookie,bearer:mail.access})).status,403);
+for(const body of [{},{share:'true'},{share:1},[]])eq((await permit(museId,body)).status,400);
+eq((await permit(randomUUID(),{share:true})).status,404);eq((await permit('x',{share:true})).status,404);
+const readOnlyApp=await permit(claudeId,{share:true});
+eq(readOnlyApp.status,409);ok(/Read only/.test(readOnlyApp.json.error));
+eq((await mine()).connections.some(item=>item.share),false,'nothing above turned it on');
+const turnedOn=await permit(museId,{share:true});
+eq(turnedOn.status,200);eq(turnedOn.json.ok,true);same([turnedOn.json.connection.id,turnedOn.json.connection.scope,turnedOn.json.connection.share],[museId,'read_write',true]);
+eq((await permit(museId,{share:true})).status,200);
+same((await mine()).activity.filter(item=>item.tool==='permission').map(item=>[item.appName,item.summary]),[['Muse','Turned on Share and download']],'logged once');
 eq(data(await tool(mail.access,'list_pack_tracks',{packId:summerPack})).tracks.length,2);
 eq(await links(),linksBefore);
 // The pack link carries the access the owner set in 1CE, and is the same for every app.
@@ -429,6 +458,29 @@ const smokeFile=await call('GET',smokeUrl);
 eq(smokeFile.status,200);eq(smokeFile.text,'mp3 of Smoke');eq(smokeFile.headers.get('content-type'),'audio/mpeg');ok(/Smoke\.mp3/.test(smokeFile.headers.get('content-disposition')));
 eq((await call('GET',waveUrl)).text,'mp3 copy of Wave','a WAV beat gives its MP3 copy, never the WAV');
 eq(await links(),linksNow,'getting files shares nothing');
+// T228: turned off, an address given before stops at once; on again, it works until its hour ends.
+eq((await permit(museId,{share:false})).json.connection.share,false);
+eq((await call('GET',smokeUrl)).status,404);
+shareOff(await mp3s([{kind:'beat',id:smoke.id}]));shareOff(await tool(mail.access,'create_share_link',{kind:'beat',id:nightDrive}));
+eq((await permit(museId,{share:true})).status,200);
+eq((await call('GET',smokeUrl)).text,'mp3 of Smoke');
+// T228: PUBLISH_TOKEN_KEY created after links and addresses exist. Both stay good, and the link stays the same.
+{
+ const before=process.env.PUBLISH_TOKEN_KEY;
+ Object.assign(process.env,{GMAIL_CLIENT_SECRET:before,PUBLISH_TOKEN_KEY:'t168-new-sealing-key-not-real-0123456789'});
+ const again=data(await tool(mail.access,'create_share_link',{kind:'beat',id:nightDrive}));
+ eq(again.url,link.url);eq(again.created,false);eq(await links(),linksNow);
+ eq((await call('GET','/api/public/shared/'+again.token)).status,200);
+ eq((await call('GET',smokeUrl)).text,'mp3 of Smoke');
+ // A link made with the new key also stays the same, with or without the older secret.
+ const newer=data(await tool(mail.access,'create_share_link',{kind:'beat',id:smoke.id}));
+ eq(newer.created,true);
+ delete process.env.GMAIL_CLIENT_SECRET;
+ eq(data(await tool(mail.access,'create_share_link',{kind:'beat',id:smoke.id})).url,newer.url);
+ eq((await call('GET','/api/public/shared/'+link.token)).status,200,'an old link opens even without the old secret');
+ eq((await call('GET',smokeUrl)).status,404);
+ process.env.PUBLISH_TOKEN_KEY=before;
+}
 // Only what fits in one e-mail, so Gmail never moves it to Drive.
 const tooBig=await mp3s([{kind:'beat',id:heavy.id},{kind:'beat',id:heavier.id}]);
 eq(tooBig.isError,true);ok(/Too big for one e-mail.*"Heavy" 9\.0 MB, "Heavier" 9\.0 MB/.test(tooBig.content[0].text));
@@ -450,7 +502,7 @@ eq((await call('GET',smokeUrl.slice(0,-4)+(smokeUrl.endsWith('AAAA')?'BBBB':'AAA
 eq((await call('POST',smokeUrl,{body:{}})).status,405);
 const museSettings=(await call('GET','/api/account/mcp-connections',web(alice))).json;
 ok(museSettings.activity.some(item=>item.appName==='Muse'&&item.tool==='get_mp3_files'&&item.itemCount===2));
-eq(museSettings.activity.filter(item=>item.appName==='Muse'&&item.tool==='create_share_link').length,1);
+eq(museSettings.activity.filter(item=>item.appName==='Muse'&&item.tool==='create_share_link').length,2);
 // A beat in Trash, then a disconnected app: the address stops at once.
 await db.query('UPDATE library_beats SET deleted_at=now() WHERE id=$1',[wave.id]);
 eq((await call('GET',waveUrl)).status,404);
@@ -632,8 +684,9 @@ await db.query('INSERT INTO v2_beta_revocations(user_id) VALUES($1)',[carol.id])
 eq((await rpc(carolConn.access,'ping')).status,401);
 eq((await refresh(carolConn.refresh)).json.error,'invalid_grant');
 const carolPage=await consentPage(authorizeQuery({client:claude,redirect:CLAUDE,challenge:pkce().challenge}));
-eq((await call('GET','/oauth/authorize/context?'+carolPage,{cookie:web(carol).cookie})).json.error,'access_denied');
-eq((await decide(carol,carolPage,'approve','read')).json.error,'access_denied');
+// T228: the web session ended with the access.
+eq((await call('GET','/oauth/authorize/context?'+carolPage,{cookie:web(carol).cookie})).json.error,'login_required');
+eq((await decide(carol,carolPage,'approve','read')).json.error,'login_required');
 ok(carolBeat);
 
 // ---------- Storage and leaks ----------
@@ -644,4 +697,4 @@ ok(!seen.join('\n').includes(alice.token),'the web session never appears in a re
 
 apiServer.close();apiServer.closeAllConnections();await apiPool.end();await db.end();
 console.log('T168 MCP connector ok: '+checks+' checks (discovery, registration, consent, PKCE exchange, read and organize tools, '+
- 'published guard, activity, Connected apps, MP3 files for e-mail, 1CE Desktop export requests, Pitch share links and opens, refresh rotation and reuse, revoke, expiry, beta access, hashed storage)');
+ 'published guard, activity, Connected apps, Share and download permission, MP3 files for e-mail, 1CE Desktop export requests, Pitch share links and opens, refresh rotation and reuse, revoke, expiry, beta access, hashed storage)');

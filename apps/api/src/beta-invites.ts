@@ -230,6 +230,8 @@ export async function betaEmailAllowedV2(db:QueryableV2,email:string):Promise<bo
  if(list(process.env.WEB_BETA_GOOGLE_EMAILS).includes(email))return true;
  return !!(await db.query("SELECT 1 FROM v2_beta_invites WHERE email=$1 AND status='approved'",[email])).rowCount;
 }
+/** SQL: the account `u` still has its beta access. For every query that turns a session or a grant into an account. */
+export const ACCOUNT_ALLOWED_V2='NOT EXISTS (SELECT 1 FROM v2_beta_revocations r WHERE r.user_id=u.id)';
 /** Revoked accounts keep their data but cannot sign in. */
 export async function betaRevokedV2(db:QueryableV2,userId:number):Promise<boolean>{
  return !!(await db.query('SELECT 1 FROM v2_beta_revocations WHERE user_id=$1',[userId])).rowCount;

@@ -13,6 +13,7 @@
 //   POST /api/public/portal/:token/submissions/:sid/files/:fileId/complete
 //   POST /api/public/portal/:token/submissions/:sid/finish
 import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {isIP} from 'node:net';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {S3Client} from '@aws-sdk/client-s3';
 import type {getSignedUrl} from '@aws-sdk/s3-request-presigner';
@@ -67,20 +68,26 @@ async function ownerTx(pool:TxPoolV2,owner:number,work:(db:TxClientV2)=>Promise<
  finally{db.release();}
 }
 
+/** One whole address as a limit key (IPv6 by /64, so one host cannot rotate inside its prefix); null when it is not one. */
+function addressKey(value:string|undefined):string|null{
+ const text=(value||'').trim().replace(/%.*$/,''),version=isIP(text);
+ if(version!==6)return version?text:null;
+ const [head,tail]=new URL('http://['+text+']/').hostname.slice(1,-1).split('::');
+ const left=head?head.split(':'):[],right=tail?tail.split(':'):[];
+ const groups=tail===undefined?left:[...left,...Array(8-left.length-right.length).fill('0'),...right];
+ if(groups.slice(0,6).join(':')==='0:0:0:0:0:ffff') // An IPv4 address written as IPv6.
+  return groups.slice(6).flatMap(group=>{const pair=parseInt(group,16);return [pair>>8,pair&255];}).join('.');
+ return groups.slice(0,4).join(':')+'::/64';
+}
 /**
- * Client address for rate limits. Railway's edge appends the address it saw as
- * the last X-Forwarded-For hop; earlier hops are client-controlled and ignored.
- * IPv6 is grouped by /64 so one host cannot rotate addresses inside its prefix.
+ * Client address for rate limits. X-Real-IP is the header Railway documents for
+ * the visitor's address (T228). Without a usable one: the last X-Forwarded-For
+ * hop, then the connection. The first hops are never used.
  */
 export function portalClientIpV2(req:Pick<IncomingMessage,'headers'>&{socket?:{remoteAddress?:string}}):string{
- const header=req.headers['x-forwarded-for'];
- const hops=(Array.isArray(header)?header.join(','):header||'').split(',').map(hop=>hop.trim()).filter(Boolean);
- const ip=(hops[hops.length-1]||req.socket?.remoteAddress||'unknown').replace(/^::ffff:/i,'').toLowerCase();
- if(!ip.includes(':'))return ip;
- const [head,tail]=ip.split('::');
- const left=head?head.split(':'):[],right=tail?tail.split(':'):[];
- const groups=tail===undefined?left:[...left,...Array(Math.max(0,8-left.length-right.length)).fill('0'),...right];
- return groups.slice(0,4).join(':')+'::/64';
+ const real=req.headers['x-real-ip'],header=req.headers['x-forwarded-for'];
+ const lastHop=(Array.isArray(header)?header.join(','):header||'').split(',').pop();
+ return addressKey(Array.isArray(real)?undefined:real)||addressKey(lastHop)||addressKey(req.socket?.remoteAddress)||'unknown';
 }
 
 // ---------- Owner routes ----------

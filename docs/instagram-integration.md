@@ -34,7 +34,7 @@ This branch adds **Instagram Business Login** account linking to the existing Up
    - Never copy secret values into PRs, chats, shell history, screenshots or the browser frontend. Transfer via authenticated provider settings.
    - `INSTAGRAM_REDIRECT_URI=https://1ce-v2-production.up.railway.app/auth/instagram/callback`
    - `WEB_ORIGIN=https://1ce.lol` **already configured; preserve it**
-   - `PUBLISH_TOKEN_KEY` optional for *new installations only*. **Do not add or rotate it on this production instance without a migration plan:** existing YouTube token encryption derives from its configured OAuth secret when unset. This Instagram feature reuses the same stable publishing encryption key hierarchy, without rotating the Google, YouTube or Instagram secrets.
+   - `PUBLISH_TOKEN_KEY` optional. Setting it for the first time keeps the existing connections (T228): the older secrets still open them and the server seals them again with the new key. The steps are in `apps/api/.env.example`. After that, do not change or remove it.
 5. After reviewed release and deployment, open `https://1ce.lol/app/upload`, select the publishing upload mode, click **Connect Instagram**, consent through Meta, and check the @username. Confirm disconnect, expired/denied callback, cross-account and state replay tests. Do not assume consent success merely because the Meta login page opened.
 
 ### Data and API

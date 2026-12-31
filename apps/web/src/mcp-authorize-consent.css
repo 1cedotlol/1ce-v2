@@ -10,3 +10,5 @@
 .mc .mc-options span{display:grid;gap:3px;min-width:0}
 .mc .mc-options strong{font-size:16px;font-weight:700;color:#fff}
 .mc .mc-options small{font-size:13px;line-height:1.45;font-weight:500;color:#9ca3af}
+/* Share and download (T229): an extra of Read and organize. */
+.mc .mc-options .mc-extra{margin-left:30px}

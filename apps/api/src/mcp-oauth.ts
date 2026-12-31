@@ -4,10 +4,14 @@
 //  POST /register                      dynamic client registration (redirect URIs restricted)
 //  GET  /oauth/authorize               validates the request and sends the browser to the 1CE consent page
 //  GET  /oauth/authorize/context       client + account for the signed-in consent page
-//  POST /oauth/authorize/decision      {decision, scope, ...} -> one-use PKCE code (or access_denied)
+//  POST /oauth/authorize/decision      {decision, grant, share, ...} -> one-use PKCE code (or access_denied)
 //  POST /oauth/token                   form or JSON; authorization_code and rotating refresh_token
 //  POST /oauth/revoke                  disconnects a connection
-//  GET/DELETE /api/account/mcp-connections  Settings > Connected apps (web session only)
+//  GET    /api/account/mcp-connections      Settings > Connected apps (web session only)
+//  PATCH  /api/account/mcp-connections/:id  {share} turns "Share and download" on or off, at once
+//  DELETE /api/account/mcp-connections/:id  disconnects the app
+// "Share and download" (T228) is a permission of its own, only next to Read and organize and off
+// unless the owner turns it on: without it an app cannot create share links or get MP3 files.
 // Codes and tokens are stored only as SHA-256 hashes. An access token lasts
 // 15 minutes; a refresh token lasts 30 days, is replaced at every use and a
 // reused refresh token ends the whole connection.
@@ -350,7 +354,7 @@ async function tokenExchange(req:IncomingMessage,res:ServerResponse,pool:Queryab
    oauthError(res,400,'invalid_target',`resource must be ${issuerCurrent}.`,postErrorHeaders());return;
   }
   const out=await transaction(pool as TxPoolV2,async db=>{
-   const found=await db.query(`SELECT c.client_id,c.user_id,c.redirect_uri,c.scope,c.code_challenge,c.resource,
+   const found=await db.query(`SELECT c.client_id,c.user_id,c.redirect_uri,c.scope,c.share,c.code_challenge,c.resource,
     (c.consumed_at IS NOT NULL) AS consumed,(c.expires_at>now()) AS live,
     (NOT EXISTS (SELECT 1 FROM v2_beta_revocations r WHERE r.user_id=c.user_id)) AS allowed
     FROM account_mcp_authorization_codes c WHERE c.code_hash=$1 FOR UPDATE`,[hash(code)]);
@@ -359,12 +363,13 @@ async function tokenExchange(req:IncomingMessage,res:ServerResponse,pool:Queryab
     row.redirect_uri!==redirectUri||!verifierMatches(String(row.code_challenge),verifier)||row.resource!==issuerCurrent){
     return outcome(400,{error:'invalid_grant',error_description:'Invalid or expired authorization code.'},false);
    }
-   const scope=row.scope==='read_write'?'read_write':'read';
+   const scope=row.scope==='read_write'?'read_write':'read',share=row.share===true;
    await db.query('UPDATE account_mcp_authorization_codes SET consumed_at=now() WHERE code_hash=$1',[hash(code)]);
    const connectionId=randomUUID();
-   await db.query('INSERT INTO account_mcp_connections(id,user_id,client_id,app_name,scope) VALUES($1,$2,$3,$4,$5)',
-    [connectionId,row.user_id,client.client_id,client.client_name,scope]);
-   await logConnectionActivity(db,Number(row.user_id),connectionId,client.client_name,'connect',scope==='read_write'?'Connected with Read and organize':'Connected with Read only');
+   await db.query('INSERT INTO account_mcp_connections(id,user_id,client_id,app_name,scope,share) VALUES($1,$2,$3,$4,$5,$6)',
+    [connectionId,row.user_id,client.client_id,client.client_name,scope,share]);
+   await logConnectionActivity(db,Number(row.user_id),connectionId,client.client_name,'connect',
+    scope==='read_write'?'Connected with Read and organize'+(share?', and Share and download':''):'Connected with Read only');
    const tokens=await issueTokens(db,connectionId,scope);
    return outcome(200,tokens,true);
   });
@@ -441,10 +446,15 @@ async function revoke(req:IncomingMessage,res:ServerResponse,pool:QueryableV2){
  send(res,200,{ok:true},postErrorHeaders());
 }
 
-async function logConnectionActivity(db:QueryableV2,userId:number|string,connectionId:string,appName:string,tool:'connect'|'disconnect',summary:string){
+async function logConnectionActivity(db:QueryableV2,userId:number|string,connectionId:string,appName:string,tool:'connect'|'disconnect'|'permission',summary:string){
  await db.query('INSERT INTO account_mcp_activity(user_id,connection_id,app_name,tool,summary,item_count) VALUES($1,$2,$3,$4,$5,0)',
   [Number(userId),connectionId,appName,tool,summary]);
 }
+
+const connectionView=(row:Record<string,unknown>)=>({
+ id:String(row.id),appName:String(row.app_name),scope:row.scope==='read_write'?'read_write':'read',share:row.share===true,
+ createdAt:iso(row.created_at),lastUsedAt:iso(row.last_used_at)
+});
 
 async function settingsConnections(req:IncomingMessage,res:ServerResponse,pathname:string,match:RegExpExecArray,pool:QueryableV2,webOrigin:string,sessionUser:SessionUserV2){
  if(req.headers.authorization){send(res,403,{error:'Connected apps are managed in the 1CE app.'});return;}
@@ -453,7 +463,7 @@ async function settingsConnections(req:IncomingMessage,res:ServerResponse,pathna
  if(!user){send(res,401,{error:'Not authenticated'});return;}
  const owner=Number(user.id),id=match[1];
  if(id===undefined&&req.method==='GET'){
-  const rows=await pool.query(`SELECT c.id,c.app_name,c.scope,c.created_at,c.last_used_at
+  const rows=await pool.query(`SELECT c.id,c.app_name,c.scope,c.share,c.created_at,c.last_used_at
    FROM account_mcp_connections c JOIN account_users u ON u.id=c.user_id
    WHERE c.user_id=$1 AND c.revoked_at IS NULL AND ${ACCOUNT_ALLOWED}
    ORDER BY c.created_at DESC,c.id`,[owner]);
@@ -462,15 +472,27 @@ async function settingsConnections(req:IncomingMessage,res:ServerResponse,pathna
   send(res,200,{
    // The address to paste in Claude or ChatGPT: it must match the issuer (MCP_PUBLIC_URL when set).
    serverUrl:mcpResourceV2(mcpIssuerV2(req)),
-   connections:rows.rows.map(row=>({
-    id:String(row.id),appName:String(row.app_name),scope:row.scope==='read_write'?'read_write':'read',
-    createdAt:iso(row.created_at),lastUsedAt:iso(row.last_used_at)
-   })),
+   connections:rows.rows.map(connectionView),
    activity:activity.rows.map(row=>({
     id:String(row.id),appName:String(row.app_name),tool:String(row.tool),summary:String(row.summary),
     itemCount:Number(row.item_count)||0,createdAt:iso(row.created_at)
    }))
   });return;
+ }
+ if(id!==undefined&&req.method==='PATCH'){
+  if(!uuid.test(id)){send(res,404,{error:'Connection not found'});return;}
+  const data=await readJsonObject(req,1024);
+  if(typeof data?.share!=='boolean'){send(res,400,{error:'Turn Share and download on or off.'});return;}
+  const found=(await pool.query('SELECT scope FROM account_mcp_connections WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL',[id.toLowerCase(),owner])).rows[0];
+  if(!found){send(res,404,{error:'Connection not found'});return;}
+  if(found.scope!=='read_write'){send(res,409,{error:'This app is connected as Read only. Connect it again with Read and organize to use Share and download.'});return;}
+  const changed=(await pool.query(`WITH old AS (SELECT id,share FROM account_mcp_connections WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL FOR UPDATE)
+   UPDATE account_mcp_connections c SET share=$3 FROM old WHERE c.id=old.id
+   RETURNING c.id,c.app_name,c.scope,c.share,c.created_at,c.last_used_at,old.share AS before`,[id.toLowerCase(),owner,data.share])).rows[0];
+  if(!changed){send(res,404,{error:'Connection not found'});return;}
+  if(changed.before!==changed.share)
+   await logConnectionActivity(pool,owner,String(changed.id),String(changed.app_name),'permission',changed.share?'Turned on Share and download':'Turned off Share and download');
+  send(res,200,{ok:true,connection:connectionView(changed)});return;
  }
  if(id!==undefined&&req.method==='DELETE'){
   if(!uuid.test(id)){send(res,404,{error:'Connection not found'});return;}
@@ -541,6 +563,7 @@ export async function handleMcpOAuthV2(
    client:{name:value.clientName,redirectHost:display.host,redirectLabel:display.label},
    account:{id:Number(account.id),email:String(account.email||''),name:account.name??null},
    scope:{requested:value.requestedScope??null,max:value.maxScope,options:value.maxScope==='read_write'?['read','read_write']:['read']},
+   share:{available:value.maxScope==='read_write'},
    resource:value.resource
   });return true;
  }
@@ -571,12 +594,16 @@ export async function handleMcpOAuthV2(
    oauthError(res,400,'invalid_scope','This app only requested read access.');return true;
   }
   const granted:McpScopeV2=picked==='read_write'?'read_write':'read';
+  // Its own choice, and only a clear yes counts: a consent page that does not send it gives nothing.
+  if(data.share!==undefined&&typeof data.share!=='boolean'){oauthError(res,400,'invalid_request','share must be true or false.');return true;}
+  const share=data.share===true;
+  if(share&&granted!=='read_write'){oauthError(res,400,'invalid_scope','Share and download needs Read and organize.');return true;}
   const codeValue=randomBytes(32).toString('base64url');
   if(!codePattern.test(codeValue))throw Error('Invalid generated authorization code');
   await pool.query("DELETE FROM account_mcp_authorization_codes WHERE user_id=$1 AND (consumed_at IS NOT NULL OR expires_at<=now())",[Number(user.id)]);
-  await pool.query(`INSERT INTO account_mcp_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,code_challenge,resource,expires_at)
-   VALUES($1,$2,$3,$4,$5,$6,$7,now()+interval '2 minutes')`,
-   [hash(codeValue),value.clientId,Number(user.id),value.redirectUri,granted,value.codeChallenge,value.resource]);
+  await pool.query(`INSERT INTO account_mcp_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,code_challenge,resource,share,expires_at)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()+interval '2 minutes')`,
+   [hash(codeValue),value.clientId,Number(user.id),value.redirectUri,granted,value.codeChallenge,value.resource,share]);
   send(res,200,{redirect:appendRedirect(value.redirectUri,{code:codeValue,state:value.state})});return true;
  }
  if(pathname==='/oauth/token'){
@@ -595,10 +622,10 @@ export async function handleMcpOAuthV2(
 }
 
 /** Resolve a live MCP access token; marks the connection used at most once a minute. */
-export async function resolveMcpAccessV2(pool:QueryableV2,token:string):Promise<{connectionId:string;userId:number;scope:McpScopeV2;appName:string}|null>{
+export async function resolveMcpAccessV2(pool:QueryableV2,token:string):Promise<{connectionId:string;userId:number;scope:McpScopeV2;share:boolean;appName:string}|null>{
  if(!/^mcp_a_[A-Za-z0-9_-]{43}$/.test(token))return null;
  const result=await pool.query(`WITH found AS (
-   SELECT t.connection_id,t.expires_at,c.user_id,c.scope,c.app_name,c.last_used_at,c.revoked_at,
+   SELECT t.connection_id,t.expires_at,c.user_id,c.scope,c.share,c.app_name,c.last_used_at,c.revoked_at,
     (NOT EXISTS (SELECT 1 FROM v2_beta_revocations r WHERE r.user_id=c.user_id)) AS allowed
    FROM account_mcp_access_tokens t
    JOIN account_mcp_connections c ON c.id=t.connection_id
@@ -609,12 +636,12 @@ export async function resolveMcpAccessV2(pool:QueryableV2,token:string):Promise<
    UPDATE account_mcp_connections c SET last_used_at=now() FROM live
    WHERE c.id=live.connection_id AND live.last_used_at<now()-interval '1 minute'
   )
-  SELECT connection_id,user_id,scope,app_name FROM live`,[hash(token)]);
+  SELECT connection_id,user_id,scope,share,app_name FROM live`,[hash(token)]);
  const row=result.rows[0];
  if(!row)return null;
  const userId=Number(row.user_id);
  if(!Number.isSafeInteger(userId)||userId<1)return null;
- return {connectionId:String(row.connection_id),userId,scope:row.scope==='read_write'?'read_write':'read',appName:String(row.app_name)};
+ return {connectionId:String(row.connection_id),userId,scope:row.scope==='read_write'?'read_write':'read',share:row.share===true,appName:String(row.app_name)};
 }
 
 /** Resolve any access or refresh token (used by /oauth/revoke tests and helpers). */

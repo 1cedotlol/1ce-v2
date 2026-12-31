@@ -38,6 +38,9 @@
 .onece-api-keys-muted{margin:6px 2px 0;color:var(--1ce-text-muted,#a1a1a6);font-size:12px;line-height:1.5}
 .onece-api-keys-muted code{font-size:11px;overflow-wrap:anywhere}
 /* Settings > Connected apps (T168) */
+.onece-api-keys .onece-connected-apps-share{padding:0;border-top:0;color:var(--1ce-text,#f5f3ff)}
+html[data-theme$="-light"] .onece-connected-apps-share .v2-share-switch:not(.is-on){background:var(--1ce-border-strong)}
+html[data-theme$="-light"] .onece-connected-apps-share .v2-share-switch span{background:#fff}
 .onece-connected-apps-url{align-items:center;flex-wrap:nowrap;margin:8px 0}
 .onece-connected-apps-url code{flex:1 1 auto;min-width:0}
 .onece-connected-apps-steps{display:grid;gap:4px;padding-left:18px}

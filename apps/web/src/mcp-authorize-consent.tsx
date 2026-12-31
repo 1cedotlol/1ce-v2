@@ -9,13 +9,15 @@ import './mcp-authorize-consent.css';
 
 // T168: connecting an AI app (Claude, ChatGPT, Muse) to 1CE over MCP. The API checks the
 // OAuth request and sends the browser here; the person picks Read only or Read and
-// organize, and the API answers with the app's registered callback (a one-use code,
+// organize (with or without Share and download, T229), and the API answers with the app's registered callback (a one-use code,
 // or access_denied on Cancel). No token is shown on this page.
 type ScopeV2='read'|'read_write';
 type ContextV2={
  client:{name:string;redirectHost:string;redirectLabel:string};
  account:{id:number;email:string;name:string|null};
  scope:{options:ScopeV2[]};
+ /** T229: the app may also get share links and MP3s. Missing means no. */
+ share?:{available:boolean};
 };
 const OAUTH_KEYS=['client_id','redirect_uri','response_type','code_challenge','code_challenge_method','state','scope','resource'];
 const FAILED='Unable to connect the app. Start again from the app.';
@@ -40,6 +42,7 @@ export default function McpAuthorizeConsent(){
  // undefined: checking; null: signed out; 'invalid'/'blocked': cannot continue.
  const [context,setContext]=useState<ContextV2|null|'invalid'|'blocked'>();
  const [grant,setGrant]=useState<ScopeV2>('read');
+ const [share,setShare]=useState(false);
  const [notice,setNotice]=useState('');
  const [sending,setSending]=useState(false);
 
@@ -68,11 +71,15 @@ export default function McpAuthorizeConsent(){
   return()=>{request?.abort();window.removeEventListener('focus',check);};
  },[valid,query]);
 
+ const ready=typeof context==='object'&&context!==null?context:null;
+ const canOrganize=!!ready&&ready.scope.options.includes('read_write');
+ const canShare=canOrganize&&grant==='read_write'&&ready?.share?.available===true;
+
  async function decide(decision:'approve'|'deny'){
   if(!valid||!apiBase||sending)return;
   setSending(true);setNotice('');
   try{
-   const response=await apiRequest('/oauth/authorize/decision',{method:'POST',json:{...oauth,decision,...(decision==='approve'?{grant}:{})}});
+   const response=await apiRequest('/oauth/authorize/decision',{method:'POST',json:{...oauth,decision,...(decision==='approve'?{grant,...(ready?.share?{share:canShare&&share}:{})}:{})}});
    const data=await response.json().catch(()=>({}));
    if(response.status===401){setContext(null);throw Error('Your session ended. Sign in and return to this tab.');}
    const target=safeRedirect(data?.redirect);
@@ -85,9 +92,7 @@ export default function McpAuthorizeConsent(){
  }
 
  const usable=valid&&!!apiBase;
- const ready=typeof context==='object'&&context!==null?context:null;
  const app=ready?(['Claude','ChatGPT','Muse'].includes(ready.client.redirectLabel)?ready.client.redirectLabel:'an app on this computer'):'the app';
- const canOrganize=!!ready&&ready.scope.options.includes('read_write');
  return <div className="lp rg dl mc">
   <header className="lp-header">
    <span className="rg-home"><img src="/landing/logo-450.webp" width={450} height={233} alt="1CE"/></span>
@@ -114,12 +119,16 @@ export default function McpAuthorizeConsent(){
       <fieldset className="mc-options">
        <legend>Permission</legend>
        <label className={grant==='read'?'is-picked':''}>
-        <input type="radio" name="grant" value="read" checked={grant==='read'} disabled={sending} onChange={()=>setGrant('read')}/>
+        <input type="radio" name="grant" value="read" checked={grant==='read'} disabled={sending} onChange={()=>{setGrant('read');setShare(false);}}/>
         <span><strong>Read only</strong><small>Find and read your beats, songs, packs and folders.</small></span>
        </label>
        {canOrganize&&<label className={grant==='read_write'?'is-picked':''}>
         <input type="radio" name="grant" value="read_write" checked={grant==='read_write'} disabled={sending} onChange={()=>setGrant('read_write')}/>
-        <span><strong>Read and organize</strong><small>Also rename, create packs and folders, set song details, make share links, get the MP3 of your beats and ask 1CE Desktop to export and upload your projects.</small></span>
+        <span><strong>Read and organize</strong><small>Also rename, create packs and folders, set song details and ask 1CE Desktop to export and upload your projects.</small></span>
+       </label>}
+       {canShare&&<label className={'mc-extra'+(share?' is-picked':'')}>
+        <input type="checkbox" name="share" checked={share} disabled={sending} onChange={event=>setShare(event.target.checked)}/>
+        <span><strong>Share and download</strong><small>Create share links and get the MP3 of your beats. You can change this later in Settings › Connected apps.</small></span>
        </label>}
       </fieldset>
      </>}

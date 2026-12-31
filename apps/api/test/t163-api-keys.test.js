@@ -75,8 +75,9 @@ function fakeKeys({hits=1}={}){
    if(index<0)return {rowCount:0,rows:[]};
    state.keys.splice(index,1);return {rowCount:1,rows:[]};
   }
+  if(sql==='BEGIN'||sql==='COMMIT'||sql==='ROLLBACK'||sql.startsWith('SELECT pg_advisory_xact_lock('))return {rowCount:0,rows:[]};
   throw Error('Unexpected query: '+sql);
- }};
+ },async connect(){return {query:pool.query,release(){state.released=(state.released||0)+1;}};}};
  return {state,pool};
 }
 async function call(pool,method,path,{body=null,headers={},user={id:42}}={}){
@@ -114,6 +115,10 @@ test('T163 keys: Settings lists keys, shows a new key once and deletes keys',asy
  assert.deepEqual(out.body.apiKey,listed);
  assert.equal(state.keys[0].token_hash,sha(key),'only the hash is stored');
  assert.ok(!JSON.stringify(state.keys).includes(key));
+ // T228: count and insert happen one request at a time per account.
+ const steps=state.queries.map(sql=>/^(BEGIN|COMMIT|SELECT pg_advisory_xact_lock|INSERT INTO account_api_keys)/.exec(sql)?.[1]).filter(Boolean);
+ assert.deepEqual(steps,['BEGIN','SELECT pg_advisory_xact_lock','INSERT INTO account_api_keys','COMMIT']);
+ assert.equal(state.released,1);
 
  out=await call(pool,'GET',KEYS);
  assert.deepEqual([out.status,out.body],[200,{keys:[listed],limit:API_KEYS_PER_ACCOUNT_V2}]);
