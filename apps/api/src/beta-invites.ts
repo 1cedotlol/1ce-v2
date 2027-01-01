@@ -129,7 +129,7 @@ export async function handleBetaInvites(req:IncomingMessage,res:ServerResponse,p
  if(parts.length===3&&parts[2]==='me'&&req.method==='GET'){send(res,200,{admin:true,userId:adminId,twoFactor:secondStep});return true;}
  const refusal=secondStepRefusalV2(secondStep);
  if(refusal){send(res,403,refusal);return true;}
- if(parts.length===3&&req.method==='GET'&&await handleAdminPanelV2(res,parts[2],new URL(req.url||'/','http://localhost').searchParams,pool,betaAdminV2))return true;
+ if(parts.length>2&&req.method==='GET'&&await handleAdminPanelV2(res,parts.slice(2),new URL(req.url||'/','http://localhost').searchParams,pool,betaAdminV2))return true;
 
  if(parts[2]==='beta-requests'){
   if(parts.length===3&&req.method==='GET'){

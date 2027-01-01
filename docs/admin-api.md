@@ -1,4 +1,4 @@
-# Admin portal API (T193)
+# Admin portal API (T193, T231)
 
 The admin site (`apps/admin`, `ADMIN_ORIGIN`) talks to `/api/admin/*` only, with
 the 1CE session cookie. Anyone who is not named in `ADMIN_USER_IDS` or
@@ -6,6 +6,7 @@ the 1CE session cookie. Anyone who is not named in `ADMIN_USER_IDS` or
 keys and 1CE Desktop tokens never reach these routes.
 
 Dates are ISO strings. Errors are `{error, code?}`; show `error`, decide on `code`.
+Sizes are bytes. `null` means not stored or not known, never zero.
 
 ## Two-step sign-in
 
@@ -72,21 +73,116 @@ happen in the middle of use, when the 12 hours end.
 - `previousPeriod`: the same number of days just before, for a comparison.
 - `series`: one row per day, oldest first, today last, days with zero included.
 
+The same answer also has (T231):
+
+```json
+{"active":{"inPeriod":8,"previousPeriod":6,"lastUseOnly":1},
+ "stopped":{"total":2,"users":[{"userId":4,"name":"Lia","username":"lia","email":"a@b.co","lastActiveAt":"…"}]},
+ "loginAlerts":{"inPeriod":1,"previousPeriod":0,"recent":[{"id":"12","at":"…","reason":"account","moreThan":50,"minutes":60,
+  "account":{"userId":4,"name":"Lia","username":"lia","email":"a@b.co"}}]},
+ "storage":{"usedBytes":0,"files":0,"publicMp3Bytes":0,
+  "topUsers":[{"userId":4,"name":"Lia","username":"lia","email":"a@b.co","usedBytes":0,"quotaBytes":10737418240}]}}
+```
+
+1CE does not record visits. These numbers come from what it does record:
+
+- **Active**: the account has at least one dated record in the period: a web or
+  Desktop sign-in, a beat, pack, share link or post it created, or an action by a
+  connected app. Uploads that arrived through an upload link do not count. The rule
+  is the same for both periods. It is a minimum: someone who signed in before the
+  period and only listened is not seen, and logging out deletes that sign-in.
+- `lastUseOnly`: accounts not in `inPeriod` whose Desktop, API key or connected app
+  was used in the period. These places keep only the latest use, so there is no
+  honest number for the previous period. Do not add it to `inPeriod` in a comparison.
+- **Stopped**: has access now, was active in the previous period, and has no record of
+  any kind in this one, latest uses included. `users` has up to 10, most recent first.
+  `null` when `days=7`: a web sign-in lasts 7 days and leaves no new record, so 7 quiet
+  days prove nothing. With 30 or 90 days the person may still have looked around in the
+  first 7 days of the period.
+- `loginAlerts.recent`: up to 5 of the period, newest first. `account` is `null` when
+  `reason` is `total`, or the account is gone. The exact number of failures is not stored.
+- `storage.usedBytes` is what counts for the account limit: audio, stems and covers,
+  the trash included, and uploads started less than 30 minutes ago. `publicMp3Bytes`
+  (the MP3 copies 1CE makes for playing) is outside the limit. Profile pictures and
+  temporary files of posts are in neither, because their sizes are not stored: this is
+  not the storage bill. `topUsers` has up to 5 accounts that use something.
+
 ## Users
 
-`GET /api/admin/users?q=&status=all&limit=50&before=`
+`GET /api/admin/users?q=&status=all&days=30&limit=50&before=`
 
 - `q` (up to 100 characters): part of the e-mail, name or @username, or the exact user id.
-- `status`: `all`, `active` or `revoked`. `limit`: 1 to 100.
+- `status`: `all`, `active` (has access), `revoked` or `stopped`. `limit`: 1 to 100.
+- `status=stopped` lists exactly the people of `stopped` in the panel numbers for the same
+  `days` (30 or 90; any other value is a `400`). `days` means nothing to the other filters.
 - Newest first. For the next page send `before` = `next`; `next:null` is the end.
 
 ```json
 {"total":1,"next":null,"users":[{"userId":4,"email":"a@b.co","name":"Lia","username":"lia","createdAt":"…",
  "status":"active","revokedAt":null,"admin":false,"invites":{"maxUses":3,"used":1},
- "beats":10,"packs":2,"sends":5,"opens":18}]}
+ "beats":10,"packs":2,"sends":5,"opens":18,"lastActiveAt":"…"}]}
 ```
 
+`lastActiveAt` is the latest use that is still stored (`lastUse.at` below). `null`: no
+record is left, which does not mean the account was never used.
+
 Revoke, restore and the invite limit keep their current routes.
+
+## One account
+
+`GET /api/admin/users/:id` (`:id` is the `userId`). Read-only, like its lists: names, dates,
+counts and sizes. Never audio, a file or link address, an invite code, an IP address or
+anything about the people who received a link.
+
+```json
+{"generatedAt":"…","timeZone":"America/Sao_Paulo",
+ "user":{"…":"the same row as in the list"},
+ "invitedBy":{"userId":1,"name":"Owner","username":null,"email":"o@b.co"},
+ "lastUse":{"at":"…","webSignIn":"…","desktop":null,"apiKey":null,"connectedApp":null,"action":"…"},
+ "storage":{"usedBytes":0,"quotaBytes":10737418240,"files":0,"publicMp3Bytes":0},
+ "totals":{"sharedProjects":0,"plays":0,"downloads":0,"comments":0,"posts":0,"invited":0,"trash":{"beats":0,"packs":0}},
+ "beats":{"total":0,"limit":10,"next":null,"items":[]},"packs":{},"links":{},"invited":{},"activity":{}}
+```
+
+An admin who asks for an account that does not exist gets `404` with
+`code:"account_not_found"`. Anyone who may not be here gets the plain `404`, without a
+`code`, whether the account exists or not.
+
+- `invitedBy`: whose invite code the account used. `null`: none, or that account is gone.
+- `lastUse.webSignIn`: the last web **sign-in** still stored, not the last visit.
+  `desktop`: the last time 1CE Desktop talked to the server; the open app does that by
+  itself. `apiKey`, `connectedApp`: a script or app acting for the account. `action`: the
+  last beat, pack, link or post the account created. `at`: the latest of them.
+- `storage`: as in the panel numbers. `quotaBytes` is the limit of the account's plan.
+- `totals.plays`, `downloads`, `comments`: by other people, through links and invitations.
+  After 90 days 1CE forgets who a visitor was, so an old download the owner made through
+  their own link then counts too.
+- `totals.posts`: posts created, in any state. `user.beats` and `user.packs` leave out the
+  trash, which is in `totals.trash`.
+- `user.sends`: links that still exist. Moving a project to the trash deletes its links.
+- `user.invites.used` counts uses of the code, `totals.invited` the people in the list.
+
+The sheet has the first 10 items of each list. For the rest:
+
+`GET /api/admin/users/:id/beats|packs|links|invited|activity?limit=50&before=`
+
+It answers only that list, `{total, limit, next, items}`, newest first. Send `before` =
+`next` unchanged, also the `next` of the sheet; `next:null` is the end. `limit`: 1 to 100.
+`total` is always `null` in `activity`, which is not counted. `400 {error:"Invalid page"}`
+for anything else.
+
+| List | Item |
+| --- | --- |
+| `beats` | `{id,title,type:"beat"\|"song",createdAt,fromPortal,audioBytes,stemsBytes}` |
+| `packs` | `{id,title,createdAt,fromPortal,beats}` |
+| `links` | one per shared project: `{kind:"beat"\|"pack",projectId,title,links,lastLinkAt,active,opens}`; `active:false`: the owner turned its links off |
+| `invited` | `{name,invitedAt,status,joined,userId}`; `userId` once the person has an account |
+| `activity` | `{type,at,title,kind,projectId}` |
+
+`fromPortal`: it arrived through an upload link, sent by someone else. `activity` has only
+what the account itself did: `web_sign_in`, `desktop_sign_in`, `beat_added`,
+`pack_created`, `link_created`, `post_created`, and `app_used` (a connected app acted on
+the account, or was connected or disconnected; `title` is the app's name).
 
 ## Audit log
 

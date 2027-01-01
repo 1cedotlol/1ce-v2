@@ -103,6 +103,10 @@ jobs:
         env:
           S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci
         run: node apps/api/scripts/t193-admin.mjs
+      - name: T231 admin accounts (active and stopped, alerts, storage, account sheet and lists) on a fresh disposable database
+        env:
+          S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci
+        run: node apps/api/scripts/t231-admin-accounts.mjs
       - name: T165 1CE Desktop sign-in, Google Drive and Instagram connect (fake Google and Instagram) on a fresh disposable database
         env:
           S2_TEST_DATABASE_URL: postgresql://s2_ci:isolated-ci-only@127.0.0.1:5432/onece_s2_ci
