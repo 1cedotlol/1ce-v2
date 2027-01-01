@@ -125,7 +125,7 @@ const NOT_FOUND={error:'Not found'},MISSING={error:'Account not found',code:'acc
 const day=value=>Math.round((Date.now()-new Date(value))/864e5);
 
 // ---------- Barriers: the account code exists only for a confirmed admin ----------
-const routes=['stats','users','users?status=stopped','users/'+lia.id,'users/999999','users/'+lia.id+'/beats','users/999999/beats','users/'+lia.id+'/activity?before=x'];
+const routes=['stats','users','users?status=stopped','users?sort=last_use','users?sort=storage','users/'+lia.id,'users/999999','users/'+lia.id+'/beats','users/999999/beats','users/'+lia.id+'/activity?before=x'];
 for(const path of routes)for(const who of [lia,null]){const out=await call(who,path);eq([out.status,out.json],[404,NOT_FOUND],path);}
 process.env.ADMIN_2FA_REQUIRED='true';
 for(const path of routes){const out=await call(owner,path);eq([out.status,out.json.code],[403,'two_factor_setup_required'],path);}
@@ -140,7 +140,7 @@ for(const path of ['users/999999','users/0','users/999999/beats','users/999999/a
 // ---------- Empty account ----------
 const empty=await ok('users/'+eva.id),none=limit=>({total:0,limit,next:null,items:[]});
 eq(empty,{generatedAt:empty.generatedAt,timeZone:'America/Sao_Paulo',
- user:{...person(eva),createdAt:empty.user.createdAt,status:'active',revokedAt:null,admin:false,invites:{maxUses:3,used:0},beats:0,packs:0,sends:0,opens:0,lastActiveAt:null},
+ user:{...person(eva),createdAt:empty.user.createdAt,status:'active',revokedAt:null,admin:false,invites:{maxUses:3,used:0},beats:0,packs:0,sends:0,opens:0,usedBytes:0,lastActiveAt:null},
  invitedBy:null,lastUse:{at:null,webSignIn:null,desktop:null,apiKey:null,connectedApp:null,action:null},
  storage:{usedBytes:0,quotaBytes:10*1024*MIB,files:0,publicMp3Bytes:0},
  totals:{sharedProjects:0,plays:0,downloads:0,comments:0,posts:0,invited:0,trash:{beats:0,packs:0}},
@@ -152,7 +152,7 @@ eq((await one('SELECT count(*)::int AS n FROM v2_invite_codes WHERE user_id=$1',
 // ---------- The sheet ----------
 const full=await ok('users/'+lia.id),listed=(await ok('users?q=liabeats')).users[0];
 eq(full.user,listed,'the same row as the list');
-eq(full.user,{...person(lia),createdAt:full.user.createdAt,status:'active',revokedAt:null,admin:false,invites:{maxUses:5,used:2},beats:3,packs:1,sends:3,opens:2,lastActiveAt:full.lastUse.at});
+eq(full.user,{...person(lia),createdAt:full.user.createdAt,status:'active',revokedAt:null,admin:false,invites:{maxUses:5,used:2},beats:3,packs:1,sends:3,opens:2,usedBytes:full.storage.usedBytes,lastActiveAt:full.lastUse.at});
 eq(full.invitedBy,person(max));
 eq(full.lastUse.at,full.lastUse.webSignIn,'signed in just now');
 eq([day(full.lastUse.desktop),full.lastUse.apiKey,day(full.lastUse.connectedApp),day(full.lastUse.action)],[0,null,5,1],'the last action is the link, not the upload somebody sent');
@@ -221,6 +221,32 @@ eq([firstStopped.total,firstStopped.users[0].userId,lastStopped.users[0].userId,
 for(const days of ['7','8','x','']){const out=await call(owner,'users?status=stopped&days='+days);eq([out.status,out.json.error],[400,'Days must be 30 or 90.'],days);}
 eq((await ok('users?status=active&days=7')).total,8,'days means nothing to the other filters');
 
+// ---------- T235: other orders of the list ----------
+const ids=list=>list.users.map(row=>row.userId),names=list=>list.users.map(row=>row.name);
+eq(await ok('users?sort=newest'),all,'newest is the order without "sort"');
+const used=await ok('users?sort=last_use'),held=await ok('users?sort=storage');
+eq([used.total,ids(used).sort(),held.total,ids(held).sort()],[9,ids(all).sort(),9,ids(all).sort()],'the same people in another order');
+eq(names(used).slice(2),['Bia','Ana','Ivo','Max','Rui','Leo','Eva'],'most recent use first, no stored use last');
+eq(names(used).slice(0,2).sort(),['Lia','Owner'],'both signed in just now');
+eq(held.users.map(row=>[row.name,row.usedBytes]),[['Lia',full.storage.usedBytes],['Leo',2*MIB],['Ivo',MIB],['Max',MIB],['Rui',0],['Ana',0],['Bia',0],['Eva',0],['Owner',0]].sort((a,b)=>b[1]-a[1]||all.users.findIndex(row=>row.name===a[0])-all.users.findIndex(row=>row.name===b[0])),'most space first, then the newest account');
+for(const list of [used,held])for(const row of list.users)eq(row,all.users.find(other=>other.userId===row.userId),'the row does not change with the order');
+eq([names(await ok('users?sort=last_use&status=stopped')),names(await ok('users?sort=storage&status=revoked')),names(await ok('users?sort=storage&q=liabeats'))],[['Ivo','Max'],['Rui'],['Lia']],'filters and search still apply');
+for(const sort of ['newest','last_use','storage'])for(const filter of ['','&status=active','&status=stopped','&q=a']){
+ const whole=await ok('users?sort='+sort+filter);
+ for(const limit of [1,2,4]){
+  const walked=[];let before='';
+  for(let turn=0;turn<20;turn++){
+   const page=await ok(`users?sort=${sort}${filter}&limit=${limit}${before&&'&before='+before}`);
+   eq(page.total,whole.total);walked.push(...ids(page));before=page.next;
+   if(!before)break;
+   assert.match(before,sort==='newest'?/^\d+$/:/^\d+\.\d+$/);
+  }
+  eq([before,walked],[null,ids(whole)],`${sort}${filter} by ${limit}: nothing repeated or lost, equal keys included`);
+ }
+}
+for(const [query,error] of [['sort=x','Invalid sort'],['sort=constructor','Invalid sort'],['sort=NEWEST','Invalid sort'],['sort=last_use&before=5','Invalid page'],['sort=storage&before=1.2.3','Invalid page'],['sort=storage&before=-1.2','Invalid page'],['sort=storage&before=1.1234567890','Invalid page'],['sort=newest&before=1.2','Invalid page'],['before=1.2','Invalid page'],['sort=storage&limit=0','Invalid page']]){
+ const out=await call(owner,'users?'+query);eq([out.status,out.json],[400,{error}],query);}
+
 // ---------- Paging: nothing repeated or lost, also when rows share their date ----------
 const many=await account('Many');
 await db.query(`INSERT INTO library_files(user_id,kind,object_key,original_name,content_type,byte_size,status) SELECT $1,'audio','PRIVATE-many/'||n,'PRIVATE-many','audio/wav',1,'ready' FROM generate_series(1,60) n`,[many.id]);
@@ -255,7 +281,7 @@ for(const bad of ['limit=0','limit=101','limit=x','limit=','before=x','before=5'
 // ---------- The number of queries does not grow with the data ----------
 const cost=async path=>(await call(owner,path)).queries;
 eq(await cost('users/'+many.id),await cost('users/'+eva.id),'sheet');
-eq(await cost('users?limit=100'),await cost('users?limit=1'),'list');
+for(const sort of ['newest','last_use','storage'])eq(await cost('users?limit=100&sort='+sort),await cost('users?limit=1'),'list by '+sort);
 eq(await cost(`users/${many.id}/activity?limit=100`),await cost(`users/${many.id}/activity?limit=1`),'activity');
 const before=await cost('stats?days=30');
 await db.query(`INSERT INTO account_users(email,name) SELECT 'extra'||n||'@t231.invalid','Extra '||n FROM generate_series(1,40) n`);
@@ -277,4 +303,4 @@ for(const hidden of [/private/i,/[a-f0-9]{64}/i,/ABCDEFGH/,/token|password|recip
 assert.ok(quiet.length>50000);
 
 apiServer.close();await apiPool.end();await db.end();
-console.log('T231 admin accounts ok: '+checks+' checks (barriers, sheet, lists and paging, active and stopped, alerts, storage, privacy, query count)');
+console.log('T231 admin accounts ok: '+checks+' checks (barriers, sheet, lists and paging, orders of the list, active and stopped, alerts, storage, privacy, query count)');
