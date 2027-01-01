@@ -65,7 +65,12 @@ export function UsersV2({hidden,stopped,onStopped,change,onOpen}:{hidden:boolean
    call<{invited:InvitedOnly[]}>('/api/admin/beta-accounts',{signal:controller.signal}).then(data=>setInvited(data.invited)):
    call<Page>('/api/admin/users?'+new URLSearchParams({q:query,status:filter,limit:'50',...(stopped?{days:String(stopped)}:{}),...(before?{before}:{})}),{signal:controller.signal})
     .then(data=>setPage(current=>before&&current?{...data,users:[...current.users,...data.users]}:data));
-  request.catch(caught=>{if(!aborted(caught)&&!controller.signal.aborted)setFailed(messageOf(caught));}).finally(()=>{if(running.current===controller)setLoading(false);});
+  request.catch(caught=>{
+   if(aborted(caught)||controller.signal.aborted)return;
+   setFailed(messageOf(caught));
+   // The rows on screen belong to the filter before this one.
+   if(!before)setPage(null);
+  }).finally(()=>{if(running.current===controller)setLoading(false);});
  },[filter,stopped,query]);
  useEffect(()=>{if(!shown)return;load();return()=>running.current?.abort();},[load,shown]);
  const patch=(userId:number,next:UserChange['change'])=>setPage(current=>current&&{...current,users:current.users.map(user=>user.userId===userId?{...user,...next}:user)});
