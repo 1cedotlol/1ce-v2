@@ -17,7 +17,8 @@ export async function call<T>(path:string,init?:RequestInit):Promise<T>{
  if(response.ok)return data as T;
  const code=typeof data.code==='string'?data.code:null;
  // The two-step check lasts 12 hours and the session can end at any moment.
- if((response.status===403||response.status===404)&&code!=='account_not_found')window.dispatchEvent(new Event(ACCESS_CHANGED));
+ // A 404 with a code is about one account or request, not about who is signed in.
+ if(response.status===403||response.status===404&&!code)window.dispatchEvent(new Event(ACCESS_CHANGED));
  throw new AdminError(typeof data.error==='string'?data.error:'Request failed',response.status,code);
 }
 export const post=<T,>(path:string,body:object={})=>call<T>(path,{method:'POST',body:JSON.stringify(body)});
