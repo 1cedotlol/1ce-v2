@@ -11,10 +11,11 @@ export const usersHref=(stopped:StoppedDays|null)=>stopped?'#users?stopped='+sto
 export const number=(value:number|null|undefined)=>value==null?'—':value.toLocaleString('en-US');
 export const count=(value:number,one:string)=>number(value)+' '+one+(value===1?'':'s');
 export const line=(...parts:Array<string|false|null|undefined>)=>parts.filter(Boolean).join(' · ');
+/** In steps of 1024, like the limits of the plans and the rest of 1CE. */
 export function size(bytes:number|null|undefined){
  if(bytes==null)return '—';
  const units=['B','KB','MB','GB','TB'];let value=bytes,unit=0;
- while(value>=1000&&unit<units.length-1){value/=1000;unit++;}
+ while(value>=1024&&unit<units.length-1){value/=1024;unit++;}
  return (unit&&value<10?value.toFixed(1):String(Math.round(value)))+' '+units[unit];
 }
 export function ago(iso:string|null|undefined){

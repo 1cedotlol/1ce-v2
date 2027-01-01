@@ -14,7 +14,7 @@ const stats=(days:number)=>({generatedAt:'2026-12-26T12:00:00Z',days,timeZone:'A
  users:{total:1234,withAccess:1200,revoked:34,inPeriod:days,previousPeriod:3,pendingRequests:2},
  sends:{total:50,inPeriod:20,previousPeriod:10},opens:{total:0,inPeriod:0,previousPeriod:0},series:series(days),
  active:{inPeriod:8,previousPeriod:6,lastUseOnly:1},stopped:days===7?null:{total:12,users:[{...person(6),lastActiveAt:'2026-11-01T12:00:00Z'}]},
- loginAlerts:{inPeriod:0,previousPeriod:1,recent:[]},storage:{usedBytes:4.2e9,files:12,publicMp3Bytes:0,topUsers:[{...person(5),usedBytes:4.2e9,quotaBytes:10e9}]}});
+ loginAlerts:{inPeriod:0,previousPeriod:1,recent:[]},storage:{usedBytes:4.2*1024**3,files:12,publicMp3Bytes:0,topUsers:[{...person(5),usedBytes:4.2*1024**3,quotaBytes:10*1024**3}]}});
 const user=(userId:number,extra:object={})=>({userId,email:`u${userId}@example.com`,name:'User '+userId,username:null,createdAt:'2026-12-01T12:00:00Z',status:'active',revokedAt:null,admin:false,invites:{maxUses:3,used:1},beats:1,packs:2,sends:3,opens:4,...extra});
 const refuse=(status:number,code:string,error:string):Reply=>({status,body:{error,code}});
 
@@ -200,7 +200,7 @@ it('keeps the open panel when the server fails for a moment',async()=>{
 const page=(items:unknown[],total:number|null=items.length,next:string|null=null)=>({total,limit:10,next,items});
 const beat=(n:number)=>({id:'beat-'+n,title:'Beat '+n,type:'beat',createdAt:'2026-12-20T12:00:00Z',fromPortal:n===2,audioBytes:5e6,stemsBytes:null});
 const detail=(userId:number,extra:object={})=>({generatedAt:'2026-12-26T12:00:00Z',timeZone:'America/Sao_Paulo',user:user(userId,{beats:3,lastActiveAt:null}),invitedBy:person(5),
- lastUse:{at:null,webSignIn:null,desktop:null,apiKey:null,connectedApp:null,action:null},storage:{usedBytes:1.5e9,quotaBytes:10e9,files:7,publicMp3Bytes:0},
+ lastUse:{at:null,webSignIn:null,desktop:null,apiKey:null,connectedApp:null,action:null},storage:{usedBytes:1.5*1024**3,quotaBytes:10*1024**3,files:7,publicMp3Bytes:0},
  totals:{sharedProjects:1,plays:2,downloads:0,comments:0,posts:0,invited:1,trash:{beats:0,packs:0}},
  beats:page([beat(1),beat(2)],3,'opaque=='),packs:page([]),links:page([{kind:'beat',projectId:'p',title:null,links:2,lastLinkAt:'2026-12-20T12:00:00Z',active:false,opens:9}]),
  invited:page([{name:'Friend',invitedAt:null,status:'approved',joined:true,userId:77}]),activity:page([{type:'web_sign_in',at:'2026-12-20T12:00:00Z',title:null,kind:null,projectId:null},{type:'new_kind',at:'2026-12-19T12:00:00Z',title:'X',kind:null,projectId:null}],null),...extra});
