@@ -153,7 +153,7 @@ export function PrivacyPage() {
   const [params]=useSearchParams();
   const codes=params.getAll('deletion');
   return (
-    <LegalLayout title="Privacy Policy" updated="December 26, 2026">
+    <LegalLayout title="Privacy Policy" updated="January 1, 2027">
       {codes.length===1&&/^[a-f0-9]{32}$/.test(codes[0])&&<LegacyDeletionReceipt key={codes[0]} code={codes[0]}/>}
       <LegalSection id="overview" title="1. Overview">
         <p>
@@ -232,6 +232,10 @@ export function PrivacyPage() {
           deleted after 12 months, or earlier if you or the person who made the link delete them, or if
           the project or that person's account is permanently deleted. Backup copies are gone within
           28 days after that.
+        </p>
+        <p>
+          Audio, stems, covers and profile pictures that are permanently deleted stay in a private
+          backup for about 30 days, and are then removed.
         </p>
       </LegalSection>
 
