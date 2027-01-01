@@ -51,3 +51,5 @@
 /* T201: quiet, under the tracks; only for a visitor who gave a name and an e-mail. */
 .onece-shared-details{align-self:flex-start;flex:0 0 auto;margin:18px 0 6px;padding:6px 0;border:0;background:none;color:var(--1ce-text-muted);font:inherit;font-size:12px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .onece-shared-details:hover{color:var(--1ce-text)}
+/* T236: a beat without its own image is its CD: round, with no sleeve behind it. */
+.onece-shared-shell .library-pack-cover.onece-shared-cd,.onece-shared-shell .onece-shared-cd>.v2-item-cover{border-radius:50%}

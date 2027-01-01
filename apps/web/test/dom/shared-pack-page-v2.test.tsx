@@ -140,3 +140,39 @@ describe('Shared pack page: next track preload',()=>{
   await waitFor(()=>expect(audio()?.getAttribute('src')).toBe(copy));
  });
 });
+
+describe('Shared beat page: cover (T236)',()=>{
+ const ID='66666666-6666-4666-8666-666666666666';
+ const beat=(cover_style:unknown,cover_file_id:number|null=null):PlayableProjectV2=>({id:ID,owner_id:OWNER,kind:'beat',title:'Night Drive',cover_file_id,cover_style,
+  tracks:[{id:ID,owner_id:OWNER,title:'Night Drive',audio_file_id:201,cover_file_id,cover_style,stems_file_id:null}]});
+ const show=(manifest:PlayableProjectV2)=>{vi.stubGlobal('fetch',vi.fn(async()=>new Response(new Uint8Array(8),{status:200,headers:{'Content-Type':'image/png'}})));return render(<SharedPackPageV2 token={TOKEN} manifest={manifest}/>).container;};
+ const art=(root:Element)=>root.querySelector<HTMLElement>('.library-pack-cover .v2-tpl');
+
+ // edu-cd-piropo is offered to its artist only; whoever opens the link still sees it.
+ it.each(['edu-cd-piropo','boss-cd-anel-luz'])('shows the CD chosen for the beat, on the page and in the player: %s',async template=>{
+  const root=show(beat({template,color:'navy',showTitle:false}));
+  expect(art(root)?.dataset).toMatchObject({tpl:template,kind:'cd'});
+  expect(art(root)?.getAttribute('aria-label')).toBe('Night Drive cover');
+  expect(root.querySelector('.v2-pack-sleeve')).toBeNull();
+  fireEvent.click(screen.getAllByRole('button',{name:'Play Night Drive'})[0]);
+  const dock=await waitFor(()=>{const disc=root.querySelector<HTMLElement>('.onece-player-cover .v2-tpl');expect(disc).toBeTruthy();return disc!;});
+  expect(dock.dataset).toMatchObject({tpl:template,kind:'cd'});
+  // Same colour and same title setting in both places.
+  for(const name of ['--h','--s','--l','--title','--title-display'])expect(dock.style.getPropertyValue(name),name).toBe(art(root)!.style.getPropertyValue(name));
+  expect(dock.style.getPropertyValue('--title-display')).toBe('none');
+  expect(art(root)!.className).toBe(dock.className);
+ });
+ it('uses the default CD when nothing was chosen',()=>{
+  expect(art(show(beat(null)))?.dataset).toMatchObject({tpl:'boss-cd-fosco',kind:'cd'});
+ });
+ it('keeps the image of a beat that has one',async()=>{
+  vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:https://app.test/cover');
+  const root=show(beat({template:'edu-cd-piropo',color:'auto',showTitle:true},301));
+  expect((await screen.findByAltText('Night Drive cover')).getAttribute('src')).toBe('blob:https://app.test/cover');
+  expect(art(root)).toBeNull();
+ });
+ it('leaves the cover of a pack as it was',()=>{
+  const root=show({...manifest,cover_style:{template:'edu-pack-jewel',color:'navy',showTitle:true}});
+  expect(root.querySelector('.v2-pack-sleeve .v2-tpl')?.getAttribute('data-kind')).toBe('pack-frame');
+ });
+});
