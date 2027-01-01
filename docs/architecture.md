@@ -75,6 +75,7 @@ Every feature handler re-checks authorization on the server. File IDs and projec
 ## 7. Auth, configuration and health
 
 - The database has a daily, restore-tested copy in a separate private R2 bucket. Schedule, retention and restore steps: `ops/db-backup/README.md`.
+- The media under `users/` has a daily copy in a third private R2 bucket: read back after each upload, and kept for 30 days after a deletion. A new kind of media must live under `users/` to be in it. See `ops/media-backup/README.md`.
 - Secrets live only in Railway/Vercel settings, never in Git or frontend code. Copy variable **names** from `apps/*/.env.example`.
 - Web uses `VITE_API_URL`. The API uses a v2-only `DATABASE_URL`, private R2 credentials, `WEB_ORIGIN`, `ADMIN_ORIGIN` and Google OAuth settings. Untrusted browser origins are refused.
 - `GET /health` → `200 {"ok":true,"service":"1ce-v2-api"}`; `GET /health/db` → `200 {"ok":true,"database":"connected"}`; `GET /auth/me` without a session → `401`.

@@ -15,6 +15,7 @@
 | `history/docs/` | Archived documentation (read-only history) |
 | `scripts/` | Dependency and repository audits |
 | `ops/db-backup/` | Daily database backup job and restore steps |
+| `ops/media-backup/` | Daily copy of audio and covers, and restore steps |
 | `.github/workflows/` | CI, API tests, disposable PostgreSQL smoke, frontend builds |
 | `docs/architecture.md` | **Current technical guide and release reference** |
 

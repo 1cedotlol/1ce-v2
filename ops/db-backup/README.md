@@ -1,8 +1,8 @@
 # Database backup
 
 A daily copy of the v2 PostgreSQL database, kept outside Railway in a private R2
-bucket of its own. Audio files and covers are **not** in it: they live in the
-library bucket and have no second copy.
+bucket of its own. Audio files and covers are **not** in it: they have their own
+job, the [media backup](../media-backup/README.md).
 
 | | |
 | --- | --- |
@@ -52,4 +52,5 @@ then point the API at it.
    `/health` and a sign-in. Keep the old database until everything is verified.
 
 Everything written after the copy was made is lost, so up to 24 hours. R2 files
-uploaded after it stay in the library bucket without a database row.
+uploaded after it stay in the library bucket without a database row. Files that the
+copy still lists but were deleted since are in the media backup for 30 days.
