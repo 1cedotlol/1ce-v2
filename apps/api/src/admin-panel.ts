@@ -4,7 +4,7 @@
 import type {ServerResponse} from 'node:http';
 import type {QueryableV2} from '../../../packages/shared/contracts.js';
 import {adminActionsV2,SYSTEM_ADMIN_ID_V2} from './admin-audit.js';
-import {ADMIN_TIME_ZONE_V2 as TIME_ZONE,accountColumnsV2,accountFromV2,accountRowsSqlV2,accountRowV2,countedFileSqlV2,personV2,quotaSqlV2,spanSqlV2,stoppedKnownV2,usageSqlV2,type IsAdminV2} from './admin-accounts.js';
+import {ADMIN_TIME_ZONE_V2 as TIME_ZONE,accountColumnsV2,accountFromV2,accountRowsSqlV2,accountRowV2,accountSortsV2,countedFileSqlV2,personV2,quotaSqlV2,spanSqlV2,stoppedKnownV2,usageSqlV2,type IsAdminV2} from './admin-accounts.js';
 import {handleAdminUserV2} from './admin-user.js';
 import {loginAlertPolicyV2} from './login-alerts.js';
 import {sendJson as send} from './http.js';
@@ -58,17 +58,24 @@ async function stats(db:QueryableV2,days:number){
 /** LIKE pattern for "contains", with the user's %, _ and \ taken literally. */
 export const containsPatternV2=(text:string)=>'%'+text.replace(/[\\%_]/g,'\\$&')+'%';
 
-async function users(db:QueryableV2,q:string,status:string,days:number,limit:number,before:string|null,isAdmin:IsAdminV2){
+type UserListV2={q:string;status:string;days:number;sort:string;limit:number;before:string|null};
+/** `next` is the id of the last account, or "key.id" when the list has another order. */
+const userCursorV2=(sort:string,before:string)=>(accountSortsV2[sort]?/^\d{1,18}\.\d{1,9}$/:/^\d{1,18}$/).test(before);
+
+async function users(db:QueryableV2,{q,status,days,sort,limit,before}:UserListV2,isAdmin:IsAdminV2){
  const text=q.replace(/^@/,''),id=/^\d{1,9}$/.test(text)?Number(text):null;
  // "stopped" is the same rule and the same days as the panel number, so its total matches.
  const stopped=status==='stopped',rule=stopped?usageSqlV2(4)+',':'';
  const where=`($1='' OR u.email ILIKE $2 OR u.name ILIKE $2 OR u.username ILIKE $2 OR u.id=$3::int) AND ${stopped?'u.id IN (SELECT user_id FROM stopped)':"($4='all' OR ($4='revoked')=(r.user_id IS NOT NULL))"}`;
  const match=[text,containsPatternV2(text),id,stopped?days:status];
  const total=Number((await db.query(`WITH ${rule}found AS (SELECT 1 ${accountFromV2} WHERE ${where}) SELECT count(*)::int AS n FROM found`,match)).rows[0].n);
- const rows=(await db.query(`WITH ${rule}${accountRowsSqlV2(`SELECT ${accountColumnsV2} ${accountFromV2}
+ const order=accountSortsV2[sort];
+ const rows=order?(await db.query(`WITH ${rule}${accountRowsSqlV2(`SELECT * FROM (SELECT ${accountColumnsV2},${order.key} AS sort_key ${accountFromV2} ${order.from} WHERE ${where}) u
+  WHERE ($5::bigint IS NULL OR (u.sort_key,u.id)<($5::bigint,$6::bigint)) ORDER BY u.sort_key DESC,u.id DESC LIMIT $7`,'u.sort_key DESC,u.id DESC')}`,[...match,...(before?before.split('.'):[null,null]),limit+1])).rows
+ :(await db.query(`WITH ${rule}${accountRowsSqlV2(`SELECT ${accountColumnsV2} ${accountFromV2}
   WHERE ${where} AND ($5::bigint IS NULL OR u.id<$5) ORDER BY u.id DESC LIMIT $6`)}`,[...match,before,limit+1])).rows;
- const page=rows.slice(0,limit);
- return {total,next:rows.length>limit?String(page[page.length-1].id):null,users:page.map(row=>accountRowV2(row,isAdmin))};
+ const page=rows.slice(0,limit),last=page[page.length-1];
+ return {total,next:rows.length>limit?(order?String(last.sort_key)+'.':'')+String(last.id):null,users:page.map(row=>accountRowV2(row,isAdmin))};
 }
 
 async function audit(db:QueryableV2,action:string,limit:number,before:string|null){
@@ -94,8 +101,9 @@ export async function handleAdminPanelV2(res:ServerResponse,path:string[],params
   return true;
  }
  if(route!=='users'&&route!=='audit')return false;
- const limit=params.get('limit')??'50',before=params.get('before')||null;
- if(!/^\d{1,3}$/.test(limit)||Number(limit)<1||Number(limit)>100||(before&&!/^\d{1,18}$/.test(before))){send(res,400,{error:'Invalid page'});return true;}
+ const limit=params.get('limit')??'50',before=params.get('before')||null,sort=route==='users'&&params.get('sort')||'newest';
+ if(!Object.hasOwn(accountSortsV2,sort)){send(res,400,{error:'Invalid sort'});return true;}
+ if(!/^\d{1,3}$/.test(limit)||Number(limit)<1||Number(limit)>100||(before&&!userCursorV2(sort,before))){send(res,400,{error:'Invalid page'});return true;}
  if(route==='audit'){
   const action=params.get('action')||'';
   if(action&&!(adminActionsV2 as readonly string[]).includes(action))send(res,400,{error:'Invalid action'});
@@ -105,6 +113,6 @@ export async function handleAdminPanelV2(res:ServerResponse,path:string[],params
  const q=(params.get('q')||'').trim(),status=params.get('status')||'all',days=params.get('days')??'30';
  if(q.length>100||q.includes('\0')||!['all','active','revoked','stopped'].includes(status)){send(res,400,{error:'Invalid search'});return true;}
  if(status==='stopped'&&!['30','90'].includes(days)){send(res,400,{error:'Days must be 30 or 90.'});return true;}
- send(res,200,await users(db,q,status,Number(days),Number(limit),before,isAdmin));
+ send(res,200,await users(db,{q,status,days:Number(days),sort,limit:Number(limit),before},isAdmin));
  return true;
 }

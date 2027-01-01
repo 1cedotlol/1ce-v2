@@ -3,6 +3,7 @@
 //  Admin:   GET  /api/admin/me
 //           GET  /api/admin/beta-requests?status=pending|approved|declined|revoked|all
 //           POST /api/admin/beta-requests/:id/approve | /decline
+//           GET  /api/admin/beta-requests/:id/message        (T235: the text again, nothing changes)
 //           GET  /api/admin/beta-accounts
 //           POST /api/admin/beta-accounts/revoke | /restore  {email}
 //           PATCH /api/admin/invite-codes/:userId  {maxUses}
@@ -143,6 +144,14 @@ export async function handleBetaInvites(req:IncomingMessage,res:ServerResponse,p
    const totals=Object.fromEntries(statuses.map(status=>[status,0]));
    for(const row of counts.rows)totals[String(row.status)]=Number(row.n);
    send(res,200,{requests:rows.rows.map(requestRow),counts:totals});return true;
+  }
+  // T235: the message of someone already approved. Reading it approves nothing and sends nothing.
+  if(parts.length===5&&/^\d{1,18}$/.test(parts[3])&&parts[4]==='message'&&req.method==='GET'){
+   const row=(await pool.query('SELECT email,name,status FROM v2_beta_invites WHERE id=$1',[parts[3]])).rows[0];
+   if(!row)send(res,404,{error:'Request not found',code:'request_not_found'});
+   else if(row.status!=='approved')send(res,409,{error:'This request is not approved.',code:'not_approved'});
+   else send(res,200,{email:String(row.email),message:approvalMessageV2(String(row.name),String(row.email),webOrigin)});
+   return true;
   }
   if(parts.length===5&&/^\d{1,18}$/.test(parts[3])&&(parts[4]==='approve'||parts[4]==='decline')&&req.method==='POST'){
    const status=parts[4]==='approve'?'approved':'declined';

@@ -146,6 +146,17 @@ eq((await googleLogin({sub:'google-lia',email:'lia@example.test'})).denied,'beta
 const approved=await call(owner,'POST','/api/admin/beta-requests/'+lia.id+'/approve',{});
 eq(approved.status,200);eq(approved.json.request.status,'approved');
 ok(approved.json.message.includes('lia@example.test')&&approved.json.message.includes(WEB+'/login'));
+// T235: the message again, without approving again, sending e-mail or writing anything.
+const same=(...args)=>{assert.deepEqual(...args);checks++;};
+const kept=async()=>(await db.query(`SELECT (SELECT json_agg(i ORDER BY i.id) FROM v2_beta_invites i) AS invites,(SELECT count(*)::int FROM v2_admin_audit) AS events`)).rows[0];
+const messagePath=id=>'/api/admin/beta-requests/'+id+'/message',stored=await kept();
+const reread=await call(owner,'GET',messagePath(lia.id));
+same([reread.status,reread.json],[200,{email:'lia@example.test',message:approved.json.message}]);
+same([(await call(owner,'GET',messagePath(declineMe.id))).status,(await call(owner,'GET',messagePath(declineMe.id))).json.code],[409,'not_approved']);
+same([(await call(owner,'GET',messagePath(999999))).status,(await call(owner,'GET',messagePath(999999))).json.code],[404,'request_not_found']);
+for(const who of [member,null])same((await call(who,'GET',messagePath(lia.id))).json,{error:'Not found'});
+eq((await call(owner,'POST',messagePath(lia.id),{})).status,404,'the message is only read');
+same(await kept(),stored,'reading the message changes nothing');
 const declined=await call(owner,'POST','/api/admin/beta-requests/'+declineMe.id+'/decline',{});
 eq(declined.status,200);eq(declined.json.request.status,'declined');eq(declined.json.message,null);
 eq((await call(owner,'GET','/api/admin/beta-requests?status=declined')).json.requests[0].email,'decline-me@example.test');
