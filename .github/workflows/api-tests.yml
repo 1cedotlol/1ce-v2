@@ -186,6 +186,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Run isolated API unit tests
         run: pnpm --filter @1ce/api test
+      - name: Run the media backup and its restore against fake storage
+        run: node --test ops/media-backup/media-backup.test.mjs
       - name: Syntax-check read-only orphan audit (do not execute)
         run: node --check apps/api/scripts/s2-orphan-audit.mjs
       - name: Syntax-check opt-in real R2 preflight (do not execute or use secrets)
