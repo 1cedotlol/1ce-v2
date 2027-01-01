@@ -5,13 +5,15 @@
 //                                (15 minutes) and a refresh token (30 days)
 //  POST /auth/desktop/refresh    {refreshToken} -> a new pair. A refresh token works once: a spent one
 //                                used again ends the whole session (someone may have copied it).
+//                                One exception (T239): if the answer was lost, the token just spent
+//                                gets the same pair again, for an hour and until that pair is used.
 //  POST /auth/desktop/revoke     Authorization: Bearer <access or refresh token> -> ends the session
 //  GET    /api/account/desktop-sessions      Settings > Desktop devices (web session only)
 //  DELETE /api/account/desktop-sessions/:id  signs that device out at once
 // A session lasts at most 90 days. The Desktop routes refuse cookies and Origin:
 // a browser never calls them. Codes and tokens are stored only as SHA-256 hashes.
 // An access token (dsk_a_...) acts as its account on desktopRouteAllowedV2 routes only.
-import {createHash,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
+import {createHash,createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {QueryableV2} from '../../../packages/shared/contracts.js';
 import {rateLimitExceeded} from './api-rate-limits.js';
@@ -21,12 +23,18 @@ type TxClientV2=QueryableV2&{release():void};
 type TxPoolV2=QueryableV2&{connect():Promise<TxClientV2>};
 type SessionUserV2=(req:IncomingMessage)=>Promise<{id:number|string}|null>;
 type OutcomeV2={status:number;data:unknown;commit:boolean};
-type PairV2={accessToken:string;refreshToken:string;expiresIn:number;refreshExpiresIn:number};
+type TokensV2={accessToken:string;refreshToken:string};
+type PairV2=TokensV2&{expiresIn:number;refreshExpiresIn:number};
 
 const CODE_SECONDS=120;
 export const DESKTOP_ACCESS_SECONDS_V2=900;
 export const DESKTOP_REFRESH_SECONDS_V2=30*24*3600;
 export const DESKTOP_SESSION_SECONDS_V2=90*24*3600;
+/**
+ * How long a renewal can be asked for again, counted from the first time. It covers
+ * a dropped connection, a crash and a restart of the PC; asking again never extends it.
+ */
+export const DESKTOP_RETRY_SECONDS_V2=3600;
 /** Signing in on one more device signs out the least recently used one. */
 export const DESKTOP_SESSIONS_PER_ACCOUNT_V2=20;
 const DEFAULT_DEVICE='1CE Desktop';
@@ -57,6 +65,16 @@ const REVOKED={error:'This Desktop session was signed out to keep the account sa
 
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 const randomToken=()=>randomBytes(32).toString('base64url');
+const randomPair=():TokensV2=>({accessToken:'dsk_a_'+randomToken(),refreshToken:'dsk_r_'+randomToken()});
+/**
+ * The pair that replaces a refresh token. The same token and salt always give the
+ * same pair, so a repeated renewal needs no stored token and never makes a second
+ * pair. The salt alone (all the database has) gives nothing.
+ */
+function nextPair(refreshToken:string,salt:string):TokensV2{
+ const derive=(kind:string)=>createHmac('sha256',refreshToken).update('1ce-desktop-'+kind+':'+salt).digest('base64url');
+ return {accessToken:'dsk_a_'+derive('access'),refreshToken:'dsk_r_'+derive('refresh')};
+}
 const secondsLeft=(column:string)=>`GREATEST(0,FLOOR(EXTRACT(EPOCH FROM (${column}-now()))))::int`;
 const iso=(value:unknown)=>value instanceof Date?value.toISOString():String(value);
 const outcome=(status:number,data:unknown,commit=true):OutcomeV2=>({status,data,commit});
@@ -84,7 +102,8 @@ export function desktopRouteAllowedV2(method:string,pathname:string):boolean{
 /**
  * The account of a live access token, or null (unknown, expired, session ended,
  * or the account may no longer use the Desktop). Marks the session used, at most
- * once a minute, in the same statement.
+ * once a minute, in the same statement; the first use of a renewed pair also ends
+ * the retry of the renewal that made it.
  */
 export async function resolveDesktopAccessV2(pool:QueryableV2,token:string):Promise<number|null>{
  if(!ACCESS.test(token))return null;
@@ -94,8 +113,9 @@ export async function resolveDesktopAccessV2(pool:QueryableV2,token:string):Prom
    JOIN account_users u ON u.id=s.user_id
    WHERE a.token_hash=$1 AND a.expires_at>now() AND s.expires_at>now() AND ${ACCOUNT_ALLOWED}
   ),touched AS (
-   UPDATE account_desktop_sessions s SET last_used_at=now() FROM live
-   WHERE s.id=live.id AND live.last_used_at<now()-interval '1 minute'
+   UPDATE account_desktop_sessions s SET last_used_at=now(),
+    retry_salt=CASE WHEN s.retry_access_hash=$1 THEN NULL ELSE s.retry_salt END FROM live
+   WHERE s.id=live.id AND (live.last_used_at<now()-interval '1 minute' OR (s.retry_access_hash=$1 AND s.retry_salt IS NOT NULL))
   )
   SELECT user_id FROM live`,[hash(token)]);
  const id=Number(result.rows[0]?.user_id);
@@ -113,9 +133,8 @@ async function transaction(pool:TxPoolV2,work:(db:TxClientV2)=>Promise<OutcomeV2
  finally{db.release();}
 }
 
-/** A new access + refresh token for the session; neither outlives it. */
-async function issuePair(db:QueryableV2,sessionId:string):Promise<PairV2>{
- const accessToken='dsk_a_'+randomToken(),refreshToken='dsk_r_'+randomToken();
+/** Stores a new access + refresh token for the session; neither outlives it. */
+async function issuePair(db:QueryableV2,sessionId:string,{accessToken,refreshToken}:TokensV2):Promise<PairV2>{
  const issued=await db.query(`WITH a AS (
    INSERT INTO account_desktop_access_tokens(token_hash,session_id,expires_at)
    SELECT $2,s.id,LEAST(s.expires_at,now()+ $4::int * interval '1 second') FROM account_desktop_sessions s WHERE s.id=$1
@@ -130,6 +149,24 @@ async function issuePair(db:QueryableV2,sessionId:string):Promise<PairV2>{
  const row=issued.rows[0];
  if(!row)throw new Error('Desktop session missing');
  return {accessToken,refreshToken,expiresIn:Number(row.expires_in),refreshExpiresIn:Number(row.refresh_expires_in)};
+}
+
+/**
+ * The pair of a renewal asked for again: the access token gets its 15 minutes back,
+ * the refresh token keeps its first expiry. Null once the refresh token was used.
+ */
+async function repeatPair(db:QueryableV2,sessionId:string,{accessToken,refreshToken}:TokensV2):Promise<PairV2|null>{
+ const row=(await db.query(`WITH r AS (
+   SELECT expires_at FROM account_desktop_refresh_tokens
+   WHERE token_hash=$3 AND session_id=$1 AND consumed_at IS NULL AND expires_at>now()
+  ),a AS (
+   UPDATE account_desktop_access_tokens x SET expires_at=LEAST(s.expires_at,now()+ $4::int * interval '1 second')
+   FROM account_desktop_sessions s,r WHERE x.token_hash=$2 AND x.session_id=$1 AND s.id=x.session_id
+   RETURNING x.expires_at
+  )
+  SELECT ${secondsLeft('a.expires_at')} AS expires_in,${secondsLeft('r.expires_at')} AS refresh_expires_in FROM a CROSS JOIN r`,
+ [sessionId,hash(accessToken),hash(refreshToken),DESKTOP_ACCESS_SECONDS_V2])).rows[0];
+ return row?{accessToken,refreshToken,expiresIn:Number(row.expires_in),refreshExpiresIn:Number(row.refresh_expires_in)}:null;
 }
 
 const signedIn=(pair:PairV2,user:Record<string,unknown>,sessionId:string)=>({
@@ -197,7 +234,7 @@ async function exchange(res:ServerResponse,pool:TxPoolV2,data:Record<string,unkn
    VALUES($1,$2,$3,now()+ $4::int * interval '1 second')`,[sessionId,owner,deviceName,DESKTOP_SESSION_SECONDS_V2]);
   await db.query(`DELETE FROM account_desktop_sessions WHERE id IN (SELECT id FROM account_desktop_sessions
    WHERE user_id=$1 ORDER BY last_used_at DESC,created_at DESC,id OFFSET $2::int)`,[owner,DESKTOP_SESSIONS_PER_ACCOUNT_V2]);
-  return outcome(200,signedIn(await issuePair(db,sessionId),user,sessionId));
+  return outcome(200,signedIn(await issuePair(db,sessionId,randomPair()),user,sessionId));
  });
  send(res,out.status,out.data);
 }
@@ -207,20 +244,34 @@ async function rotate(res:ServerResponse,pool:TxPoolV2,data:Record<string,unknow
  if(typeof token!=='string'){send(res,400,INVALID_EXCHANGE);return;}
  if(!REFRESH.test(token)){send(res,401,DESKTOP_SESSION_EXPIRED_V2);return;}
  const out=await transaction(pool,async db=>{
-  const found=await db.query(`SELECT t.session_id,(t.consumed_at IS NOT NULL) AS spent,
+  // The session is locked before its token is read: of two renewals at once, the
+  // second sees what the first one did.
+  const locked=await db.query(`SELECT s.id FROM account_desktop_sessions s
+   WHERE s.id=(SELECT session_id FROM account_desktop_refresh_tokens WHERE token_hash=$1) FOR UPDATE`,[hash(token)]);
+  const row=locked.rows[0]&&(await db.query(`SELECT t.session_id,t.replaced_by_hash,s.retry_salt,(t.consumed_at IS NOT NULL) AS spent,
+    (t.consumed_at>now()-$2::int * interval '1 second') AS recent,
     (t.expires_at>now() AND s.expires_at>now() AND ${ACCOUNT_ALLOWED}) AS live
    FROM account_desktop_refresh_tokens t JOIN account_desktop_sessions s ON s.id=t.session_id
-   JOIN account_users u ON u.id=s.user_id WHERE t.token_hash=$1 FOR UPDATE OF t,s`,[hash(token)]);
-  const row=found.rows[0];
+   JOIN account_users u ON u.id=s.user_id WHERE t.token_hash=$1`,[hash(token),DESKTOP_RETRY_SECONDS_V2])).rows[0];
   if(!row)return outcome(401,DESKTOP_SESSION_EXPIRED_V2,false);
   const sessionId=String(row.session_id);
-  if(row.spent===true||row.live!==true){
+  let pair:PairV2|null=null;
+  if(row.live===true&&row.spent!==true){
+   const salt=randomToken(),next=nextPair(token,salt);
+   pair=await issuePair(db,sessionId,next);
+   await db.query('UPDATE account_desktop_refresh_tokens SET consumed_at=now(),replaced_by_hash=$2 WHERE token_hash=$1',
+    [hash(token),hash(next.refreshToken)]);
+   await db.query('UPDATE account_desktop_sessions SET retry_salt=$2,retry_access_hash=$3 WHERE id=$1',
+    [sessionId,salt,hash(next.accessToken)]);
+  }else if(row.live===true&&row.recent===true&&typeof row.retry_salt==='string'){
+   // The salt belongs to the last renewal only: an older token gives another pair here.
+   const next=nextPair(token,row.retry_salt);
+   if(hash(next.refreshToken)===row.replaced_by_hash)pair=await repeatPair(db,sessionId,next);
+  }
+  if(!pair){
    await db.query('DELETE FROM account_desktop_sessions WHERE id=$1',[sessionId]);
    return outcome(401,row.spent===true?REVOKED:DESKTOP_SESSION_EXPIRED_V2);
   }
-  const pair=await issuePair(db,sessionId);
-  await db.query('UPDATE account_desktop_refresh_tokens SET consumed_at=now(),replaced_by_hash=$2 WHERE token_hash=$1',
-   [hash(token),hash(pair.refreshToken)]);
   const user=(await db.query(`UPDATE account_desktop_sessions s SET last_used_at=now() FROM account_users u
    WHERE s.id=$1 AND u.id=s.user_id RETURNING u.id,u.email,u.name,u.picture`,[sessionId])).rows[0];
   if(!user)return outcome(401,DESKTOP_SESSION_EXPIRED_V2,false);

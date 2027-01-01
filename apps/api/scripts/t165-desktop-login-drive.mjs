@@ -37,8 +37,8 @@ if((await db.query("SELECT to_regclass('public.account_users') AS t")).rows[0].t
 const migrations=resolve(dirname(fileURLToPath(import.meta.url)),'../../../history/database');
 for(const file of readdirSync(migrations).filter(name=>/^\d{3}_.*\.sql$/.test(name)&&!name.includes('safe_psql')).sort())
  await db.query(readFileSync(resolve(migrations,file),'utf8'));
-// 036 is idempotent: a second run changes nothing and does not fail.
-await db.query(readFileSync(resolve(migrations,'036_desktop_login_google_drive.sql'),'utf8'));
+// 036 and 050 are idempotent: a second run changes nothing and does not fail.
+for(const file of ['036_desktop_login_google_drive.sql','050_desktop_refresh_retry.sql'])await db.query(readFileSync(resolve(migrations,file),'utf8'));
 
 async function account(email,{webBeta=false}={}){
  const id=Number((await db.query('INSERT INTO account_users(email,email_verified,name,web_beta) VALUES($1,true,$2,$3) RETURNING id',
@@ -257,6 +257,105 @@ eq(copied.status,401);eq(copied.json.code,'desktop_session_revoked');
 eq(await sessions(alice),0);
 eq((await call('GET','/auth/me',{bearer:second.json.accessToken})).json.code,'desktop_session_expired');
 eq((await call('POST','/auth/desktop/refresh',{body:{refreshToken:second.json.refreshToken}})).status,401);
+
+// ---------- Renewing again after a lost answer (T239) ----------
+// The Desktop still holds the token it sent: for an hour, and until the new pair is used, it gets that same pair.
+{
+const gail=await account('gail@t165.invalid');
+const signIn=async()=>{await db.query("DELETE FROM v2_api_rate_limits WHERE scope='desktop-login-consent'");return desktopLogin(gail);};
+const renew=token=>call('POST','/auth/desktop/refresh',{body:{refreshToken:token}});
+const tokensOf=out=>[out.json.accessToken,out.json.refreshToken];
+const meStatus=async token=>(await call('GET','/auth/me',{bearer:token})).status;
+const sessionLeft=async id=>Number((await db.query('SELECT count(*)::int AS n FROM account_desktop_sessions WHERE id=$1',[id])).rows[0].n);
+const stored=async id=>(await db.query(`SELECT (SELECT count(*)::int FROM account_desktop_refresh_tokens WHERE session_id=$1 AND consumed_at IS NULL) AS refresh,
+ (SELECT count(*)::int FROM account_desktop_access_tokens WHERE session_id=$1) AS access`,[id])).rows[0];
+const spentAgo=(token,age)=>db.query('UPDATE account_desktop_refresh_tokens SET consumed_at=now()-$2::interval WHERE token_hash=$1',[sha(token),age]);
+// The reuse protection: the session ends and nothing of it works any more.
+async function endsSession(token,session,...pairs){
+ const out=await renew(token);
+ eq(out.status,401);eq(out.json.code,'desktop_session_revoked');eq(await sessionLeft(session),0);
+ for(const [access,refresh] of pairs){eq(await meStatus(access),401);eq((await renew(refresh)).json.code,'desktop_session_expired');}
+}
+const logged=[],realLog={error:console.error,warn:console.warn,log:console.log,info:console.info};
+for(const name of Object.keys(realLog))console[name]=(...args)=>{logged.push(args.map(String).join(' '));realLog[name](...args);};
+
+// Lost answer: asked again, the same pair comes back. There is never a second one.
+const lost=await signIn(),lostFirst=await renew(lost.refreshToken),lostAgain=await renew(lost.refreshToken);
+eq(lostFirst.status,200);eq(lostAgain.status,200);same(tokensOf(lostAgain),tokensOf(lostFirst));
+same(Object.keys(lostAgain.json).sort(),Object.keys(lost).sort());eq(lostAgain.json.sessionId,lost.sessionId);same(lostAgain.json.user,lost.user);
+ok(/^dsk_a_[A-Za-z0-9_-]{43}$/.test(lostFirst.json.accessToken)&&/^dsk_r_[A-Za-z0-9_-]{43}$/.test(lostFirst.json.refreshToken));
+same(await stored(lost.sessionId),{refresh:1,access:2});
+// The access token from before the renewal is not the new pair: using it changes nothing here.
+await db.query("UPDATE account_desktop_sessions SET last_used_at=now()-interval '5 minutes' WHERE id=$1",[lost.sessionId]);
+eq(await meStatus(lost.accessToken),200);
+// Asking again never moves the deadline or the refresh token's expiry, and an access token that ran out unused gets its 15 minutes back.
+await spentAgo(lost.refreshToken,'59 minutes');
+const deadline=async()=>(await db.query(`SELECT t.consumed_at::text AS spent,n.expires_at::text AS ends FROM account_desktop_refresh_tokens t
+ JOIN account_desktop_refresh_tokens n ON n.token_hash=t.replaced_by_hash WHERE t.token_hash=$1`,[sha(lost.refreshToken)])).rows[0];
+const before=await deadline();
+await db.query("UPDATE account_desktop_access_tokens SET expires_at=now()-interval '1 second' WHERE token_hash=$1",[sha(lostFirst.json.accessToken)]);
+const lostLate=await renew(lost.refreshToken);
+eq(lostLate.status,200);same(tokensOf(lostLate),tokensOf(lostFirst));ok(lostLate.json.expiresIn>890&&lostLate.json.expiresIn<=900);
+same(await deadline(),before);same(await stored(lost.sessionId),{refresh:1,access:2});
+// Neither the database nor the logs hold a token, in any part.
+const kept=(await db.query(`SELECT row_to_json(s)::text AS row FROM account_desktop_sessions s UNION ALL SELECT row_to_json(a)::text FROM account_desktop_access_tokens a
+ UNION ALL SELECT row_to_json(r)::text FROM account_desktop_refresh_tokens r`)).rows.map(item=>item.row).join('\n');
+for(const token of [lost.accessToken,lost.refreshToken,...tokensOf(lostFirst)]){ok(!kept.includes(token.slice(6)));ok(kept.includes(sha(token)));}
+
+// The first use of the new access token ends it.
+eq(await meStatus(lostFirst.json.accessToken),200);
+await endsSession(lost.refreshToken,lost.sessionId,tokensOf(lostFirst));
+// So does the first use of the new refresh token, which then has its own hour; older tokens stay out.
+const chain=await signIn(),chainTwo=await renew(chain.refreshToken),chainThree=await renew(chainTwo.json.refreshToken);
+same(tokensOf(await renew(chainTwo.json.refreshToken)),tokensOf(chainThree));
+await endsSession(chain.refreshToken,chain.sessionId,tokensOf(chainTwo),tokensOf(chainThree));
+// Also when the new refresh token was spent by the API version before this one, during a deploy.
+const deploy=await signIn(),deployTwo=await renew(deploy.refreshToken);
+await spentAgo(deployTwo.json.refreshToken,'1 second');
+await endsSession(deploy.refreshToken,deploy.sessionId,tokensOf(deployTwo));
+// Past the hour.
+const tooLate=await signIn(),tooLateTwo=await renew(tooLate.refreshToken);
+await spentAgo(tooLate.refreshToken,'1 hour 1 second');
+await endsSession(tooLate.refreshToken,tooLate.sessionId,tokensOf(tooLateTwo));
+
+// Renewals at the same moment get one and the same pair, and it works.
+for(let round=0;round<5;round++){
+ const both=await signIn(),all=await Promise.all(Array.from({length:8},()=>renew(both.refreshToken)));
+ same(all.map(out=>out.status),Array(8).fill(200));eq(new Set(all.map(out=>tokensOf(out).join())).size,1);
+ same(await stored(both.sessionId),{refresh:1,access:2});
+ eq(await meStatus(all[0].json.accessToken),200);eq((await renew(all[7].json.refreshToken)).status,200);
+}
+// Renewals, uses of the new pair and a sign-out at the same moment: always a known answer, and the sign-out wins.
+for(let round=0;round<10;round++){
+ const busy=await signIn(),next=await renew(busy.refreshToken);
+ const work=[()=>renew(busy.refreshToken),()=>call('GET','/auth/me',{bearer:next.json.accessToken}),()=>renew(next.json.refreshToken),()=>call('GET','/auth/me',{bearer:busy.accessToken})];
+ const leave=round%2?[()=>call('POST','/auth/desktop/revoke',{bearer:busy.refreshToken})]:[];
+ const all=await Promise.all([...work,...leave,...work].map(run=>run()));
+ for(const out of all)ok(out.status===200||out.status===401&&['desktop_session_expired','desktop_session_revoked'].includes(out.json.code),out.status+' '+out.text);
+ ok((await stored(busy.sessionId)).refresh<=1);
+ if(round%2){eq(await sessionLeft(busy.sessionId),0);eq((await renew(busy.refreshToken)).json.code,'desktop_session_expired');}
+}
+
+// Signing out ends the retry at once: from the Desktop with any token of the session, from the website, and with the account's access.
+for(const pick of [(old,pair)=>old.refreshToken,(old,pair)=>pair[0],(old,pair)=>pair[1]]){
+ const old=await signIn(),pair=tokensOf(await renew(old.refreshToken));
+ eq((await call('POST','/auth/desktop/revoke',{bearer:pick(old,pair)})).status,200);
+ eq((await renew(old.refreshToken)).json.code,'desktop_session_expired');
+ eq(await meStatus(pair[0]),401);eq((await renew(pair[1])).status,401);
+}
+const device=await signIn(),devicePair=tokensOf(await renew(device.refreshToken));
+eq((await call('DELETE','/api/account/desktop-sessions/'+device.sessionId,web(gail))).status,200);
+eq((await renew(device.refreshToken)).json.code,'desktop_session_expired');eq(await meStatus(devicePair[0]),401);
+const frank=await account('frank@t165.invalid'),frankOld=await desktopLogin(frank),frankPair=tokensOf(await renew(frankOld.refreshToken));
+await db.query('INSERT INTO v2_beta_revocations(user_id) VALUES($1)',[frank.id]);
+await endsSession(frankOld.refreshToken,frankOld.sessionId,frankPair);
+const ended=await signIn();await renew(ended.refreshToken);
+await db.query("UPDATE account_desktop_sessions SET expires_at=now()-interval '1 second' WHERE id=$1",[ended.sessionId]);
+await endsSession(ended.refreshToken,ended.sessionId);
+Object.assign(console,realLog);
+ok(!logged.some(line=>/dsk_[ar]_/.test(line)),'no token in the logs');
+await db.query('DELETE FROM account_desktop_sessions WHERE user_id=$1',[gail.id]);
+}
 
 // ---------- Expiry ----------
 const timed=await desktopLogin(alice);
@@ -659,5 +758,5 @@ same(secrets.filter(secret=>seen.some(text=>text.includes(secret))),[],'no respo
 ok(googleCalls>0);same(unsafeCalls,[]);
 
 apiServer.close();apiServer.closeAllConnections();await apiPool.end();await db.end();
-console.log('T165 desktop login + Google Drive ok: '+checks+' checks (consent, PKCE exchange, refresh rotation and reuse, expiry, revoke, devices, '+
+console.log('T165 desktop login + Google Drive ok: '+checks+' checks (consent, PKCE exchange, refresh rotation, retry and reuse, expiry, revoke, devices, '+
  'device cap, account access, Instagram from the Desktop, Drive pick/callback/flows, same account in the browser, files, Range content, retries, file limit, account switch, dead grant, disconnect, limits, no leaks)');
