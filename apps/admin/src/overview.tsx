@@ -13,7 +13,7 @@ type Stats={generatedAt:string;days:Period;timeZone:string;
  active?:{inPeriod:number;previousPeriod:number;lastUseOnly:number}|null;
  stopped?:{total:number;users:Array<Person&{lastActiveAt:string}>}|null;
  loginAlerts?:{inPeriod:number;previousPeriod:number;recent:Alert[]}|null;
- storage?:{usedBytes:number;files:number;publicMp3Bytes:number;topUsers:Array<Person&{usedBytes:number;quotaBytes:number}>}|null};
+ storage?:{usedBytes:number;files:number;publicMp3Bytes:number;topUsers:Array<Person&{usedBytes:number;quotaBytes:number|null}>}|null};
 type Metric='users'|'sends'|'opens';
 // 1CE only knows that a share link was created, not that someone sent it.
 const metrics:Array<{id:Metric;title:string;about:string}>=[
@@ -90,7 +90,7 @@ function SummaryV2({stats,jump}:{stats:Stats;jump:(id:string)=>()=>void}){
    {stopped&&card('stopped','Stopped using','Nobody stopped in this period.',stopped.users.map(user=><PersonRow key={user.userId} person={user} end={ago(user.lastActiveAt)}/>),days!==7&&stopped.total>stopped.users.length&&<a className="ad-link" href={usersHref(days)}>See all {number(stopped.total)}</a>)}
    {alerts&&card('alerts','Sign-in alerts','No alerts in this period.',alerts.recent.map(alert=>{const note=`More than ${number(alert.moreThan)} failed sign-ins in ${alert.minutes} minutes`;
     return alert.account?<PersonRow key={alert.id} person={alert.account} note={note} end={ago(alert.at)}/>:<li key={alert.id}><div className="ad-who"><b>{alert.reason==='total'?'All accounts together':'Deleted account'}</b><small>{note}</small></div><span title={moment(alert.at)}>{ago(alert.at)}</span></li>;}),alerts.inPeriod>0&&<a className="ad-link" href="#audit">Open the audit log</a>)}
-   {storage&&card('storage','Most storage','Nobody uses storage yet.',storage.topUsers.map(user=><PersonRow key={user.userId} person={user} end={size(user.usedBytes)+' of '+size(user.quotaBytes)}/>))}
+   {storage&&card('storage','Most storage','Nobody uses storage yet.',storage.topUsers.map(user=><PersonRow key={user.userId} person={user} end={size(user.usedBytes)+(user.quotaBytes==null?'':' of '+size(user.quotaBytes))}/>))}
   </div>
  </>;
 }

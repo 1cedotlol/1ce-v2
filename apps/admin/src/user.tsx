@@ -9,7 +9,7 @@ import {InviteLimitV2,changeAccess,nameOf,type Person,type User,type UserChange}
 type Page<T>={total:number|null;next:string|null;items:T[]};
 type Lists={
  activity:{type:string;at:string;title:string|null;kind:'beat'|'pack'|null;projectId:string|null};
- beats:{id:string;title:string;type:'beat'|'song';createdAt:string;fromPortal:boolean;audioBytes:number;stemsBytes:number|null};
+ beats:{id:string;title:string;type:'beat'|'song';createdAt:string;fromPortal:boolean;audioBytes:number|null;stemsBytes:number|null};
  packs:{id:string;title:string;createdAt:string;fromPortal:boolean;beats:number};
  links:{kind:'beat'|'pack';projectId:string;title:string|null;links:number;lastLinkAt:string;active:boolean;opens:number};
  invited:{name:string;invitedAt:string|null;status:string;joined:boolean;userId:number|null}};
@@ -30,7 +30,7 @@ const Row=({title,note,at,children}:{title:ReactNode;note?:string;at:string|null
  {at&&<time dateTime={at} title={moment(at)}>{day(at)}</time>}</li>;
 const rows:{[name in ListName]:(item:Lists[name],key:number)=>ReactNode}={
  activity:(item,key)=><li key={key}><div className="ad-who"><div><b>{actions[item.type]??item.type}</b></div>{item.title&&<small>{item.title}</small>}</div><time dateTime={item.at} title={moment(item.at)}>{ago(item.at)}</time></li>,
- beats:item=><Row key={item.id} title={item.title} at={item.createdAt} note={line(label(item.type),size(item.audioBytes)+' audio',Boolean(item.stemsBytes)&&size(item.stemsBytes)+' stems',item.fromPortal&&'sent by someone through an upload link')}/>,
+ beats:item=><Row key={item.id} title={item.title} at={item.createdAt} note={line(label(item.type),item.audioBytes!=null&&size(item.audioBytes)+' audio',Boolean(item.stemsBytes)&&size(item.stemsBytes)+' stems',item.fromPortal&&'sent by someone through an upload link')}/>,
  packs:item=><Row key={item.id} title={item.title} at={item.createdAt} note={line(count(item.beats,'beat'),item.fromPortal&&'sent by someone through an upload link')}/>,
  links:item=><Row key={item.kind+item.projectId} title={item.title??'Deleted project'} at={item.lastLinkAt} note={line(label(item.kind),count(item.links,'link'),count(item.opens,'open'))}>{!item.active&&<span className="ad-badge">Links off</span>}</Row>,
  invited:(item,key)=><Row key={key} title={item.userId?<a className="ad-cover" href={userHref(item.userId)}>{item.name}</a>:item.name} at={item.invitedAt} note={item.joined?'Joined':'Not signed in yet'}><span className={'ad-badge ad-'+item.status}>{label(item.status)}</span></Row>};
