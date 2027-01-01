@@ -267,6 +267,22 @@ it('T232 user page: own address, lists with more pages, actions, and back to the
  expect(window.location.hash).toBe('#users');
 });
 
+it('T232 with an API from before T231: the lists and the user page say what failed, and the panel stays open',async()=>{
+ open({...base,'GET /api/admin/users':url=>url.searchParams.get('status')==='stopped'?{status:400,body:{error:'Invalid search'}}:{body:{total:1,next:null,users:[user(5)]}},
+  'GET /api/admin/users/5':()=>({status:404,body:{error:'Not found'}})},'#users');
+ expect((await screen.findByRole('link',{name:'User 5'})).closest('li')!.textContent).not.toContain('use');
+ fireEvent.click(screen.getByRole('button',{name:'Stopped using'}));
+ expect((await screen.findByRole('alert')).textContent).toContain('Invalid search');
+ expect(screen.queryByText(/no recorded use/)).toBeNull(); // the list of the filter before is gone
+ expect(screen.queryByRole('link',{name:'User 5'})).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'All'}));
+ expect(await screen.findByRole('link',{name:'User 5'})).toBeTruthy();
+ go('#users/5');
+ expect((await screen.findByRole('alert')).textContent).toContain('Not found');
+ await waitFor(()=>expect(calls.filter(call=>call.url.pathname==='/api/admin/me').length).toBe(2));
+ expect(section('Users')).toBeTruthy();
+});
+
 it('T232 user page opened by its address: try again after an error, and an account that does not exist',async()=>{
  let broken=true;
  open({...base,'GET /api/admin/users/9':()=>broken?{status:500,body:{error:'Server busy'}}:{body:detail(9)},'GET /api/admin/users/404':()=>refuse(404,'account_not_found','Account not found')},'#users/9');
