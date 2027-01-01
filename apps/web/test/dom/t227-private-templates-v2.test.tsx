@@ -30,7 +30,8 @@ describe.each([['Edit',edit],['bulk edit',bulk]] as const)('%s window',(_,dialog
  it('offers the Piropo cover to the account that has it',()=>{
   render(as(both,dialog()));
   expect(covers()).toHaveLength(26);
-  expect(covers()).toContain('Piropo');
+  // T230: first of the list; the others keep their order.
+  expect(covers().slice(0,3)).toEqual(['Piropo','Light ring','Crystal']);
   expect(screen.getByText('26 options')).toBeTruthy();
  });
  it.each(noAccess)('hides it with %s',(_name,value)=>{
@@ -54,6 +55,7 @@ it('keeps the Piropo cover of a project that has it when an account without acce
  const piropo=within(screen.getByRole('group',{name:'Cover templates'})).getByRole('button',{name:'Piropo'});
  expect(piropo.getAttribute('aria-pressed')).toBe('true');
  expect(covers()).toHaveLength(26);
+ expect(covers()[0]).toBe('Light ring');
  // Trying another choice does not lose the way back.
  fireEvent.click(screen.getByRole('button',{name:'None (logo)'}));
  fireEvent.click(piropo);
@@ -71,6 +73,8 @@ describe('9:16 video editor',()=>{
   const {rerender}=render(as(both,upload));
   expect(option('Piropo logo, animated')).not.toBeNull();
   expect(option('Piropo')).not.toBeNull();
+  expect(within(screen.getByRole('radiogroup',{name:'Template',hidden:true})).getAllByRole('radio',{hidden:true}).slice(0,4).map(item=>item.getAttribute('aria-label')??item.textContent))
+   .toEqual(['None','Piropo logo, animated','Piropo','Light ring, animated']);
   rerender(as([],upload));
   expect(option('Piropo logo, animated')).toBeNull();
   expect(option('Piropo')).toBeNull();
