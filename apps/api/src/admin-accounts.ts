@@ -66,18 +66,29 @@ export const quotaSqlV2=(id:string)=>`(SELECT storage_limit_bytes FROM v2_storag
 /** Columns a page of accounts needs; wrap them with accountRowsSqlV2. */
 export const accountColumnsV2='u.id,u.email,u.name,u.username,u.created_at,r.revoked_at';
 export const accountFromV2='FROM account_users u LEFT JOIN v2_beta_revocations r ON r.user_id=u.id';
+/**
+ * T235: orders of the user list besides the newest account first. `key` is a whole number,
+ * biggest first, and the account id settles equal keys, so a page can go on from "key.id".
+ * An account without any stored use, or without files, has key 0 and comes last.
+ */
+export const accountSortsV2:Readonly<Record<string,{from:string;key:string}|null>>=Object.freeze({
+ newest:null,
+ last_use:{from:`CROSS JOIN ${linksSql} CROSS JOIN ${lastUseSql}`,key:'COALESCE((extract(epoch FROM used.at)*1000000)::bigint,0)'},
+ storage:{from:`LEFT JOIN (SELECT user_id,sum(byte_size)::bigint AS bytes FROM library_files WHERE ${countedFileSqlV2} GROUP BY user_id) held ON held.user_id=u.id`,key:'COALESCE(held.bytes,0)'}
+});
 /** The page is cut first; only its accounts are then counted, all in one query. */
-export const accountRowsSqlV2=(page:string)=>`people AS (${page})
+export const accountRowsSqlV2=(page:string,order='u.id DESC')=>`people AS (${page})
   SELECT u.*,c.max_uses,c.used AS code_used,l.sends,used.web_sign_in,used.desktop,used.api_key,used.connected_app,used.action,used.at AS last_active_at,
    (SELECT count(*) FROM library_beats b WHERE b.user_id=u.id AND b.deleted_at IS NULL)::int AS beats,
    (SELECT count(*) FROM library_packs p WHERE p.user_id=u.id AND p.deleted_at IS NULL)::int AS packs,
-   (SELECT count(*) FROM v2_share_events e WHERE e.owner_id=u.id AND e.event='open')::int AS opens
-  FROM people u LEFT JOIN v2_invite_codes c ON c.user_id=u.id CROSS JOIN ${linksSql} CROSS JOIN ${lastUseSql} ORDER BY u.id DESC`;
+   (SELECT count(*) FROM v2_share_events e WHERE e.owner_id=u.id AND e.event='open')::int AS opens,
+   (SELECT COALESCE(sum(f.byte_size),0) FROM library_files f WHERE f.user_id=u.id AND ${countedFileSqlV2})::text AS used_bytes
+  FROM people u LEFT JOIN v2_invite_codes c ON c.user_id=u.id CROSS JOIN ${linksSql} CROSS JOIN ${lastUseSql} ORDER BY ${order}`;
 export const accountRowV2=(row:RowV2,isAdmin:IsAdminV2)=>({
  userId:Number(row.id),email:String(row.email),name:row.name??null,username:row.username??null,createdAt:row.created_at,
  status:row.revoked_at?'revoked':'active',revokedAt:row.revoked_at??null,admin:isAdmin({id:Number(row.id),email:String(row.email)}),
  invites:{maxUses:Number(row.max_uses??INVITE_CODE_DEFAULT_USES_V2),used:Number(row.code_used??0)},
- beats:row.beats,packs:row.packs,sends:row.sends,opens:row.opens,lastActiveAt:row.last_active_at??null});
+ beats:row.beats,packs:row.packs,sends:row.sends,opens:row.opens,usedBytes:Number(row.used_bytes),lastActiveAt:row.last_active_at??null});
 /** Who an entry is about, with the same fields as the user list. Null without an id. */
 export const personV2=(row:RowV2)=>row.user_id==null?null:
  {userId:Number(row.user_id),name:row.name??null,username:row.username??null,email:String(row.email)};

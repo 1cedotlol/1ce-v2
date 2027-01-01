@@ -1,4 +1,4 @@
-# Admin portal API (T193, T231)
+# Admin portal API (T193, T231, T235)
 
 The admin site (`apps/admin`, `ADMIN_ORIGIN`) talks to `/api/admin/*` only, with
 the 1CE session cookie. Anyone who is not named in `ADMIN_USER_IDS` or
@@ -109,24 +109,42 @@ The same answer also has (T231):
 
 ## Users
 
-`GET /api/admin/users?q=&status=all&days=30&limit=50&before=`
+`GET /api/admin/users?q=&status=all&days=30&sort=newest&limit=50&before=`
 
 - `q` (up to 100 characters): part of the e-mail, name or @username, or the exact user id.
 - `status`: `all`, `active` (has access), `revoked` or `stopped`. `limit`: 1 to 100.
 - `status=stopped` lists exactly the people of `stopped` in the panel numbers for the same
   `days` (30 or 90; any other value is a `400`). `days` means nothing to the other filters.
-- Newest first. For the next page send `before` = `next`; `next:null` is the end.
+- `sort`, always the biggest or latest first: `newest` (the default: newest account),
+  `last_use` (`lastActiveAt`, accounts without a record last) or `storage` (`usedBytes`).
+  Equal values go by the newest account. Any other value is a `400 {error:"Invalid sort"}`.
+- For the next page send `before` = `next` unchanged; `next:null` is the end. It is text and
+  belongs to its `sort`: start again without it when `sort`, `q`, `status` or `days`
+  changes. The cursor of another order is a `400 {error:"Invalid page"}`.
+- Last use and storage move while someone pages. Nobody is listed twice while nothing
+  changes; if it does, a row may come back or be missed, so keep rows by `userId`.
 
 ```json
 {"total":1,"next":null,"users":[{"userId":4,"email":"a@b.co","name":"Lia","username":"lia","createdAt":"…",
  "status":"active","revokedAt":null,"admin":false,"invites":{"maxUses":3,"used":1},
- "beats":10,"packs":2,"sends":5,"opens":18,"lastActiveAt":"…"}]}
+ "beats":10,"packs":2,"sends":5,"opens":18,"usedBytes":0,"lastActiveAt":"…"}]}
 ```
 
 `lastActiveAt` is the latest use that is still stored (`lastUse.at` below). `null`: no
-record is left, which does not mean the account was never used.
+record is left, which does not mean the account was never used. `usedBytes` is the same
+number as `storage.usedBytes` below.
 
 Revoke, restore and the invite limit keep their current routes.
+
+## Invite message
+
+`GET /api/admin/beta-requests/:id/message` (T235) answers `{email, message}`: the text that
+`approve` answers, for the admin to send by hand. It only reads: the request stays as it
+is, nothing goes to the audit log and no e-mail is sent. `:id` is the request id, which is
+`inviteId` in `invited` of `GET /api/admin/beta-accounts`.
+
+`409 not_approved` when the request is pending, declined or revoked;
+`404 request_not_found` when it does not exist.
 
 ## One account
 

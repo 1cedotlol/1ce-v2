@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Copy, X } from 'lucide-react';
-import { ACCESS_CHANGED, aborted, call, day, label, messageOf, type AdminMe, type TwoFactor } from './api';
+import { Check, X } from 'lucide-react';
+import { ACCESS_CHANGED, AdminError, aborted, call, day, label, messageOf, type AdminMe, type TwoFactor } from './api';
 import { AuditV2 } from './audit';
 import { OverviewV2 } from './overview';
 import { RecoveryCodesV2, SecurityV2, SetupV2, VerifyV2 } from './two-factor';
-import { Failure, Head, Loading, userHref, usersHref, type StoppedDays } from './ui';
+import { CopyInviteV2, InviteMessagesV2, type Approved } from './invite-messages';
+import { Failure, Head, Loading, count, userHref, usersHref, type StoppedDays } from './ui';
 import { UserV2 } from './user';
 import { UsersV2, type UserChange } from './users';
 import './admin.css';
@@ -116,8 +117,10 @@ function RequestsV2(){
  const [counts,setCounts]=useState<Record<string,number>>({});
  const [busy,setBusy]=useState<string|null>(null);
  const [error,setError]=useState('');
- const [approval,setApproval]=useState<{email:string;message:string}|null>(null);
- const [copied,setCopied]=useState(false);
+ const [approved,setApproved]=useState<Approved[]>([]);
+ const [selected,setSelected]=useState<ReadonlySet<string>>(new Set());
+ const [progress,setProgress]=useState<{at:number;of:number}|null>(null);
+ const [refused,setRefused]=useState<Array<{id:string;email:string;reason:string}>>([]);
  const [loading,setLoading]=useState(true);
  const [failed,setFailed]=useState('');
  const running=useRef<AbortController|null>(null);
@@ -129,38 +132,65 @@ function RequestsV2(){
    .catch(caught=>{if(!aborted(caught)&&!controller.signal.aborted)setFailed(messageOf(caught));}).finally(()=>{if(running.current===controller)setLoading(false);});
  },[filter]);
  useEffect(()=>{load();return()=>running.current?.abort();},[load]);
+ // The filter can change while a decision is on its way: reload the list on screen.
+ const reload=useRef(load);reload.current=load;
+ const open=useRef(true);
+ useEffect(()=>{open.current=true;return()=>{open.current=false;};},[]);
+ const send=(row:InviteRequest,action:'approve'|'decline')=>call<{request:InviteRequest;message:string|null}>('/api/admin/beta-requests/'+row.id+'/'+action,{method:'POST',body:'{}'});
  async function decide(row:InviteRequest,action:'approve'|'decline'){
-  setBusy(row.id);setError('');
+  setBusy(row.id);setError('');setRefused([]);
   try{
-   const data=await call<{request:InviteRequest;message:string|null}>('/api/admin/beta-requests/'+row.id+'/'+action,{method:'POST',body:'{}'});
-   if(data.message){setApproval({email:data.request.email,message:data.message});setCopied(false);}
-   load();
+   const data=await send(row,action);
+   if(data.message)setApproved([{id:row.id,email:data.request.email,message:data.message}]);
+   reload.current();
   }catch(caught){setError(caught instanceof Error?caught.message:'Request failed');}
   finally{setBusy(null);}
  }
- async function copy(){
-  if(!approval)return;
-  try{await navigator.clipboard.writeText(approval.message);setCopied(true);}catch{setCopied(false);}
+ const picking=filter==='pending'&&!!rows?.length;
+ const chosen=picking?rows.filter(row=>selected.has(row.id)):[];
+ const pick=(ids:string[],on:boolean)=>setSelected(current=>{const next=new Set(current);for(const id of ids)if(on)next.add(id);else next.delete(id);return next;});
+ // T235: one request at a time. What fails is named and stays selected for another try.
+ async function approveChosen(){
+  const list=chosen;
+  if(progress||!list.length||!window.confirm('Approve '+count(list.length,'request')+'? '+(list.length===1?'This person':'These people')+' can sign in to 1CE right away. No e-mail is sent.'))return;
+  const done:Approved[]=[],failures:typeof refused=[];
+  setError('');setRefused([]);setApproved([]);
+  for(const [index,row] of list.entries()){
+   if(!open.current)return; // the rest stays pending
+   setProgress({at:index+1,of:list.length});
+   try{const data=await send(row,'approve');if(data.message)done.push({id:row.id,email:data.request.email,message:data.message});}
+   catch(caught){
+    failures.push({id:row.id,email:row.email,reason:messageOf(caught)});
+    // The sign-in ended: the next ones would be refused as well.
+    if(caught instanceof AdminError&&(caught.status===401||caught.status===403)){failures.push(...list.slice(index+1).map(({id,email})=>({id,email,reason:'not sent'})));break;}
+   }
+  }
+  setProgress(null);setApproved(done);setRefused(failures);setSelected(new Set(failures.map(row=>row.id)));
+  reload.current();
  }
  return <section className="ad-page" aria-label="Invite requests" aria-busy={loading}>
-  <Head title="Requests"><div className="ad-filters" role="group" aria-label="Status">{filters.map(value=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>{setRows(null);setFilter(value);}}>
+  <Head title="Requests"><div className="ad-filters" role="group" aria-label="Status">{filters.map(value=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>{setRows(null);setSelected(new Set());setRefused([]);setFilter(value);}}>
    {label(value)}{value!=='all'&&counts[value]!==undefined&&<span>{counts[value]}</span>}</button>)}</div></Head>
-  {approval&&<div className="ad-approval" role="status">
-   <div><b>Approved {approval.email}.</b> No e-mail was sent. Copy this message and send it yourself:</div>
-   <textarea readOnly aria-label="Invite message" value={approval.message} rows={3} onFocus={event=>event.currentTarget.select()}/>
-   <div className="ad-approval-actions"><button type="button" className="ad-approve" onClick={()=>void copy()}><Copy size={15}/>{copied?'Copied':'Copy message'}</button><button type="button" className="ad-ghost-button" onClick={()=>setApproval(null)}>Close</button></div>
-  </div>}
+  {approved.length>0&&<InviteMessagesV2 key={approved.map(row=>row.id).join()} items={approved} onClose={()=>setApproved([])}/>}
+  {refused.length>0&&<div className="ad-error ad-refused" role="alert"><b>{count(refused.length,'request')} not approved. {refused.length===1?'It is':'They are'} still selected:</b><ul>{refused.map(row=><li key={row.id}>{row.email}: {row.reason}</li>)}</ul></div>}
   {error&&<p className="ad-error" role="alert">{error}</p>}
   {failed&&<Failure text={failed} onRetry={load}/>}
   {!rows?loading&&<Loading/>:<div className="ad-card">{rows.length===0?<p className="ad-empty">No {filter==='all'?'':filter+' '}requests.</p>:
-  <ul className={'ad-list ad-requests'+(loading?' ad-loading':'')}>{rows.map(row=><li key={row.id}>
+  <>{picking&&<div className="ad-bulk">
+   <label><input type="checkbox" checked={chosen.length===rows.length} ref={box=>{if(box)box.indeterminate=chosen.length>0&&chosen.length<rows.length;}} disabled={progress!==null} onChange={event=>pick(rows.map(row=>row.id),event.target.checked)}/>Select all</label>
+   <span role="status">{progress?`Approving ${progress.at} of ${progress.of}…`:chosen.length>0&&chosen.length+' selected'}</span>
+   <button type="button" className="ad-approve" disabled={!chosen.length||busy!==null} aria-disabled={progress!==null} onClick={()=>void approveChosen()}><Check size={15}/>Approve selected</button>
+  </div>}
+  <ul className={'ad-list ad-requests'+(picking?' ad-picking':'')+(loading?' ad-loading':'')}>{rows.map(row=><li key={row.id}>
+   {picking&&<label className="ad-pick"><input type="checkbox" aria-label={'Select '+row.email} checked={selected.has(row.id)} disabled={progress!==null} onChange={event=>pick([row.id],event.target.checked)}/></label>}
    <div className="ad-who"><b>{row.name}</b><span title={row.email}>{row.email}</span>{row.instagram&&<a href={'https://www.instagram.com/'+encodeURIComponent(row.instagram)+'/'} target="_blank" rel="noreferrer noopener">@{row.instagram}</a>}</div>
    <div><p className="ad-about">{row.about}</p>
     <div className="ad-meta"><span className={'ad-badge ad-'+row.status}>{label(row.status)}</span><time dateTime={row.createdAt}>{day(row.createdAt)}</time>{row.hasAccount&&<span>has an account</span>}{row.invitedBy&&<span>invited by <a href={userHref(row.invitedBy.userId)}>{row.invitedBy.name}</a></span>}</div></div>
    <div className="ad-actions">
-    {row.status!=='approved'&&<button type="button" className="ad-approve" disabled={busy===row.id} onClick={()=>void decide(row,'approve')}><Check size={15}/>Approve</button>}
-    {row.status!=='declined'&&row.status!=='revoked'&&<button type="button" className="ad-decline" disabled={busy===row.id} onClick={()=>void decide(row,'decline')}><X size={15}/>Decline</button>}
+    {row.status!=='approved'&&<button type="button" className="ad-approve" disabled={busy===row.id||progress!==null} onClick={()=>void decide(row,'approve')}><Check size={15}/>Approve</button>}
+    {row.status==='approved'&&!row.hasAccount&&<CopyInviteV2 id={row.id} email={row.email} onShow={item=>{setError('');setRefused([]);setApproved([item]);}} onRefused={(text,changed)=>{setError(text);if(changed)reload.current();}}/>}
+    {row.status!=='declined'&&row.status!=='revoked'&&<button type="button" className="ad-decline" disabled={busy===row.id||progress!==null} onClick={()=>void decide(row,'decline')}><X size={15}/>Decline</button>}
    </div>
-  </li>)}</ul>}</div>}
+  </li>)}</ul></>}</div>}
  </section>;
 }

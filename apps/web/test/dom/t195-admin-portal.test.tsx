@@ -294,3 +294,107 @@ it('T232 user page opened by its address: try again after an error, and an accou
  expect(calls.filter(call=>call.url.pathname==='/api/admin/me').length).toBe(1); // not a lost access
  expect(calls.some(call=>call.url.pathname==='/api/admin/users')).toBe(false); // the hidden list waits
 });
+
+// T235: several requests at once, the invite message again, and the order of the list.
+const request=(id:string,status='pending',extra:object={})=>({id,email:`r${id}@example.com`,name:'Request '+id,instagram:null,about:'Beats',status,createdAt:'2026-12-20T12:00:00Z',decidedAt:null,hasAccount:false,invitedBy:null,...extra});
+const clipboard=(writeText:(text:string)=>Promise<void>)=>{const spy=vi.fn(writeText);vi.stubGlobal('navigator',Object.create(navigator,{clipboard:{value:{writeText:spy}}}));return spy;};
+function requests(ids:string[],refusals:Record<string,Reply>={}){
+ const rows=ids.map(id=>request(id));
+ const routes:Routes={...base,'GET /api/admin/beta-requests':url=>{const status=url.searchParams.get('status');return {body:{requests:rows.filter(row=>row.status===status),counts:{pending:rows.filter(row=>row.status==='pending').length}}};}};
+ for(const row of rows)routes['POST /api/admin/beta-requests/'+row.id+'/approve']=()=>refusals[row.id]??(row.status='approved',{body:{request:row,message:'Hi '+row.name}});
+ return routes;
+}
+const approvals=()=>calls.filter(call=>call.method==='POST').map(call=>call.url.pathname.split('/')[4]);
+const box=(id:string)=>screen.getByLabelText<HTMLInputElement>('Select r'+id+'@example.com');
+
+it('T235 requests: approves the selected ones in order, names what failed and keeps it selected',async()=>{
+ const ask=vi.fn(()=>false);vi.stubGlobal('confirm',ask);const copy=clipboard(async()=>{});
+ const refusals:Record<string,Reply>={2:{status:500,body:{error:'Server busy'}}};
+ open(requests(['1','2','3','4'],refusals),'#requests');
+ const go=await screen.findByRole<HTMLButtonElement>('button',{name:'Approve selected'}),all=screen.getByLabelText<HTMLInputElement>('Select all');
+ expect(go.disabled).toBe(true);
+ fireEvent.click(all);expect(screen.getByText('4 selected')).toBeTruthy();
+ fireEvent.click(box('4'));expect(screen.getByText('3 selected')).toBeTruthy();
+ expect([all.checked,all.indeterminate]).toEqual([false,true]);
+ fireEvent.click(go);
+ expect(ask.mock.calls[0]).toEqual(['Approve 3 requests? These people can sign in to 1CE right away. No e-mail is sent.']);
+ expect(approvals()).toEqual([]); // the owner changed their mind
+ ask.mockReturnValue(true);fireEvent.click(go);
+ expect((await screen.findByRole('alert')).textContent).toBe('1 request not approved. It is still selected:r2@example.com: Server busy');
+ expect(approvals()).toEqual(['1','2','3']);
+ const done=screen.getByText('Approved 2 people.').closest<HTMLElement>('.ad-approval')!;
+ expect(document.activeElement).toBe(done);
+ expect(within(done).getAllByRole<HTMLTextAreaElement>('textbox').map(item=>[item.getAttribute('aria-label'),item.value])).toEqual([['Invite message for r1@example.com','Hi Request 1'],['Invite message for r3@example.com','Hi Request 3']]);
+ fireEvent.click(within(done).getByRole('button',{name:'Copy message for r3@example.com'}));
+ await waitFor(()=>expect(copy.mock.calls).toEqual([['Hi Request 3']]));
+ await waitFor(()=>expect(screen.queryByLabelText('Select r1@example.com')).toBeNull());
+ expect([box('2').checked,box('4').checked]).toEqual([true,false]);
+ delete refusals[2];fireEvent.click(screen.getByRole('button',{name:'Approve selected'}));
+ expect(await screen.findByText('Approved r2@example.com.')).toBeTruthy();
+ expect(ask.mock.lastCall).toEqual(['Approve 1 request? This person can sign in to 1CE right away. No e-mail is sent.']);
+ expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('T235 requests: waits for each answer, and stops when the sign-in ends',async()=>{
+ vi.stubGlobal('confirm',vi.fn(()=>true));
+ const routes=requests(['1','2','3'],{2:refuse(403,'two_factor_required','Enter the code.')});
+ open(routes,'#requests');
+ fireEvent.click(await screen.findByLabelText('Select all'));
+ const answer=globalThis.fetch;let release=()=>{};
+ vi.stubGlobal('fetch',vi.fn(async(...args:Parameters<typeof fetch>)=>{if(String(args[0]).endsWith('/1/approve'))await new Promise<void>(done=>{release=done;});return answer(...args);}));
+ fireEvent.click(screen.getByRole('button',{name:'Approve selected'}));
+ expect(await screen.findByText('Approving 1 of 3…')).toBeTruthy();
+ expect([box('1').disabled,(screen.getAllByRole<HTMLButtonElement>('button',{name:'Decline'})[0]).disabled]).toEqual([true,true]);
+ expect(approvals()).toEqual([]);
+ await act(async()=>release());
+ expect((await screen.findByRole('alert')).textContent).toBe('2 requests not approved. They are still selected:r2@example.com: Enter the code.r3@example.com: not sent');
+ expect(approvals()).toEqual(['1','2']);
+});
+
+it('T235 invite message again: only without an account, in both lists, and with an API that does not have it',async()=>{
+ const copy=clipboard(async()=>{}),rows=[request('1','approved'),request('2','approved',{hasAccount:true})];
+ let answer:Reply={body:{email:'r1@example.com',message:'Hi again'}};
+ open({...base,'GET /api/admin/beta-requests':url=>({body:{requests:url.searchParams.get('status')==='approved'?rows:[],counts:{}}}),
+  'GET /api/admin/beta-requests/1/message':()=>answer,'GET /api/admin/beta-accounts':()=>({body:{invited:[{inviteId:'1',email:'r1@example.com',name:'Request 1',approvedAt:null}]}})},'#requests');
+ fireEvent.click(await screen.findByRole('button',{name:/^Approved/}));
+ const again=()=>screen.findByRole('button',{name:'Copy invite message for r1@example.com'});
+ fireEvent.click(await again());
+ expect(await screen.findByRole('button',{name:'Copied the invite message for r1@example.com'})).toBeTruthy();
+ expect(copy.mock.calls).toEqual([['Hi again']]);
+ expect(screen.queryByRole('button',{name:/r2@example.com/})).toBeNull();
+ tab('Users');fireEvent.click(await screen.findByRole('button',{name:'Not signed in yet'}));
+ answer={status:404,body:{error:'Not found'}};fireEvent.click(await again());
+ expect((await screen.findByRole('alert')).textContent).toBe('The server cannot give this message yet. Try again later.');
+ clipboard(async()=>{throw Error('blocked');});answer={body:{email:'r1@example.com',message:'Hi again'}};
+ fireEvent.click(await again());
+ expect((await screen.findByLabelText<HTMLTextAreaElement>('Invite message')).value).toBe('Hi again');
+ expect(screen.queryByRole('alert')).toBeNull();
+ const lists=()=>calls.filter(call=>call.url.pathname==='/api/admin/beta-accounts').length,before=lists();
+ answer=refuse(409,'not_approved','This request is not approved.');fireEvent.click(await again());
+ expect((await screen.findByRole('alert')).textContent).toBe('This request is not approved.');
+ await waitFor(()=>expect(lists()).toBe(before+1));
+ expect(calls.every(call=>call.method==='GET')).toBe(true); // nothing is approved again
+});
+
+it('T235 users: sorts on the server, sends the cursor as it came, and nobody is listed twice',async()=>{
+ const row=(id:number)=>user(id,{usedBytes:id*1024**2,lastActiveAt:null});
+ open({...base,'GET /api/admin/users':url=>{const sort=url.searchParams.get('sort'),before=url.searchParams.get('before');
+  return {body:!sort?{total:3,next:'8',users:[row(9),row(8)]}:before?{total:3,next:null,users:[row(8),row(7)]}:{total:3,next:'1767225600000000.8',users:[row(9),row(8)]}};}},'#users');
+ expect((await screen.findByText('u9@example.com')).closest('li')!.textContent).toContain('9.0 MB used');
+ expect(calls.at(-1)!.url.searchParams.has('sort')).toBe(false);
+ const sort=screen.getByLabelText<HTMLSelectElement>('Sort by');
+ expect([...sort.options].map(option=>option.text)).toEqual(['Newest','Last use','Space used']);
+ fireEvent.change(sort,{target:{value:'last_use'}});
+ await waitFor(()=>expect(Object.fromEntries(calls.at(-1)!.url.searchParams)).toEqual({q:'',status:'all',limit:'50',sort:'last_use'}));
+ await waitFor(()=>expect(screen.getByRole<HTMLButtonElement>('button',{name:'Show more'}).disabled).toBe(false));
+ fireEvent.click(screen.getByRole('button',{name:'Show more'}));
+ expect(await screen.findByText('u7@example.com')).toBeTruthy();
+ expect(calls.at(-1)!.url.searchParams.get('before')).toBe('1767225600000000.8');
+ expect(screen.getAllByRole('listitem').length).toBe(3);
+});
+
+it('T235 users with an API from before: no order to choose, and the list as it was',async()=>{
+ open(base,'#users');
+ expect((await screen.findByText('u5@example.com')).closest('li')!.textContent).not.toContain('used');
+ expect(screen.queryByLabelText('Sort by')).toBeNull();
+});

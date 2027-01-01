@@ -42,7 +42,9 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
  const audioRef=useRef<HTMLAudioElement|null>(null);
  const abortRef=useRef<AbortController|null>(null);
  const playerDock=useRef<HTMLDivElement|null>(null);
- const [tracks]=useState(()=>tracksFromPlayableProjectV2(manifest).map(track=>({...track,queue_pack_id:manifest.id,queue_pack_cover_file_id:manifest.cover_file_id,queue_pack_cover_style:manifest.cover_style})));
+ const isBeat=manifest.kind==='beat';
+ // T236: a beat is not a pack, so the player shows the disc of the beat itself.
+ const [tracks]=useState(()=>tracksFromPlayableProjectV2(manifest).map((track):PlaybackQueueTrackV2=>isBeat?track:{...track,queue_pack_id:manifest.id,queue_pack_cover_file_id:manifest.cover_file_id,queue_pack_cover_style:manifest.cover_style}));
  const [current,setCurrent]=useState<PlaybackQueueTrackV2|null>(null);
  const [queue,setQueue]=useState<PlaybackQueueTrackV2[]>([]);
  const [,setActivePackId]=useState<string|null>(null);
@@ -74,7 +76,6 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
  const discColor=useRecordDiscColorV2(packCoverUrl);
  const waveBars=useWaveformUrlV2(current?sharedWaveformUrlV2(token,current.audio_file_id):null);
  const comments=useSharedTrackCommentsV2(token,link.comments&&current?current.id:null);
- const isBeat=manifest.kind==='beat';
  const audioUrlFor=(track:PlaybackQueueTrackV2)=>sharedMediaUrlV2(token,'audio',track.audio_file_id);
  const {src:audioSrc,preloader}=useNextTrackPreloadV2(current?audioUrlFor(current):null);
 
@@ -211,10 +212,14 @@ function SharedPackViewV2({token,manifest,link=allLink,downloadable}:Props){
       <button type="button" className="library-settings onece-profile-nav-copy" aria-label={isBeat?'Copy beat link':'Copy pack link'} title={isBeat?'Copy beat link':'Copy pack link'} onClick={()=>void copyLink()}><CopyLinkIconV2 size={22}/></button>
       {copyStatus&&<span className="onece-profile-copy-status" role="status">{copyStatus}</span>}
      </div>
+     {isBeat&&!manifest.cover_file_id?
+     <div className="library-pack-cover onece-shared-cd">
+      <ProjectCoverV2 ownerId={manifest.owner_id} title={manifest.title} className="v2-item-cover" coverStyle={manifest.cover_style} kind="beat" projectId={manifest.id} author={link.ownerName} playing={packActive&&playing}/>
+     </div>:
      <div className={'library-pack-cover beat-art-0 v2-pack-sleeve'+(packActive?' is-current':'')+(packActive&&playing?' is-playing':'')}>
       <span className="v2-pack-sleeve-record" aria-hidden="true"><span className="v2-pack-sleeve-vinyl"/></span>
       <ProjectCoverV2 ownerId={manifest.owner_id} fileId={manifest.cover_file_id} title={manifest.title} className="v2-item-cover" fallbackPackLogo coverStyle={manifest.cover_style} kind="pack" projectId={manifest.id}/>
-     </div>
+     </div>}
      <div className="v2-pack-right" role="region" aria-label={isBeat?'Beat':'Pack tracks'} tabIndex={0}>
       <header className="library-pack-info"><div className="library-pack-title-row"><div className="library-pack-title-block"><h2>{manifest.title}</h2><p className="v2-pack-metadata"><span>{tracks.length} {tracks.length===1?'track':'tracks'}</span><span aria-hidden="true"> · </span><span title={total===null?'Total duration unavailable':'Total duration'}>{total??'—:—'}</span></p></div><div className="library-pack-play-controls"><button type="button" className="library-pack-shuffle" aria-label={isBeat?'Shuffle':'Shuffle pack'} onClick={()=>{if(tracks.length){const mixed=[...tracks].sort(()=>Math.random()-.5);choose(mixed[0],mixed)}}}><Shuffle size={19}/></button><button type="button" className="library-pack-play" aria-label={(packActive&&playing?'Pause ':'Play ')+manifest.title} onClick={playPack}>{packActive&&playing?<Pause/>:<Play/>}</button></div></div>
        {allowed.length>0&&<button type="button" className="library-pack-add" onClick={()=>void download(main)} disabled={busy!==null}>
