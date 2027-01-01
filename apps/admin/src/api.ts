@@ -15,9 +15,10 @@ export async function call<T>(path:string,init?:RequestInit):Promise<T>{
  const response=await fetch(api+path,{credentials:'include',cache:'no-store',...init,headers:init?.body?{'Content-Type':'application/json'}:undefined});
  const data=await response.json().catch(()=>({}));
  if(response.ok)return data as T;
+ const code=typeof data.code==='string'?data.code:null;
  // The two-step check lasts 12 hours and the session can end at any moment.
- if(response.status===403||response.status===404)window.dispatchEvent(new Event(ACCESS_CHANGED));
- throw new AdminError(typeof data.error==='string'?data.error:'Request failed',response.status,typeof data.code==='string'?data.code:null);
+ if((response.status===403||response.status===404)&&code!=='account_not_found')window.dispatchEvent(new Event(ACCESS_CHANGED));
+ throw new AdminError(typeof data.error==='string'?data.error:'Request failed',response.status,code);
 }
 export const post=<T,>(path:string,body:object={})=>call<T>(path,{method:'POST',body:JSON.stringify(body)});
 export const messageOf=(caught:unknown)=>caught instanceof Error?caught.message:'Request failed';

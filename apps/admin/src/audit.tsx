@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {aborted,call,messageOf,moment} from './api';
+import {Failure,Head,Loading,userHref} from './ui';
 
 type Entry={id:string;at:string;action:string;admin:{userId:number;name:string|null;email:string|null}|null;target:{type:string;id:string;label:string|null}|null;details:Record<string,unknown>};
 type Page={next:string|null;entries:Entry[]};
@@ -21,6 +22,15 @@ function detail({action,details}:Entry){
  return '';
 }
 
+function EntryV2({entry}:{entry:Entry}){
+ const more=detail(entry),{target}=entry;
+ const label=target&&(target.label??`Deleted ${target.type==='account'?'account':'request'} ${target.id}`);
+ return <li className={entry.action==='two_factor.failed'||isAlert(entry.action)?'ad-failed':undefined}>
+  <div className="ad-who"><b>{actions[entry.action]??entry.action}</b>{target?<span>{target.type==='account'&&target.label!==null?<a href={userHref(target.id)}>{label}</a>:label}{more&&`, ${more}`}</span>:more&&<span>{more}</span>}</div>
+  <div className="ad-meta"><span>{entry.admin?entry.admin.name||entry.admin.email||'Admin '+entry.admin.userId:isAlert(entry.action)?'System':'Unknown'}</span><time dateTime={entry.at}>{moment(entry.at)}</time></div>
+ </li>;
+}
+
 export function AuditV2(){
  const [action,setAction]=useState('');
  const [page,setPage]=useState<Page|null>(null);
@@ -35,14 +45,12 @@ export function AuditV2(){
    .catch(caught=>{if(!aborted(caught)&&!controller.signal.aborted)setError(messageOf(caught));}).finally(()=>{if(running.current===controller)setLoading(false);});
  },[action]);
  useEffect(()=>{load();return()=>running.current?.abort();},[load]);
- return <section aria-label="Audit log" aria-busy={loading}>
-  <div className="ad-toolbar"><label className="ad-select"><span>Show</span><select value={action} onChange={event=>setAction(event.target.value)}><option value="">All actions</option>{Object.entries(actions).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label></div>
-  {error&&<p className="ad-error" role="alert">{error}</p>}
-  {page&&page.entries.length===0&&<p className="ad-empty">Nothing recorded yet.</p>}
-  <ul className={'ad-list ad-log'+(loading?' ad-loading':'')}>{page?.entries.map(entry=>{const more=detail(entry);return <li key={entry.id} className={entry.action==='two_factor.failed'||isAlert(entry.action)?'ad-failed':undefined}>
-   <div className="ad-who"><b>{actions[entry.action]??entry.action}</b>{entry.target&&<span>{entry.target.label??`Deleted ${entry.target.type==='account'?'account':'request'} ${entry.target.id}`}{more&&`, ${more}`}</span>}{!entry.target&&more&&<span>{more}</span>}</div>
-   <div className="ad-meta"><span>{entry.admin?entry.admin.name||entry.admin.email||'Admin '+entry.admin.userId:isAlert(entry.action)?'System':'Unknown'}</span><time dateTime={entry.at}>{moment(entry.at)}</time></div>
-  </li>;})}</ul>
-  {page?.next&&<button type="button" className="ad-more" disabled={loading} onClick={()=>load(page.next)}>{loading?'Loading…':'Show more'}</button>}
+ return <section className="ad-page" aria-label="Audit log" aria-busy={loading}>
+  <Head title="Audit log"><label className="ad-select"><span>Show</span><select value={action} onChange={event=>setAction(event.target.value)}><option value="">All actions</option>{Object.entries(actions).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label></Head>
+  {error&&<Failure text={error} onRetry={()=>load()}/>}
+  {!page?loading&&<Loading/>:<div className="ad-card">{page.entries.length===0?<p className="ad-empty">{action?'Nothing of this kind recorded yet.':'Nothing recorded yet.'}</p>:
+   <ul className={'ad-list ad-log'+(loading?' ad-loading':'')}>{page.entries.map(entry=><EntryV2 key={entry.id} entry={entry}/>)}</ul>}
+   {page.next&&<button type="button" className="ad-more" disabled={loading} onClick={()=>load(page.next)}>{loading?'Loading…':'Show more'}</button>}
+  </div>}
  </section>;
 }
