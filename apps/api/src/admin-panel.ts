@@ -1,19 +1,44 @@
 // T193: read-only admin routes: panel numbers, user search and the audit log.
+// T231: who is active, who stopped, sign-in alerts and storage; the sheet of one account (admin-user.ts).
 // Contract: docs/admin-api.md. The caller has already checked admin and second step.
 import type {ServerResponse} from 'node:http';
 import type {QueryableV2} from '../../../packages/shared/contracts.js';
 import {adminActionsV2,SYSTEM_ADMIN_ID_V2} from './admin-audit.js';
-import {INVITE_CODE_DEFAULT_USES_V2} from './invite-codes.js';
+import {ADMIN_TIME_ZONE_V2 as TIME_ZONE,accountColumnsV2,accountFromV2,accountRowsSqlV2,accountRowV2,countedFileSqlV2,personV2,quotaSqlV2,spanSqlV2,stoppedKnownV2,usageSqlV2,type IsAdminV2} from './admin-accounts.js';
+import {handleAdminUserV2} from './admin-user.js';
+import {loginAlertPolicyV2} from './login-alerts.js';
 import {sendJson as send} from './http.js';
 
-const TIME_ZONE='America/Sao_Paulo';
-type IsAdminV2=(user:{id:number;email:string})=>boolean;
+/** Active, stopped, sign-in alerts and storage. Four queries, however many accounts there are. */
+async function activity(db:QueryableV2,days:number){
+ const use=(await db.query(`WITH ${usageSqlV2(1)},total AS (SELECT (SELECT count(*) FROM seen WHERE in_period)::int AS in_period,(SELECT count(*) FROM seen WHERE previously)::int AS previous_period,
+   (SELECT count(*) FROM touched t WHERE NOT EXISTS(SELECT 1 FROM seen s WHERE s.user_id=t.user_id AND s.in_period))::int AS last_use_only,(SELECT count(*) FROM stopped)::int AS stopped),
+  people AS (SELECT u.id AS user_id,u.name,u.username,u.email,stopped.at FROM stopped JOIN account_users u ON u.id=stopped.user_id ORDER BY stopped.at DESC,u.id DESC LIMIT 10)
+  SELECT * FROM total LEFT JOIN people ON true ORDER BY at DESC,user_id DESC`,[days])).rows;
+ const actions=[loginAlertPolicyV2.account.action,loginAlertPolicyV2.total.action];
+ const alerts=(await db.query(`WITH ${spanSqlV2(1)} SELECT count(*) FILTER(WHERE at>=since)::int AS in_period,count(*) FILTER(WHERE at<since)::int AS previous_period
+  FROM v2_admin_audit,span WHERE action=ANY($2::text[]) AND at>=before`,[days,actions])).rows[0];
+ const recent=(await db.query(`WITH ${spanSqlV2(1)} SELECT a.id,a.at,a.action,a.details,u.id AS user_id,u.name,u.username,u.email
+  FROM span JOIN v2_admin_audit a ON a.at>=span.since LEFT JOIN account_users u ON a.target_type='account' AND u.id=a.target_id
+  WHERE a.action=ANY($2::text[]) ORDER BY a.id DESC LIMIT 5`,[days,actions])).rows;
+ const storage=(await db.query(`WITH counted AS (SELECT user_id,sum(byte_size) AS bytes,count(*) AS files FROM library_files WHERE ${countedFileSqlV2} GROUP BY user_id),
+  total AS (SELECT COALESCE(sum(bytes),0)::text AS used_bytes,COALESCE(sum(files),0)::int AS files,(SELECT COALESCE(sum(byte_size),0) FROM library_public_mp3s)::text AS mp3_bytes FROM counted),
+  top AS (SELECT user_id,bytes FROM counted ORDER BY bytes DESC,user_id LIMIT 5)
+  SELECT total.*,u.id AS user_id,u.name,u.username,u.email,top.bytes::text AS bytes,${quotaSqlV2('u.id')}::text AS quota
+  FROM total LEFT JOIN (top JOIN account_users u ON u.id=top.user_id) ON true ORDER BY top.bytes DESC,u.id`)).rows;
+ const people=<T>(rows:Record<string,unknown>[],more:(row:Record<string,unknown>)=>T)=>rows.filter(row=>row.user_id!=null).map(row=>({...personV2(row),...more(row)}));
+ return {active:{inPeriod:use[0].in_period,previousPeriod:use[0].previous_period,lastUseOnly:use[0].last_use_only},
+  stopped:stoppedKnownV2(days)?{total:use[0].stopped,users:people(use,row=>({lastActiveAt:row.at}))}:null,
+  loginAlerts:{inPeriod:alerts.in_period,previousPeriod:alerts.previous_period,recent:recent.map(row=>{
+   const {moreThan,minutes}=row.details as {moreThan:number;minutes:number};
+   return {id:String(row.id),at:row.at,reason:row.action===loginAlertPolicyV2.account.action?'account':'total',moreThan,minutes,account:personV2(row)};})},
+  storage:{usedBytes:Number(storage[0].used_bytes),files:storage[0].files,publicMp3Bytes:Number(storage[0].mp3_bytes),
+   topUsers:people(storage,row=>({usedBytes:Number(row.bytes),quotaBytes:row.quota==null?null:Number(row.quota)}))}};
+}
 
 async function stats(db:QueryableV2,days:number){
  // Every date is the owner's local day; $1 days ending today, and the same span before it.
- const bounds=`WITH span AS (SELECT (now() AT TIME ZONE '${TIME_ZONE}')::date AS today,
-   ((now() AT TIME ZONE '${TIME_ZONE}')::date-$1::int+1)::timestamp AT TIME ZONE '${TIME_ZONE}' AS since,
-   ((now() AT TIME ZONE '${TIME_ZONE}')::date-2*$1::int+1)::timestamp AT TIME ZONE '${TIME_ZONE}' AS before)`;
+ const bounds=`WITH ${spanSqlV2(1)}`;
  const counted=(table:string,where:string)=>`(SELECT json_build_object('total',count(*),'inPeriod',count(*) FILTER(WHERE created_at>=since),
    'previousPeriod',count(*) FILTER(WHERE created_at>=before AND created_at<since)) FROM ${table} WHERE ${where})`;
  const totals=(await db.query(`${bounds} SELECT ${counted('account_users','true')} AS users,${counted('v2_project_share_links','true')} AS sends,
@@ -26,32 +51,24 @@ async function stats(db:QueryableV2,days:number){
  const users=totals.users as {total:number;inPeriod:number;previousPeriod:number},revoked=Number(totals.revoked);
  return {generatedAt:new Date().toISOString(),days,timeZone:TIME_ZONE,
   users:{total:users.total,withAccess:users.total-revoked,revoked,inPeriod:users.inPeriod,previousPeriod:users.previousPeriod,pendingRequests:Number(totals.pending)},
-  sends:totals.sends,opens:totals.opens,
+  sends:totals.sends,opens:totals.opens,...await activity(db,days),
   series:series.rows.map(row=>({date:String(row.date),users:Number(row.users),sends:Number(row.sends),opens:Number(row.opens)}))};
 }
 
 /** LIKE pattern for "contains", with the user's %, _ and \ taken literally. */
 export const containsPatternV2=(text:string)=>'%'+text.replace(/[\\%_]/g,'\\$&')+'%';
 
-async function users(db:QueryableV2,q:string,status:string,limit:number,before:string|null,isAdmin:IsAdminV2){
+async function users(db:QueryableV2,q:string,status:string,days:number,limit:number,before:string|null,isAdmin:IsAdminV2){
  const text=q.replace(/^@/,''),id=/^\d{1,9}$/.test(text)?Number(text):null;
- const where=`($1='' OR u.email ILIKE $2 OR u.name ILIKE $2 OR u.username ILIKE $2 OR u.id=$3::int) AND ($4='all' OR ($4='revoked')=(r.user_id IS NOT NULL))`;
- const match=[text,containsPatternV2(text),id,status];
- const from='FROM account_users u LEFT JOIN v2_beta_revocations r ON r.user_id=u.id';
- const total=Number((await db.query(`SELECT count(*)::int AS n ${from} WHERE ${where}`,match)).rows[0].n);
- const rows=(await db.query(`SELECT u.id,u.email,u.name,u.username,u.created_at,r.revoked_at,c.max_uses,c.used,
-   (SELECT count(*) FROM library_beats b WHERE b.user_id=u.id AND b.deleted_at IS NULL)::int AS beats,
-   (SELECT count(*) FROM library_packs p WHERE p.user_id=u.id AND p.deleted_at IS NULL)::int AS packs,
-   (SELECT count(*) FROM v2_project_share_links l WHERE l.owner_id=u.id)::int AS sends,
-   (SELECT count(*) FROM v2_share_events e WHERE e.owner_id=u.id AND e.event='open')::int AS opens
-  ${from} LEFT JOIN v2_invite_codes c ON c.user_id=u.id
-  WHERE ${where} AND ($5::bigint IS NULL OR u.id<$5) ORDER BY u.id DESC LIMIT $6`,[...match,before,limit+1])).rows;
+ // "stopped" is the same rule and the same days as the panel number, so its total matches.
+ const stopped=status==='stopped',rule=stopped?usageSqlV2(4)+',':'';
+ const where=`($1='' OR u.email ILIKE $2 OR u.name ILIKE $2 OR u.username ILIKE $2 OR u.id=$3::int) AND ${stopped?'u.id IN (SELECT user_id FROM stopped)':"($4='all' OR ($4='revoked')=(r.user_id IS NOT NULL))"}`;
+ const match=[text,containsPatternV2(text),id,stopped?days:status];
+ const total=Number((await db.query(`WITH ${rule}found AS (SELECT 1 ${accountFromV2} WHERE ${where}) SELECT count(*)::int AS n FROM found`,match)).rows[0].n);
+ const rows=(await db.query(`WITH ${rule}${accountRowsSqlV2(`SELECT ${accountColumnsV2} ${accountFromV2}
+  WHERE ${where} AND ($5::bigint IS NULL OR u.id<$5) ORDER BY u.id DESC LIMIT $6`)}`,[...match,before,limit+1])).rows;
  const page=rows.slice(0,limit);
- return {total,next:rows.length>limit?String(page[page.length-1].id):null,users:page.map(row=>({
-  userId:Number(row.id),email:String(row.email),name:row.name??null,username:row.username??null,createdAt:row.created_at,
-  status:row.revoked_at?'revoked':'active',revokedAt:row.revoked_at??null,admin:isAdmin({id:Number(row.id),email:String(row.email)}),
-  invites:{maxUses:Number(row.max_uses??INVITE_CODE_DEFAULT_USES_V2),used:Number(row.used??0)},
-  beats:row.beats,packs:row.packs,sends:row.sends,opens:row.opens}))};
+ return {total,next:rows.length>limit?String(page[page.length-1].id):null,users:page.map(row=>accountRowV2(row,isAdmin))};
 }
 
 async function audit(db:QueryableV2,action:string,limit:number,before:string|null){
@@ -66,8 +83,10 @@ async function audit(db:QueryableV2,action:string,limit:number,before:string|nul
   target:row.target_type==null?null:{type:row.target_type,id:String(row.target_id),label:row.label??null},details:row.details}))};
 }
 
-/** GET /api/admin/stats, /users and /audit. False when the route is not one of them. */
-export async function handleAdminPanelV2(res:ServerResponse,route:string,params:URLSearchParams,db:QueryableV2,isAdmin:IsAdminV2):Promise<boolean>{
+/** GET /api/admin/stats, /users, /users/:id, its lists and /audit; `path` is what follows /api/admin/. False when the route is not one of them. */
+export async function handleAdminPanelV2(res:ServerResponse,path:string[],params:URLSearchParams,db:QueryableV2,isAdmin:IsAdminV2):Promise<boolean>{
+ const route=path[0];
+ if(path.length>1)return route==='users'&&await handleAdminUserV2(res,path.slice(1),params,db,isAdmin);
  if(route==='stats'){
   const days=params.get('days')??'30';
   if(!['7','30','90'].includes(days))send(res,400,{error:'Days must be 7, 30 or 90.'});
@@ -83,8 +102,9 @@ export async function handleAdminPanelV2(res:ServerResponse,route:string,params:
   else send(res,200,await audit(db,action,Number(limit),before));
   return true;
  }
- const q=(params.get('q')||'').trim(),status=params.get('status')||'all';
- if(q.length>100||q.includes('\0')||!['all','active','revoked'].includes(status)){send(res,400,{error:'Invalid search'});return true;}
- send(res,200,await users(db,q,status,Number(limit),before,isAdmin));
+ const q=(params.get('q')||'').trim(),status=params.get('status')||'all',days=params.get('days')??'30';
+ if(q.length>100||q.includes('\0')||!['all','active','revoked','stopped'].includes(status)){send(res,400,{error:'Invalid search'});return true;}
+ if(status==='stopped'&&!['30','90'].includes(days)){send(res,400,{error:'Days must be 30 or 90.'});return true;}
+ send(res,200,await users(db,q,status,Number(days),Number(limit),before,isAdmin));
  return true;
 }
