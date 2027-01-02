@@ -1,0 +1,21 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "1ce-admin",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  // No routes here, on purpose: publishing must never touch 1ce.lol. The routes
+  // are turned on and off in the Cloudflare panel (docs/cloudflare-workers.md).
+  "workers_dev": true,
+  "preview_urls": false,
+  "send_metrics": false,
+  // Addresses of shared links are private, so requests are not logged.
+  "observability": { "enabled": false },
+  "assets": {
+    "directory": "../../../apps/admin/dist",
+    "binding": "ASSETS",
+    // Files and the pages in _redirects are served without running code; any
+    // other address goes to worker.ts.
+    "html_handling": "none",
+    "not_found_handling": "none"
+  }
+}

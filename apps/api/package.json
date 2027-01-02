@@ -17,7 +17,8 @@
     "@audio/decode-wav": "1.5.1",
     "@aws-sdk/client-s3": "^3.900.0",
     "@aws-sdk/s3-request-presigner": "^3.900.0",
-    "pg": "^8.16.3"
+    "pg": "^8.16.3",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/node": "22.20.1",

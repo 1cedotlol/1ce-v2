@@ -16,6 +16,7 @@
 | `scripts/` | Dependency and repository audits |
 | `ops/db-backup/` | Daily database backup job and restore steps |
 | `ops/media-backup/` | Daily copy of audio and covers, and restore steps |
+| `ops/cloudflare/` | Site and admin as Cloudflare Workers (prepared, not in use) |
 | `.github/workflows/` | CI, API tests, disposable PostgreSQL smoke, frontend builds |
 | `docs/architecture.md` | **Current technical guide and release reference** |
 
@@ -48,7 +49,7 @@ pnpm --filter @1ce/web build
 node scripts/audit-dependencies.mjs
 ```
 
-The GitHub Actions workflow tests API startup, ownership/pack contracts and migrations on **disposable PostgreSQL**, with the seven required checks listed in the architecture guide. A successful syntax-only R2 preflight is **not** a live R2 smoke test; external PostgreSQL/R2 tests must be isolated, explicitly authorized and never touch production media. Merges to `main` can trigger Vercel/Railway production deploys.
+The GitHub Actions workflow tests API startup, ownership/pack contracts and migrations on **disposable PostgreSQL**, with the two required checks listed in the architecture guide. A successful syntax-only R2 preflight is **not** a live R2 smoke test; external PostgreSQL/R2 tests must be isolated, explicitly authorized and never touch production media. Merges to `main` can trigger Vercel/Railway production deploys.
 
 ## Engineering rules
 

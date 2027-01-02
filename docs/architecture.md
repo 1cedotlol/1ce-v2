@@ -5,7 +5,7 @@ This is the single current technical guide. It describes how the system works **
 ## 1. Boundaries
 
 - **v1 is read-only.** Never change the v1 repository `tofdidthat/1ce`, its site, database, bucket, tokens, OAuth clients, domains or sessions. Never import v1 sessions or OAuth tokens.
-- **v2 deploys:** web on Vercel (`apps/web`), admin site on Vercel (`apps/admin`), API on Railway (`apps/api`, Railpack with `ffmpeg`), a v2-only PostgreSQL and private Cloudflare R2. Merging to `main` can trigger production builds.
+- **v2 deploys:** web on Vercel (`apps/web`), admin site on Vercel (`apps/admin`), API on Railway (`apps/api`, Railpack with `ffmpeg`), a v2-only PostgreSQL and private Cloudflare R2. Merging to `main` can trigger production builds. A copy of both sites for Cloudflare Workers is ready but not in use: `docs/cloudflare-workers.md`.
 - **Product rules:** Home is the former Library, World the former Discover; the app UI is English. The player, queue and waveform must survive navigation and data refresh. Packs, saves, publications and shares **reference** original media; they never copy audio, covers or stems.
 - **Storage plan default:** 10 GiB per account in the plan model. This is not a pricing or billing decision.
 
@@ -53,6 +53,7 @@ Every feature handler re-checks authorization on the server. File IDs and projec
 - Upload safety: ownership checks, media signature checks, size limits, hash dedup, completion leases, advisory locks and rate limits; fail closed on any mismatch.
 - **WAV is owner only:** any route that sends a track to someone else goes through `publicMp3` (`public-audio.ts`), which keeps one MP3 copy per WAV in `library_public_mp3s`. If the copy cannot be made the answer is 503, never the WAV.
 - **Share-link downloads** are addresses of the API that the browser opens (`GET /api/public/shared/:token/download/:beatId`, or `/download` for the pack as a ZIP of MP3s sent by `zip-stream.ts` without a temporary file). The page never builds the file, because phones lose it. `?check=1` applies every rule and counts nothing; the page asks it first to show the reason of a refusal. A person who opens the address itself and is refused goes to `/shared/:token`. Someone else's track in the app or on a public profile goes the same way, one MP3 at a time (`GET /api/public/download/:ownerId/:kind/:projectId/:beatId`).
+- **Preview picture of a share link** (`share-card.ts`): `GET /api/public/shared/:token/card.jpg` draws the cover as 1200×630 and keeps it under the owner's covers, one per cover and kind in `library_share_cards`, so a new cover gets a new picture. The link is checked before anything is read: turned off, or with a password, it gets the plain 1CE picture, as does any failure. `sharp` runs in a separate process, one picture at a time, and its memory goes away with it. The picture leaves with its cover through Trash and is in the media backup; it does not count towards the account's storage.
 - `apps/api/scripts/s2-orphan-audit.mjs` only **lists** orphan candidates; it is not a sweeper.
 
 ## 5. E-mails from Pitch
@@ -83,14 +84,14 @@ Every feature handler re-checks authorization on the server. File IDs and projec
 
 ## 8. CI and merge rules
 
-- GitHub Actions (`.github/workflows/api-tests.yml`) runs on every PR with no path filter and cancels superseded runs. The `1ce-main-protection` ruleset requires seven checks: `api-tests`, `web-build` (Node 22 and 26), `s2-postgres-migration-smoke`, `railway-api-smoke`, `dependency-audit` and `s2-local-s3-syntax-preflight`. Merges are squash via PR; force-push and branch deletion on `main` are blocked.
+- GitHub Actions (`.github/workflows/api-tests.yml`) runs on every PR with no path filter and cancels superseded runs. Two jobs hold every check, and both must be required by the `1ce-main-protection` ruleset: `api-checks` (start like Railway, disposable PostgreSQL, API and backup tests, audit) and `web-checks` (tests and builds of site and admin on Node 22 and 26, Cloudflare Workers). `main` is not tested again after a merge: when PRs tested apart are merged together, run the workflow by hand on `main`. Merges are squash via PR; force-push and branch deletion on `main` are blocked.
 - CI uses disposable PostgreSQL. The syntax-only R2 preflight is not a live R2 test; any live PostgreSQL/R2 test must be isolated and never touch production media.
 - The earlier CircleCI pilot was removed; do not add a second CI system without approval.
 
 ## 9. Change, release and rollback
 
 1. Read this guide, the affected modules, their tests and recent merged PRs. One coherent change per branch; no unrelated refactors or migration edits.
-2. Validate locally with the commands in `README.md`, then confirm all seven checks on the final head SHA.
+2. Validate locally with the commands in `README.md`, then confirm both checks on the final head SHA.
 3. Treat **implemented**, **merged**, **migrated**, **deployed** and **verified in production** as different states. Green CI is not proof of a working deploy.
 4. After a release, check API and DB health, sign-in, Home/World, upload refresh, context menus, saves/shares, player/queue/waveform, CORS and pending R2/DB job counts.
 5. Roll back by returning API or web to a known-good deployment after checking database compatibility; additive migrations may stay. Rollbacks cannot recreate deleted R2 objects. If deletion safety is in doubt, stop destructive operations and keep evidence.
@@ -99,6 +100,7 @@ Every feature handler re-checks authorization on the server. File IDs and projec
 
 - `docs/admin-api.md` — admin portal API: two-step sign-in, numbers, user search, audit log.
 - `docs/user-dashboard-api.md` — a user's own dashboard: numbers, activity pages, one event.
+- `docs/cloudflare-workers.md` — site and admin on Cloudflare Workers: build, cutover, way back.
 - `docs/domain-cutover-1ce-lol.md` — domain move plan.
 - `docs/instagram-integration.md`, `docs/tiktok-integration.md`, `docs/t061-meta-receipts.md` — provider-specific notes.
 - `history/docs/architecture-2026-11.md` — archived full guide (read-only history).
