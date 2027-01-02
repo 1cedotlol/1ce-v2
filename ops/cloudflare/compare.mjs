@@ -14,6 +14,9 @@ const COMPARED=['cache-control','content-type','location','refresh','allow','acc
 
 export const samples=site=>read('live-answers.json').answers.filter(answer=>answer.site===site);
 
+/** The address of a file whose name changes in every build (`/assets/index-*.js`), read from the site's page. */
+export const named=(path,page)=>path.includes('*')?new RegExp(path.replace(/\./g,'\\.').replace('*','[\\w-]+')).exec(page)?.[0]??path:path;
+
 /** The differences between a recorded answer and {status, headers} from `host`. */
 export function differences({site,path,status,headers,cloudflare={}},answer,host){
  const own=new Map(read('../../apps/'+site+'/vercel.json').headers.flatMap(rule=>rule.headers.map(({key,value})=>[key.toLowerCase(),value])));
@@ -30,16 +33,17 @@ export function differences({site,path,status,headers,cloudflare={}},answer,host
 
 const ask=({path,method='GET',agent='Mozilla/5.0',http:plain},host)=>new Promise((resolve,reject)=>{
  (plain?http:https)({host,path,method,headers:{'User-Agent':agent},timeout:15000},response=>{
-  response.resume();resolve({status:response.statusCode,headers:response.headers});
+  let body='';
+  response.setEncoding('utf8').on('error',reject).on('data',part=>{body+=part;}).on('end',()=>resolve({status:response.statusCode,headers:response.headers,body}));
  }).on('error',reject).on('timeout',function(){this.destroy(Error('no answer: '+path));}).end();
 });
 
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  const [site,address]=process.argv.slice(2);
  if(!Object.hasOwn(HOSTS,site??'')||!address)throw Error('Use: node compare.mjs web|admin https://address');
- const {host}=new URL(address),list=samples(site);
+ const {host}=new URL(address),list=samples(site),{body:page}=await ask({path:'/'},host);
  let found=0;
- for(const sample of list)for(const text of differences(sample,await ask(sample,host),host)){found++;console.log((sample.method??'GET')+' '+text);}
+ for(const sample of list)for(const text of differences(sample,await ask({...sample,path:named(sample.path,page)},host),host)){found++;console.log((sample.method??'GET')+' '+text);}
  console.log(list.length+' addresses on '+host+': '+(found?found+' differences':'the same as on Vercel'));
  process.exitCode=found?1:0;
 }

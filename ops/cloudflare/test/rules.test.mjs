@@ -58,7 +58,9 @@ test('the generated rules fit what Cloudflare accepts and keep noindex to the tr
  const entries=[{name:'assets',folder:true},{name:'logo.png',folder:false}];
  for(const site of ['web','admin']){
   const {headers,redirects}=assetRules(site,vercelOf(site),entries);
-  const blocks=headers.split(/\n(?=\S)/);
+  const blocks=headers.split(/\n(?=\S)/),order=blocks.map(block=>block.split('\n')[0]);
+  // Cloudflare applies the rules in this order; the local runtime, in the order of the file.
+  assert.deepEqual(order,[...order].sort());assert.equal(new Set(order).size,order.length);
   assert.ok(blocks.length<=100);assert.ok(headers.split('\n').every(line=>line.length<=2000));
   assert.equal(redirects.trim().split('\n').length,PAGES[site].length);
   assert.ok(redirects.trim().split('\n').every(line=>/^\/\S* \/index\.html 200$/.test(line)));
