@@ -2,7 +2,7 @@
 
 Stage 1 of leaving Vercel (T241): `1ce.lol` and `admin.1ce.lol` can be served by two Cloudflare Workers with the same behavior as today. Audio, downloads and covers still come from the API; serving them straight from R2 would be stage 2 and nothing here prevents it.
 
-**Status: prepared and tested locally. Nothing is published and no domain points here.** Vercel keeps serving both sites and stays as the way back, so `apps/*/vercel.json` and `apps/web/api/share.ts` must not be removed.
+**Status: tested locally and published only on the trial addresses. No domain points here.** Vercel keeps serving both sites and stays as the way back, so `apps/*/vercel.json` and `apps/web/api/share.ts` must not be removed.
 
 ## How it works
 
@@ -12,12 +12,14 @@ Stage 1 of leaving Vercel (T241): `1ce.lol` and `admin.1ce.lol` can be served by
 | `ops/cloudflare/assets.mjs` | After the normal build, turns `vercel.json` into Cloudflare's `_headers` and `_redirects` inside `dist`. |
 | `ops/cloudflare/site.ts` | What Vercel does on its own: HSTS, `308` from http, `404` for a missing `/assets/` file, the page for any other address. |
 | `ops/cloudflare/web/worker.ts` | The addresses with their own answer: link previews for robots, the preview picture, `/d/:token/:beatId` and the three addresses forwarded to the API. |
-| `ops/cloudflare/live-answers.json` | 79 answers recorded from the live sites on 2027-01-02 (UTC). Where Cloudflare answers differently on purpose, the entry says so in `cloudflare`. |
-| `ops/cloudflare/compare.mjs` | Asks any address the same 79 questions and lists the differences. Read only. |
+| `ops/cloudflare/live-answers.json` | 84 answers recorded from the live sites on 2027-01-02 (UTC). Where Cloudflare answers differently on purpose, the entry says so in `cloudflare`. |
+| `ops/cloudflare/compare.mjs` | Asks any address the same 84 questions and lists the differences. Read only. |
 
 - **Files and known pages do not run code**, so they do not count for the free plan's 100,000 requests a day. Only shared links, `/d/…`, the forwarded addresses and unknown addresses do. A new route in `apps/web/src/main.tsx` must be added to `PAGES` in `assets.mjs`; a test fails until it is.
 - The free plan gives 10 ms of CPU per request. Measured locally, in Node: about 0.2 ms for a page or a preview, 3 ms for a 900 KB preview picture. Waiting for the API does not count.
 - The preview picture is drawn by the API (`GET /api/public/shared/:token/card.jpg`), because `sharp` does not run on Workers. Any failure gives the plain 1CE picture.
+- Cloudflare sends pages, scripts, styles and texts without `charset=utf-8`. The generated `_headers` and, for pages that run code, `site.ts` put back the type Vercel sends. The local runtime adds a charset by itself and hides a missing one, so two tests start from the bare type. Only a published copy proves the final answer: `compare.mjs` checks pages, the main script and stylesheet, and a text file.
+- Cloudflare applies `_headers` in alphabetical order, not in the order of the file, and joins two values of the same header with a comma. `assets.mjs` writes the rules in that order and takes the old value out first (`! Content-Type`).
 - On `*.workers.dev` every answer carries `X-Robots-Tag: noindex, nofollow`. The rule looks at the address, so it cannot reach `1ce.lol`.
 - `ops/cloudflare` has its own lockfile and is outside the pnpm workspace: Railway and Vercel do not install it.
 
@@ -92,8 +94,8 @@ The Redirect Rule and the certificate routes can stay. This only works while the
 None changes what a person sees. All are recorded in `live-answers.json` or in the tests.
 
 - A missing address with a file ending (`/nothing.png`) is checked again every time instead of being kept for 4 hours.
-- JavaScript files are labelled `text/javascript` instead of `application/javascript`, the current standard name.
-- `POST` and `OPTIONS` on a file or known page answer 405 (Vercel: 405 and 204).
+- The font licences (`/fonts/*.txt`) are kept for 4 hours, like the other files, instead of being checked every time.
+- `POST` and `OPTIONS` on a file or known page answer 405 (Vercel: 405 and 204). On a page this empty answer carries the page's `Content-Type`.
 - A request for part of a site file gets the whole file (200). Audio comes from the API, where partial requests work as before.
 - Files have no `Content-Disposition: inline`, and a 404 has no Vercel error number.
 - `/1ce-logo.png` gains the security headers that an old cached copy lacks today.

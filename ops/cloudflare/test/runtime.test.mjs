@@ -4,9 +4,11 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test,{after,before} from 'node:test';
-import {differences,samples} from '../compare.mjs';
+import {differences,named,samples} from '../compare.mjs';
 import {PAGES} from '../assets.mjs';
 import {handleShare} from '../../../apps/web/api/share.ts';
+import webWorker from '../web/worker.ts';
+import adminWorker from '../admin/worker.ts';
 import {app,bundle,filesIn,json,start} from './runtime.mjs';
 
 const HOST={web:'https://1ce.lol',admin:'https://admin.1ce.lol'},TRIAL='https://1ce-web.conta.workers.dev';
@@ -32,6 +34,7 @@ const ask=async(site,path,{agent=PHONE,host=HOST[site],headers,...init}={})=>{
  const response=await sites[site].ask(host+path,{...init,headers:{'User-Agent':agent,...headers}});
  return {status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())};
 };
+const replay=(site,{path,agent,method},host)=>ask(site,named(path,sites[site].files.get('/index.html').toString()),{agent,method,host});
 
 // A second, independent reading of vercel.json: redirects, then headers, then files, then rewrites.
 const pattern=source=>new RegExp('^'+source.replace(/:\w+/g,'([^/]+)')+'$');
@@ -63,7 +66,7 @@ test('every answer recorded from the live sites is the same',async()=>{
  const found=[];
  for(const site of ['web','admin'])for(const sample of samples(site)){
   const host=HOST[site].replace('https:',sample.http?'http:':'https:');
-  found.push(...differences(sample,await ask(site,sample.path,{agent:sample.agent,method:sample.method,host}),new URL(host).host));
+  found.push(...differences(sample,await replay(site,sample,host),new URL(host).host));
  }
  assert.deepEqual(found,[]);
 });
@@ -85,14 +88,57 @@ test('every rule of both vercel.json files gives the same status, headers, page 
  assert.ok(count>400,String(count));
 });
 
+const TYPES={html:'text/html; charset=utf-8',js:'application/javascript; charset=utf-8',css:'text/css; charset=utf-8',txt:'text/plain; charset=utf-8',jpg:'image/jpeg',png:'image/png',webp:'image/webp',ttf:'font/ttf',woff2:'font/woff2'};
+const typeOf=path=>TYPES[path.split('.').at(-1)];
+
 test('every published file has the same bytes, type and cache; an unchanged one is not sent again',async()=>{
- const types={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',txt:'text/plain; charset=utf-8',jpg:'image/jpeg',png:'image/png',webp:'image/webp',ttf:'font/ttf',woff2:'font/woff2'};
  for(const site of ['web','admin'])await Promise.all([...sites[site].files.keys()].map(async path=>{
   const answer=await ask(site,path);
-  check(site,path,answer);assert.equal(answer.headers['content-type'],types[path.split('.').at(-1)],path);
+  check(site,path,answer);assert.equal(answer.headers['content-type'],typeOf(path),path);
   const again=await ask(site,path,{headers:{'If-None-Match':answer.headers.etag}});
   assert.equal(again.status,304,path);assert.equal(again.body.length,0);
  }));
+});
+
+// Cloudflare sends text files without a charset, but the local runtime adds one.
+// The next two tests start from what Cloudflare really sends.
+test('the published rules give pages, scripts, styles and texts their charset and leave other files alone',()=>{
+ const bare={html:'text/html',js:'text/javascript',css:'text/css',txt:'text/plain'};
+ for(const site of ['web','admin']){
+  const rules=readFileSync(app(site,'dist/_headers'),'utf8').trim().split(/\n(?=\S)/).sort().map(rule=>rule.split(/\n\s*/));
+  // As documented: rules in alphabetical order; "!" takes out the earlier value; a second value joins with a comma.
+  const published=(path,type)=>{
+   let written=false;
+   for(const [address,...lines] of rules)if(new RegExp('^'+address.replace(/\./g,'\\.').replace('*','.*').replace(/:\w+/g,'[^/]+')+'$').test(path)){
+    if(lines.includes('! Content-Type'))type=null;
+    for(const line of lines)if(line.startsWith('Content-Type: ')){const value=line.slice(14);type=written&&type?type+', '+value:value;written=true;}
+   }
+   return type;
+  };
+  for(const path of sites[site].files.keys())assert.equal(published(path,bare[path.split('.').at(-1)]??typeOf(path)),typeOf(path),site+' '+path);
+  for(const path of PAGES[site].flatMap(path=>path.includes(':')?['x','x.txt','x.js'].map(name=>path.replace(/:\w+/,name)):[path]))assert.equal(published(path,bare.html),TYPES.html,site+' '+path);
+ }
+});
+
+test('a page that runs code gets its charset back; every other answer keeps the type it has',async()=>{
+ const own={passThroughOnException(){}},asked=(worker,path,assets)=>worker.fetch(new Request('https://1ce.lol'+path),{ASSETS:{fetch:async()=>assets}},own);
+ const page=(status,headers={})=>new Response(status===304?null:'<html>',{status,headers:{ETag:'"x"',...headers}});
+ for(const worker of [webWorker,adminWorker]){
+  const answer=await asked(worker,'/other',page(200,{'Content-Type':'text/html'}));
+  assert.equal(answer.headers.get('content-type'),TYPES.html);assert.equal(answer.headers.get('etag'),'"x"');assert.equal(await answer.text(),'<html>');
+  assert.equal((await asked(worker,'/other',page(304))).headers.get('content-type'),null);
+  assert.equal((await asked(worker,'/assets/none')).headers.get('content-type'),TYPES.txt);
+  assert.equal((await asked(worker,'//other')).headers.get('content-type'),'text/plain');
+ }
+ assert.equal((await asked(webWorker,'/shared/'+TOKEN,page(200,{'Content-Type':'text/html'}))).headers.get('content-type'),TYPES.html);
+ const real=globalThis.fetch;
+ try{
+  for(const [path,type] of [['/api/instagram/auth','text/html'],['/api/publishing/tiktok-media','video/mp4'],['/shared/'+TOKEN+'/card.jpg','image/jpeg']]){
+   globalThis.fetch=async()=>new Response('x',{headers:{'Content-Type':type}});
+   assert.equal((await asked(webWorker,path)).headers.get('content-type'),type,path);
+  }
+ }finally{globalThis.fetch=real;}
+ assert.equal((await asked(webWorker,'/d/x/y')).headers.get('content-type'),'text/plain');
 });
 
 test('files and the pages people open do not run code, so they do not count for the daily limit',async()=>{
@@ -112,7 +158,7 @@ test('files and the pages people open do not run code, so they do not count for 
 
 test('the trial address is hidden from searches on every answer, and 1ce.lol only where vercel.json says',async()=>{
  for(const sample of samples('web').filter(sample=>!sample.http)){
-  const answer=await ask('web',sample.path,{agent:sample.agent,method:sample.method,host:TRIAL});
+  const answer=await replay('web',sample,TRIAL);
   assert.deepEqual(differences(sample,answer,new URL(TRIAL).host),[]);
   assert.equal(answer.headers['x-robots-tag'],'noindex, nofollow',sample.path);
  }

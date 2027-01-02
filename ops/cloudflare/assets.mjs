@@ -17,26 +17,34 @@ export const PAGES={
 };
 /** How long browsers keep files today. 1ce.lol gets the 4 hours from its Cloudflare zone. */
 const FILE_CACHE={web:'public, max-age=14400, must-revalidate',admin:null};
+/** Cloudflare drops the charset when it stores a file, so the rules give it back, with Vercel's own types. */
+export const PAGE_TYPE='text/html; charset=utf-8';
+const FILE_TYPES={'/assets/*.css':'text/css; charset=utf-8','/assets/*.js':'application/javascript; charset=utf-8','/*.txt':'text/plain; charset=utf-8'};
 const NOINDEX=['X-Robots-Tag','noindex, nofollow'];
 
 const block=(path,lines)=>path+'\n'+lines.map(line=>'  '+line+'\n').join('');
 const line=([name,value])=>name+': '+value;
+/** Takes the value out before setting it: Cloudflare joins two rules for the same address with a comma. */
+const typed=value=>['! Content-Type',line(['Content-Type',value])];
 
 /** Cloudflare's two files for a site, given vercel.json and what the build put in dist. */
 export function assetRules(site,vercel,entries){
  const headersOf=path=>new Map(vercel.headers.filter(rule=>new RegExp('^'+rule.source+'$').test(path)).flatMap(rule=>rule.headers.map(({key,value})=>[key,value])));
  const common=headersOf('/');
  const blocks=[block('/*',[...common,['Strict-Transport-Security','max-age=63072000'],['Access-Control-Allow-Origin','*']].map(line))];
+ for(const [path,type] of Object.entries(FILE_TYPES))blocks.push(block(path,typed(type)));
+ blocks.push(block('/index.html',typed(PAGE_TYPE)));
  for(const page of PAGES[site]){
   const own=headersOf(page);
   const changes=[...new Set([...common.keys(),...own.keys()])].filter(name=>common.get(name)!==own.get(name))
    .flatMap(name=>[...(common.has(name)?['! '+name]:[]),...(own.has(name)?[line([name,own.get(name)])]:[])]);
-  if(changes.length)blocks.push(block(page,changes));
+  blocks.push(block(page,[...changes,...typed(PAGE_TYPE)]));
  }
  if(FILE_CACHE[site])for(const {name,folder} of entries)blocks.push(block('/'+name+(folder?'/*':''),[line(['Cache-Control',FILE_CACHE[site]])]));
  // The trial address must never be found by a search. This rule does not match 1ce.lol.
  blocks.push(block('https://:worker.:account.workers.dev/*',['! '+NOINDEX[0],line(NOINDEX)]));
- return {headers:blocks.join(''),redirects:PAGES[site].map(page=>page+' /index.html 200\n').join('')};
+ // Cloudflare applies them in this order, whatever the order in the file; the local runtime follows the file.
+ return {headers:blocks.sort().join(''),redirects:PAGES[site].map(page=>page+' /index.html 200\n').join('')};
 }
 
 export const publicEntries=dist=>readdirSync(dist,{withFileTypes:true}).map(entry=>({name:entry.name,folder:entry.isDirectory()}))

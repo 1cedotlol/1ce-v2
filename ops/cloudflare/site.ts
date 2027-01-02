@@ -22,6 +22,7 @@ export function createSite(vercel:Rules,route:Route=()=>null){
   const file=await env.ASSETS.fetch(new Request(url.origin+'/index.html',{method:request.method,headers:request.headers}));
   const out=new Response(file.body,file);
   for(const rule of rules)for(const {key} of rule.headers)out.headers.delete(key);
+  if(out.status===200)out.headers.set('Content-Type','text/html; charset=utf-8');
   return out;
  }
 
