@@ -1,0 +1,28 @@
+{
+  "name": "@1ce/cloudflare",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.18.0",
+  "scripts": {
+    "build:web": "node build.mjs web",
+    "build:admin": "node build.mjs admin",
+    "deploy:web": "node assets.mjs web && wrangler deploy --config web/wrangler.jsonc",
+    "deploy:admin": "node assets.mjs admin && wrangler deploy --config admin/wrangler.jsonc",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --no-warnings --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "miniflare": "5.20261207.1",
+    "typescript": "5.9.3",
+    "wrangler": "4.172.1"
+  },
+  "pnpm": {
+    "overrides": {
+      "ws@<8.23.4": "8.23.4"
+    }
+  }
+}

@@ -14,6 +14,7 @@ import {sendJson as send,readJsonObject} from './http.js';
 import {checkPublishSongs} from './song-tracks.js';
 import {r2Storage} from './storage.js';
 import {publicMp3,sendMp3Unavailable,warmPublicMp3s} from './public-audio.js';
+import {sendShareCard} from './share-card.js';
 // 1CE v2 public profile catalog and public saves. Metadata only; R2 objects are never duplicated.
 // HTTP routing narrows the kind before calling the typed playback resolver.
 const isProjectKindV2=(value:string):value is ProjectKindV2=>value==='beat'||value==='pack';
@@ -169,6 +170,8 @@ export async function handlePublicProfiles(req:IncomingMessage,res:ServerRespons
    cover_file_id:project.cover_file_id,cover_style:styles.project
   }});return true;
  }
+ // T241: the finished picture for the same robots, drawn from the cover.
+ if(parts.length===5&&parts[2]==='shared'&&parts[4]==='card.jpg'&&req.method==='GET'){await sendShareCard(res,pool,parts[3]);return true;}
  if(parts.length===6&&parts[2]==='shared'&&req.method==='GET'&&(parts[4]==='audio'||parts[4]==='cover')&&/^\d+$/.test(parts[5])){
   const share=await resolveShareTokenV2(pool,parts[3],unlockKeyOf(req));
   if(share.status!=='ok'){sendLocked(res,share.status,'Media not found');return true;}
